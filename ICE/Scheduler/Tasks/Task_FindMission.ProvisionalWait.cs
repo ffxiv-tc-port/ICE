@@ -1,0 +1,242 @@
+using ICE.Utilities.Cosmic_Helper;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
+using Plan = ICE.Utilities.Cosmic_Helper.ProvisionalWindowPlan;
+
+namespace ICE.Scheduler.Tasks
+{
+    /// <remarks>
+    /// 限定任務模式找不到可接的任務時的等待：預測得到下一個開放時間就排一個等待任務等到那時，
+    /// 預測不了才照舊每 5 秒重查。全部只在框架執行緒（任務佇列、疊加層）讀寫。
+    /// 停止：DisablePlugin 中止佇列並呼叫 <see cref="EndProvisionalWait"/>；其他停止路徑由等待任務自己看到 Idle 結束。
+    /// </remarks>
+    internal static partial class Task_FindMission
+    {
+        private const string ProvisionalHandle = "[ICE: Provisional Grind]";
+
+        /// <param name="SourceName">決定開放時間的任務名稱（原字串，含遊戲圖示字元）。</param>
+        /// <param name="WeatherName">天氣限定時要等的天氣名稱；時間限定為空字串。</param>
+        /// <param name="Capped">這次等待被上限截斷（到點時還沒開放，只是重查一次）。</param>
+        /// <param name="Candidates">開始等待時的候選；任務板開著時看到其中任何一個就提早結束。</param>
+        internal sealed record ProvisionalWaitInfo(Plan.Opening Opening, string SourceName, string WeatherName,
+                                                   DateTime OpensUtc, DateTime UntilUtc, bool Capped, long Signature,
+                                                   HashSet<uint> Candidates);
+
+        private static ProvisionalWaitInfo? provisionalWait;
+        private static long provisionalWaitTickedAt;
+        private static long provisionalWaitNextSignatureCheck;
+
+        /// <summary>最近一次「預測不了、定期重查」的時間（TickCount64）與預測不了的任務。</summary>
+        private static long provisionalPeriodicAt;
+        private static List<uint> provisionalPeriodicUnknown = [];
+
+        /// <summary>這一段「找不到任務」已經在聊天視窗講過的內容；接到任務或重新開始時清掉。</summary>
+        private static string provisionalAnnouncedKind = string.Empty;
+        private static uint provisionalAnnouncedSource;
+        private static DateTime provisionalAnnouncedOpens;
+
+        internal static void ResetProvisionalWait()
+        {
+            provisionalWait = null;
+            provisionalPeriodicAt = 0;
+            provisionalAnnouncedKind = string.Empty;
+            provisionalAnnouncedSource = 0;
+        }
+
+        /// <summary>中止佇列的停止路徑用：等待中就記一行結束並清掉。</summary>
+        internal static void EndProvisionalWait(string reason)
+        {
+            if (provisionalWait != null)
+                IceLogging.Info($"限定任務：結束等待（{reason}）。", ProvisionalHandle);
+            ResetProvisionalWait();
+        }
+
+        /// <summary>疊加層用：等待任務還在跑（最近一秒內有輪到）才回 true。</summary>
+        internal static bool TryGetProvisionalWait([MaybeNullWhen(false)] out ProvisionalWaitInfo info)
+        {
+            info = provisionalWait;
+            return info != null && Environment.TickCount64 - provisionalWaitTickedAt < 1000;
+        }
+
+        /// <summary>疊加層用：最近 15 秒內走過「預測不了、定期重查」。</summary>
+        internal static bool TryGetProvisionalPeriodic(out List<uint> unknown)
+        {
+            unknown = provisionalPeriodicUnknown;
+            return provisionalPeriodicAt != 0 && Environment.TickCount64 - provisionalPeriodicAt < 15000;
+        }
+
+        private static void ProvisionalMissionTaken() => ResetProvisionalWait();
+
+        private static Plan.MissionCondition? ProvisionalCondition(uint id)
+        {
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(id, out var info))
+                return null;
+            uint previous = 0;
+            foreach (var p in info.PreviousMissions)
+            {
+                if (p != 0)
+                {
+                    previous = p;
+                    break;
+                }
+            }
+            var weatherId = info.Attributes.HasFlag(MissionAttributes.ProvisionalWeather) ? info.RequiredWeatherId : 0;
+            return new(info.StartTime, info.EndTime, weatherId, previous);
+        }
+
+        private static List<(double SecondsFromNow, uint WeatherId)> CurrentForecast()
+        {
+            var now = DateTime.UtcNow;
+            var list = new List<(double, uint)>(WeatherForecastHandler.weathers.Count);
+            foreach (var w in WeatherForecastHandler.weathers)
+                list.Add(((w.Time - now).TotalSeconds, w.WeatherId));
+            return list;
+        }
+
+        private static string WeatherName(uint weatherId)
+        {
+            foreach (var w in WeatherForecastHandler.weathers)
+            {
+                if (w.WeatherId == weatherId)
+                    return w.Name;
+            }
+            return $"#{weatherId}";
+        }
+
+        /// <summary>勾選與模式的指紋：等待中使用者改了勾選就提早結束、重新查。</summary>
+        private static long ProvisionalSelectionSignature()
+        {
+            long h = (C.GrindProvisionals ? 1 : 0) | (C.XPRelicGrind ? 2 : 0) | (C.ProvisionalOnlyUngolded ? 4 : 0);
+            foreach (var (id, mission) in C.MissionConfig)
+            {
+                if (mission.Enabled)
+                    h += (id + 1L) * 2654435761L;
+            }
+            return h;
+        }
+
+        internal static string FormatEtHour(uint hour) => $"{hour % 24:D2}:00";
+
+        internal static string FormatWaitDuration(double seconds)
+        {
+            var s = (long)Math.Max(0, Math.Ceiling(seconds));
+            return s >= 60 ? "?? min ?? s".Loc(s / 60, s % 60) : "?? s".Loc(s);
+        }
+
+        private static string DescribeOpening(Plan.Opening o)
+            => o.Kind == Plan.OpeningKind.Time
+                ? $"時間限定 ET {FormatEtHour(o.StartHour)}～{FormatEtHour(o.EndHour)}"
+                : $"天氣限定「{WeatherName(o.WeatherId)}」";
+
+        /// <summary>勾選的限定任務都不在任務板上：決定等多久再查。只在框架執行緒呼叫。</summary>
+        private static void HandleNoProvisionalMission(IReadOnlyList<uint> candidates)
+        {
+            var decision = Plan.Plan(candidates, ProvisionalCondition, PlayerHandlers.EorzeaSecondsNow(), CurrentForecast());
+
+            switch (decision.Kind)
+            {
+                case Plan.DecisionKind.Periodic:
+                    provisionalPeriodicAt = Environment.TickCount64;
+                    provisionalPeriodicUnknown = decision.Unknown;
+                    if (provisionalAnnouncedKind != "periodic")
+                    {
+                        provisionalAnnouncedKind = "periodic";
+                        IceLogging.ChatInfo("Provisional Grind has found no missions.".Loc(), ProvisionalHandle);
+                        IceLogging.ChatInfo("Going to wait ~5s before checking again".Loc(), ProvisionalHandle);
+                        IceLogging.Info($"限定任務：勾選的 {candidates.Count} 個候選都不在任務板上，其中預測不了開放時間的："
+                                        + (decision.Unknown.Count == 0 ? "（沒有候選或讀不到艾奧傑亞時間）" : string.Join("、", decision.Unknown.Select(id => $"[{id}]")))
+                                        + "；維持每 5 秒重查，之後重查不再重複這段訊息。", ProvisionalHandle);
+                    }
+                    P.TaskManager.EnqueueDelay(5000);
+                    return;
+
+                case Plan.DecisionKind.Retry:
+                    IceLogging.Debug($"限定任務：[{decision.Next!.Value.SourceId}] 剛開放、任務板上還沒有，5 秒後再查。", ProvisionalHandle);
+                    P.TaskManager.EnqueueDelay(5000);
+                    return;
+            }
+
+            var next = decision.Next!.Value;
+            var now = DateTime.UtcNow;
+            var opens = now.AddSeconds(next.SecondsUntil);
+            var until = now.AddSeconds(decision.WaitSeconds);
+            var capped = decision.WaitSeconds < next.SecondsUntil;
+            var sourceName = CosmicHelper.SheetMissionDict.TryGetValue(next.SourceId, out var src) ? src.Name : "?";
+            var weatherName = next.Kind == Plan.OpeningKind.Weather ? WeatherName(next.WeatherId) : string.Empty;
+
+            provisionalWait = new(next, sourceName, weatherName, opens, until, capped, ProvisionalSelectionSignature(), candidates.ToHashSet());
+            provisionalWaitTickedAt = Environment.TickCount64;
+            provisionalWaitNextSignatureCheck = Environment.TickCount64 + 5000;
+            provisionalPeriodicAt = 0;
+
+            var announce = provisionalAnnouncedKind != "wait" || provisionalAnnouncedSource != next.SourceId
+                           || Math.Abs((opens - provisionalAnnouncedOpens).TotalSeconds) > 60;
+            if (announce)
+            {
+                provisionalAnnouncedKind = "wait";
+                provisionalAnnouncedSource = next.SourceId;
+                provisionalAnnouncedOpens = opens;
+                var inAbout = FormatWaitDuration(next.SecondsUntil);
+                IceLogging.ChatInfo(next.Kind == Plan.OpeningKind.Time
+                    ? "Provisional Grind: none of the checked missions are on the board. Next to open: [??] ?? at ET ??, in about ??. Waiting until then."
+                        .Loc(next.SourceId, sourceName, FormatEtHour(next.StartHour), inAbout)
+                    : "Provisional Grind: none of the checked missions are on the board. Next to open: [??] ?? when the weather turns to ??, in about ??. Waiting until then."
+                        .Loc(next.SourceId, sourceName, weatherName, inAbout),
+                    ProvisionalHandle);
+            }
+
+            var detail = new StringBuilder();
+            foreach (var o in decision.Openings)
+            {
+                if (detail.Length > 0)
+                    detail.Append('、');
+                detail.Append($"[{o.CandidateId}]");
+                if (o.SourceId != o.CandidateId)
+                    detail.Append($"←[{o.SourceId}]");
+                detail.Append($" {(long)o.SecondsUntil} 秒");
+            }
+            IceLogging.Info($"限定任務：開始等待。勾選的 {candidates.Count} 個候選都不在任務板上；最早開放＝[{next.SourceId}]{sourceName}（{DescribeOpening(next)}），"
+                            + $"約 {(long)next.SecondsUntil} 秒後（本機 {opens.ToLocalTime():HH:mm:ss}）；"
+                            + (capped ? $"先等上限 {(long)decision.WaitSeconds} 秒重查一次" : $"等 {(long)decision.WaitSeconds} 秒後重查")
+                            + $"。各候選（←＝依連續任務前置）：{detail}", ProvisionalHandle);
+
+            P.TaskManager.Enqueue(WaitForProvisionalOpening, "Waiting for the next provisional mission to open",
+                new ECommons.Automation.NeoTaskManager.TaskManagerConfiguration(
+                    timeLimitMS: (int)(Plan.MaxWaitRealSeconds + 120) * 1000, abortOnTimeout: false));
+        }
+
+        private static bool? WaitForProvisionalOpening()
+        {
+            var wait = provisionalWait;
+            if (wait == null)
+                return true;
+            provisionalWaitTickedAt = Environment.TickCount64;
+
+            string? reason = null;
+            if (SchedulerMain.State == IceState.Idle)
+                reason = "已停止";
+            else if (CosmicHelper.CurrentLunarMission != 0)
+                reason = "已有進行中的任務";
+            else if (DateTime.UtcNow >= wait.UntilUtc)
+                reason = wait.Capped ? "到了單次等待上限，重查一次" : "到點";
+            else if (Environment.TickCount64 >= provisionalWaitNextSignatureCheck)
+            {
+                provisionalWaitNextSignatureCheck = Environment.TickCount64 + 5000;
+                if (ProvisionalSelectionSignature() != wait.Signature)
+                    reason = "勾選或模式有變";
+                else if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var board) && board.IsAddonReady
+                         && board.StellerMissions.Any(m => wait.Candidates.Contains(m.MissionId)))
+                    reason = "任務板上出現勾選的任務";
+            }
+
+            if (reason == null)
+                return false;
+
+            provisionalWait = null;
+            IceLogging.Info($"限定任務：結束等待（{reason}），重新查任務板。", ProvisionalHandle);
+            return true;
+        }
+    }
+}

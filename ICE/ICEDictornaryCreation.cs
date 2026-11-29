@@ -49,6 +49,7 @@ public sealed partial class ICE
             uint startTime = 0;
             uint endTime = 0;
             CosmicWeather weather = CosmicWeather.FairSkies;
+            uint requiredWeatherId = 0;
             if (!CosmicHelper.WeatherSelection.Contains(timeAndWeather))
             {
                 var timeSheet = Svc.Data.GetExcelSheet<WKSMissionLotterySpecialCond>().GetRow(timeAndWeather);
@@ -58,6 +59,7 @@ public sealed partial class ICE
             else
             {
                 weather = (CosmicWeather)(timeAndWeather - 12);
+                requiredWeatherId = Svc.Data.GetExcelSheet<WKSMissionLotterySpecialCond>().GetRowOrDefault(timeAndWeather)?.Unknown0 ?? 0;
                 // TODO: Go back and assign enums based on the value instead... or just directly give it a flag. Unsure. Feels dirty
             }
 
@@ -416,6 +418,7 @@ public sealed partial class ICE
                     Rank = rank,
                     Attributes = attributes,
                     Weather = weather,
+                    RequiredWeatherId = requiredWeatherId,
                     StartTime = startTime,
                     EndTime = endTime,
                     CosmoCredit = Cosmo,

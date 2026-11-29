@@ -83,6 +83,8 @@ namespace ICE.Ui
                     ImGui.SameLine();
                     DrawMissionStatusIcons(target);
                 }
+
+                DrawProvisionalWait();
             }
 
             DrawUnsupportedOnBoard();
@@ -630,6 +632,32 @@ namespace ICE.Ui
                 ImGui.EndTooltip();
             }
             ImGui.SameLine(0, 4);
+        }
+
+        /// <summary>限定任務模式在等下一個任務開放：等哪個、何時開放；預測不了也在列上講明。</summary>
+        private static void DrawProvisionalWait()
+        {
+            if (SchedulerMain.State == IceState.Idle)
+                return;
+
+            if (Task_FindMission.TryGetProvisionalWait(out var wait))
+            {
+                var opening = wait.Opening;
+                var weather = opening.Kind == ProvisionalWindowPlan.OpeningKind.Weather;
+                var left = Task_FindMission.FormatWaitDuration((wait.OpensUtc - DateTime.UtcNow).TotalSeconds);
+                ImGui.TextColored(ImGuiColors.DalamudYellow,
+                    (weather ? "Next weather mission: [??]" : "Next timed mission: [??]").Loc(opening.SourceId));
+                ImGui.TextColored(ImGuiColors.DalamudYellow, GameTextUtil.StripGameIcons(wait.SourceName));
+                ImGui.TextUnformatted(weather
+                    ? "Opens when the weather turns to ?? (in ??)".Loc(wait.WeatherName, left)
+                    : "Opens at ET ?? (in ??)".Loc(Task_FindMission.FormatEtHour(opening.StartHour), left));
+            }
+            else if (Task_FindMission.TryGetProvisionalPeriodic(out var unknown))
+            {
+                ImGui.TextColored(ImGuiColors.DalamudGrey, "Next provisional mission: unknown (re-checking every 5 s)".Loc());
+                if (unknown.Count > 0 && ImGui.IsItemHovered())
+                    ImGui.SetTooltip("These checked missions cannot be predicted: ??".Loc(string.Join(", ", unknown.Select(id => $"[{id}]"))));
+            }
         }
 
         /// <summary>

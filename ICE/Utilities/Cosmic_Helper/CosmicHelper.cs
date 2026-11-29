@@ -89,6 +89,9 @@ public static unsafe partial class CosmicHelper
         public uint Rank { get; set; } = 1;
         public MissionAttributes Attributes { get; set; }
         public CosmicWeather Weather { get; set; }
+
+        /// <summary>天氣限定任務要的 <c>Weather</c> 列號（<c>WKSMissionLotterySpecialCond.Unknown0</c>）；0＝不限天氣或讀不到。</summary>
+        public uint RequiredWeatherId { get; set; } = 0;
         public uint StartTime { get; set; }
         public uint EndTime { get; set; }
         public uint ClassScore { get; set; } = 0;

@@ -26,6 +26,7 @@ namespace ICE.Scheduler
             Task_CriticalReturn.Reset();
             // 上一輪選的釣點（可能屬於中途停掉的那個任務）不帶進這一輪。
             Task_FindMission.ResetNavigationSelection();
+            Task_FindMission.ResetProvisionalWait();
             // 「這個任務的內建 preset 已交給 AutoHook」只在這一輪重新匯入後才採信。
             Utilities.GatheringHelper.PresetBaitPlans.ClearImported();
             Utilities.GatheringHelper.ScoreStagedPresets.ClearImported();
@@ -54,6 +55,7 @@ namespace ICE.Scheduler
             Handlers.TextAdvancedManager.Tick();
             // 佇列已經被中止了，「正要去領的任務」不再成立，別讓疊加層繼續顯示。
             Task_FindMission.ClearTargetMission();
+            Task_FindMission.EndProvisionalWait("已停止");
             if (P.Navmesh.Installed)
             {
                 if (byUser)

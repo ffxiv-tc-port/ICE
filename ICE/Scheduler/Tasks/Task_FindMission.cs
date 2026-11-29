@@ -1250,6 +1250,7 @@ namespace ICE.Scheduler.Tasks
                         mission.Select();
                         // 這條路徑沒走 InsertGrabMission，所以要自己標記目標任務。
                         TargetMissionId = id;
+                        ProvisionalMissionTaken();
                         CollectableUnlock.WarnIfMissing(id);
                         P.TaskManager.InsertMulti
                         (
@@ -1263,9 +1264,7 @@ namespace ICE.Scheduler.Tasks
                     }
                 }
 
-                IceLogging.ChatInfo("Provisional Grind has found no missions.".Loc(), "[ICE: Provisional Grind]");
-                IceLogging.ChatInfo("Going to wait ~5s before checking again".Loc(), "[ICE: Provisional Grind]");
-                P.TaskManager.EnqueueDelay(5000);
+                HandleNoProvisionalMission(ordered);
                 return true;
             }
 

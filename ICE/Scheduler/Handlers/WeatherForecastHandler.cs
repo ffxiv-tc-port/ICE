@@ -145,7 +145,7 @@ namespace ICE.Scheduler.Handlers
             var name = weather.Name.ExtractText();
             var iconId = (uint)weather.Icon;
 
-            return new(time, name, iconId);
+            return new(time, name, iconId, weather.RowId);
         }
         private static DateTime GetRootTime(double initialOffset)
         {
@@ -177,10 +177,13 @@ namespace ICE.Scheduler.Handlers
         }
     }
 
-    internal class WeatherForecast(DateTime time, string name, uint iconId)
+    internal class WeatherForecast(DateTime time, string name, uint iconId, uint weatherId = 0)
     {
         public DateTime Time = time;
         public string Name = name;
         public uint IconId = iconId;
+
+        /// <summary><c>Weather</c> 列號：圖示會重複（陰雲有好幾列同一個圖示），比對天氣限定任務要用這個。</summary>
+        public uint WeatherId = weatherId;
     }
 }

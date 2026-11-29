@@ -281,14 +281,21 @@ internal static unsafe class PlayerHandlers
     /// </remarks>
     private static (long, long)? GetEorzeaTime()
     {
-        var framework = Framework.Instance();
-        if (framework == null)
+        if (EorzeaSecondsNow() is not { } eorzeaTime)
             return null;
 
-        var eorzeaTime = framework->ClientTime.EorzeaTime;
         long hours = eorzeaTime / 3600 % 24;
         long minutes = eorzeaTime / 60 % 60;
         return (hours, minutes);
+    }
+
+    /// <summary>遊戲的艾奧傑亞時間（秒）；Framework 尚未就緒時回 null。只在框架執行緒呼叫。</summary>
+    internal static long? EorzeaSecondsNow()
+    {
+        var framework = Framework.Instance();
+        if (framework == null)
+            return null;
+        return framework->ClientTime.EorzeaTime;
     }
 
     public static (List<TimedInfo> currentMissions, List<TimedInfo> nextMissions) GetMissionsForHour()
