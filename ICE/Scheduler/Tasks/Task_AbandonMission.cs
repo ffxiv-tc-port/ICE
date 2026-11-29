@@ -216,9 +216,11 @@ namespace ICE.Scheduler.Tasks
             return false;
         }
 
+        /// <summary>兩邊都先去掉換行再逐字比：遊戲用 <c>\r</c> 分句，寫死的字串不必跟它的換行字元一致。</summary>
         private static string NormalizeWhitespace(string text)
         {
-            return text.Trim()
+            return text.ReplaceLineEndings("")
+                       .Trim()
                        .Replace('\u00A0', ' ')  // Non-breaking space to regular space
                        .Replace('\u2009', ' ')  // Thin space to regular space
                        .Replace('\u202F', ' ')  // Narrow no-break space to regular space

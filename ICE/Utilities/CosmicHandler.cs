@@ -31,7 +31,8 @@ namespace ICE.Utilities
             "受注中のミッションを破棄します。\rよろしいですか？",                 // Japanese
             "确定要放弃已领取的任务吗？",                                      // Simplified Chinese
             "수락한 임무를 포기하시겠습니까?",                                 // Korean
-            "確定要放棄已領取的任務嗎？"                                       // Traditional Chinese abandon
+            "確定要放棄已領取的任務嗎？",                                       // Traditional Chinese abandon
+            "確定要放棄已領取的任務嗎？\r※請注意，放棄臨時任務後無法立即再次領取臨時任務。"  // Traditional Chinese abandon (provisional mission variant)
         ];
 
         internal unsafe static bool IsMissionTimedOut()
