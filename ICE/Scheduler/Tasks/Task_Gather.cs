@@ -31,8 +31,21 @@ namespace ICE.Scheduler.Tasks
         private static Vector3 approachCenter;
         private static Vector3 approachPosition;
 
+        // 收藏品採集卡住看門狗：只在收藏品採集視窗開著、可以出手時計時。
+        private static readonly CollectableProgressWatchdog collectableWatchdog = new();
+        private static bool collectableRecoveryLogged;
+
+        private static void ResetCollectableWatchdog()
+        {
+            collectableWatchdog.Reset();
+            collectableRecoveryLogged = false;
+        }
+
         public static void Enqueue()
         {
+            if (!Svc.Condition[ConditionFlag.Gathering])
+                ResetCollectableWatchdog();
+
             // 剛結束一次限量採集點的採集，先把它記進耗盡集合；若整條路線都採光了，
             //     RecordCompletedLimitedNode 會直接把狀態切到 ScoreCheck 並清佇列，這裡就不再往下排。
             if (!Svc.Condition[ConditionFlag.Gathering] && RecordCompletedLimitedNode())
@@ -610,7 +623,8 @@ namespace ICE.Scheduler.Tasks
 
                     if (GenericHelpers.TryGetAddonMaster<Gathering>("Gathering", out var gather) && gather.IsAddonReady)
                     {
-                        // this is the first window that you see. 
+                        ResetCollectableWatchdog();
+                        // this is the first window that you see.
                         if (gather.CurrentIntegrity != 0)
                         {
                             if (collectableItem || reduceItems)
@@ -716,7 +730,27 @@ namespace ICE.Scheduler.Tasks
                         //   -> If missing durability, check to see if increaseInteg Skill is usable
                         //   -> If not missing durability, collect
 
-                        if (Mission_Settings.SelectedRotation == 1)
+                        bool canAct = !Player.IsAnimationLocked && !Player.IsCasting && !Player.IsMoving;
+                        bool recover = collectableWatchdog.Observe(
+                            new(CosmicHelper.CurrentLunarMission, activeGatherNodeId, collectable.ItemID),
+                            new(currentQuality, currentDur, PlayerHelper.GetGp(), Mission_Settings.CollectableStep, PlayerHelper.HasStatusId(3911)),
+                            canAct, Environment.TickCount64);
+                        if (!canAct || currentDur == 0)
+                            return false;
+
+                        if (recover)
+                        {
+                            if (!collectableRecoveryLogged)
+                            {
+                                IceLogging.Info($"收藏品採集連續 {CollectableProgressWatchdog.IdleBudgetMs / 1000} 秒可出手卻沒有進展，改為直接收下剩餘道具。" +
+                                                $"任務 {CosmicHelper.CurrentLunarMission}、道具 {collectable.ItemID}、收藏價值 {currentQuality}/{highQuality}、" +
+                                                $"耐久 {currentDur}/{maxDur}、GP {PlayerHelper.GetGp()}、步驟 {Mission_Settings.CollectableStep}→{Mission_Settings.NextCollectableStep}、" +
+                                                $"迴圈 {(Mission_Settings.SelectedRotation == 1 ? "GP" : "無 GP")}", "[Gather: Recovery]");
+                                collectableRecoveryLogged = true;
+                            }
+                            UseCollectableAction("Collect");
+                        }
+                        else if (Mission_Settings.SelectedRotation == 1)
                         {
                             NormalGpRotation(currentQuality, missingDur);
                         }
@@ -726,9 +760,14 @@ namespace ICE.Scheduler.Tasks
                         }
 
                     }
+                    else
+                    {
+                        ResetCollectableWatchdog();
+                    }
                 }
                 else
                 {
+                    collectableWatchdog.Suspend();
                     P.TaskManager.Insert(() => WaitToGather());
                     return true;
                 }
@@ -736,6 +775,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // No longer gathering an item. Time to check current state
+                ResetCollectableWatchdog();
                 GatherSkillDiag.Flush();
                 return true;
             }
