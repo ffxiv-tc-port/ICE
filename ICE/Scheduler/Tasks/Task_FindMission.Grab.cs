@@ -27,6 +27,9 @@ namespace ICE.Scheduler.Tasks
                 List<uint> BRank = new List<uint>();
                 List<uint> CRank = new List<uint>();
                 List<uint> DRank = new List<uint>();
+                var refusedOnBoard = new List<(uint Id, uint Rank)>();
+                // 每一輪重新挑；沿用上一輪的值會在挑不到時拿已經不在任務板上的任務去 First()。
+                missionToAbandon = 0;
 
                 // Track mission appearance counts
                 foreach (var mission in x.StellerMissions)
@@ -55,6 +58,12 @@ namespace ICE.Scheduler.Tasks
                     }
 
                     var rank = rerollMission.Rank;
+                    // 重骰＝先接下再放棄：遊戲拒絕領取的任務接不下來，也就丟不掉。
+                    if (IsRefusalSkipped(missionId))
+                    {
+                        refusedOnBoard.Add((missionId, rank));
+                        continue;
+                    }
                     switch (rank)
                     {
                         case 5: AExRank.Add(missionId); break;
@@ -235,6 +244,15 @@ namespace ICE.Scheduler.Tasks
                 }
                 else
                 {
+                    var refusedWanted = MissionRefusals.BlockingRerolls(refusedOnBoard,
+                        ExARankMissions.Count > 0 || ARankMissions.Count > 0, BRankMissions.Count > 0,
+                        CRankMissions.Count > 0, DRankMissions.Count > 0);
+                    if (refusedWanted.Count > 0)
+                    {
+                        StopAllRefused(refusedWanted);
+                        return true;
+                    }
+
                     // 🔴 這條路徑 `return false` ＝ NeoTaskManager **下一幀原地重跑同一個任務**
                     //    （在 NeoTaskManager 裡 false 才是「還沒好，再來一次」，null 是中止整個佇列）。
                     //    候選池空掉時條件不會自己改變，所以這行原本會一路噴到任務逾時為止。
@@ -323,6 +341,7 @@ namespace ICE.Scheduler.Tasks
             {
                 // 任務真的接下來了，「正要去領」的目標就過期了。
                 ClearTargetMission();
+                Refusals.NoteStarted(CosmicHelper.CurrentLunarMission);
                 Mission_Settings.ResetNodeCounter();
                 Mission_Settings.ResetSkillUse();
                 SchedulerMain.State = IceState.ExecutingMission;
@@ -397,6 +416,15 @@ namespace ICE.Scheduler.Tasks
                     }
                 }
 
+                // 剛被拒絕到列入跳過：回去重新挑任務（與逾時同一條出口），不再對它送開始。
+                if (IsRefusalSkipped(missionId))
+                {
+                    SchedulerMain.State = IceState.GrabMission;
+                    P.TaskManager.Tasks.Clear();
+                    timeoutAmount = 0;
+                    return true;
+                }
+
                 var selectedMission = mission.StellerMissions.Where(x => x.MissionId == missionId).FirstOrDefault();
                 if (selectedMission != null)
                 {
@@ -405,6 +433,7 @@ namespace ICE.Scheduler.Tasks
                     if (EzThrottler.Throttle("Initating the quest")
                         && AddonPressGuard.TryBeginPress("接取任務：送出開始任務", "WKSMission", mission, AddonPressGuard.BuildPressKey(true, 13, (int)missionId), AddonPressGuard.RoutineRePressEscapeFrames))
                     {
+                        Refusals.NoteAttempt(missionId, DateTime.UtcNow);
                         selectedMission.Initiate();
                     }
                     return false;

@@ -447,7 +447,7 @@ namespace ICE.Scheduler.Tasks
             {
                 foreach (var mission in x.StellerMissions)
                 {
-                    if (CriticalMissions.Contains(mission.MissionId))
+                    if (CriticalMissions.Contains(mission.MissionId) && !IsRefusalSkipped(mission.MissionId))
                     {
                         mission.Select();
                         InsertGrabMission(mission.MissionId);
@@ -486,7 +486,7 @@ namespace ICE.Scheduler.Tasks
 
                     foreach (var mission in x.StellerMissions)
                     {
-                        if (missionIds.Contains(mission.MissionId))
+                        if (missionIds.Contains(mission.MissionId) && !IsRefusalSkipped(mission.MissionId))
                         {
                             mission.Select();
                             // Insert the task for the following:
@@ -554,7 +554,7 @@ namespace ICE.Scheduler.Tasks
                         continue;
 
                     // Look for missions of this rank type
-                    var candidates = x.StellerMissions.Where(m => missionHashSet.Contains(m.MissionId)).ToList();
+                    var candidates = x.StellerMissions.Where(m => missionHashSet.Contains(m.MissionId) && !IsRefusalSkipped(m.MissionId)).ToList();
 
                     // 「依表格排序方式挑任務」：沿用「表格設定 → 排序方式」那個下拉選單的順序
                     // （經驗 I～V／宇宙點數／月面點數／地圖位置／職業分數…），與表格顯示共用同一份邏輯。
@@ -929,6 +929,7 @@ namespace ICE.Scheduler.Tasks
                             continue;
                         }
                         if (isManipReq && !manipUnlocked) { lastRelicPick.Manip++; continue; }
+                        if (IsRefusalSkipped(id)) { lastRelicPick.Refused++; continue; }
 
                         Dictionary<int, float> rewardDict = new();
                         foreach (var reward in mission.RelicXpInfo.OrderBy(x => x.Key))
@@ -1060,7 +1061,7 @@ namespace ICE.Scheduler.Tasks
         private struct RelicPickStats
         {
             public bool NotReady;
-            public int Listed, Level, Manual, NotEnabled, Unsupported, Manip, Stale;
+            public int Listed, Level, Manual, NotEnabled, Unsupported, Manip, Stale, Refused;
         }
 
         private static RelicPickStats lastRelicPick;
@@ -1084,7 +1085,7 @@ namespace ICE.Scheduler.Tasks
             var s = lastRelicPick;
             IceLogging.Info(
                 $"宇宙工具經驗模式找不到可以接的任務，停止。職業 {Player.JobId}：清單上 {s.Listed} 個任務，"
-                + $"未勾選 {s.NotEnabled}、等級不足 {s.Level}、手動模式 {s.Manual}、ICE 跑不動 {s.Unsupported}、需要「掌握」但沒學 {s.Manip}、上一個分頁殘留 {s.Stale}；"
+                + $"未勾選 {s.NotEnabled}、等級不足 {s.Level}、手動模式 {s.Manual}、ICE 跑不動 {s.Unsupported}、需要「掌握」但沒學 {s.Manip}、上一個分頁殘留 {s.Stale}、遊戲拒絕領取（暫時跳過）{s.Refused}；"
                 + $"「僅限已勾選的任務」={(C.XPRelicOnlyEnabled ? "開" : "關")}，這個職業在這個區域勾選的一般任務 {BasicMissionCount} 個"
                 + "（0 個就沒辦法重骰換一批）。要繼續的話：在任務表替這個職業勾選任務，或關掉「僅限已勾選的任務」。",
                 "[Relic Grind]");
@@ -1250,6 +1251,7 @@ namespace ICE.Scheduler.Tasks
 
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
             {
+                ordered = ordered.Where(id => !IsRefusalSkipped(id)).ToList();
                 foreach (var id in ordered)
                 {
                     var mission = x.StellerMissions.Where(x => x.MissionId == id).FirstOrDefault();

@@ -10,7 +10,8 @@ using Lumina.Text.ReadOnly;
 namespace ICE.Utilities;
 
 /// <summary>
-/// 從遊戲系統訊息認出宇宙探索任務的結束狀態（評價已定、宣告的獎章、拒絕垂釣、回報結果），記進 <see cref="Signals"/>。
+/// 從遊戲系統訊息認出宇宙探索任務的結束狀態（評價已定、宣告的獎章、拒絕垂釣、回報結果），記進 <see cref="Signals"/>；
+/// 拒絕領取任務另外交給 <see cref="Task_FindMission.Refusals"/>。
 /// </summary>
 /// <remarks>
 /// 契約：只讀訊息，不改內容、不動 isHandled；由遊戲的聊天處理在框架執行緒呼叫。ICE 沒在跑時第一行就回去。
@@ -76,6 +77,12 @@ internal static class MissionEndWatcher
 
     private static void Handle(uint id)
     {
+        if (id == MissionRefusals.RefusedMessage)
+        {
+            Task_FindMission.OnStartRefused();
+            return;
+        }
+
         var mission = CosmicHelper.CurrentLunarMission;
         var now = DateTime.UtcNow;
         var run = Signals.Run;
@@ -137,7 +144,8 @@ internal static class MissionEndWatcher
     {
         var sheet = Svc.Data.GetExcelSheet<LogMessage>();
         var list = new List<(uint, int, List<string>)>();
-        foreach (var id in MissionEndSignals.WatchedMessages)
+        uint[] watched = [.. MissionEndSignals.WatchedMessages, MissionRefusals.RefusedMessage];
+        foreach (var id in watched)
             if (sheet.TryGetRow(id, out var row))
                 list.Add((id, (int)row.LogKind.RowId, Literals(row.Text)));
 
@@ -145,7 +153,7 @@ internal static class MissionEndWatcher
 
         // 要使用者回報的診斷：樣本少於預期＝那幾則認不出來，該訊號退回舊行為（只靠 ICE 自己數）。
         IceLogging.Info(
-            $"任務結束訊息比對樣本 {list.Count}/{MissionEndSignals.WatchedMessages.Length} 則（｛…｝＝巨集）："
+            $"任務結束訊息比對樣本 {list.Count}/{watched.Length} 則（｛…｝＝巨集）："
             + string.Join(" ‖ ", list.Select(p => $"{p.Item1}[{p.Item2}]={string.Join("｛…｝", p.Item3)}")), "[Mission End]");
         return list.ToArray();
     }

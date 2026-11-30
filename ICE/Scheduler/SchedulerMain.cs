@@ -27,6 +27,8 @@ namespace ICE.Scheduler
             // 上一輪選的釣點（可能屬於中途停掉的那個任務）不帶進這一輪。
             Task_FindMission.ResetNavigationSelection();
             Task_FindMission.ResetProvisionalWait();
+            // 重新開始＝使用者可能已經補齊領取條件，被拒絕過的任務再給一次機會。
+            Task_FindMission.ResetRefusals();
             // 「這個任務的內建 preset 已交給 AutoHook」只在這一輪重新匯入後才採信。
             Utilities.GatheringHelper.PresetBaitPlans.ClearImported();
             Utilities.GatheringHelper.ScoreStagedPresets.ClearImported();
