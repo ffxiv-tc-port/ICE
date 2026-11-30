@@ -61,6 +61,7 @@ namespace ICE.Scheduler.Tasks
             {
                 IceLogging.Debug("Not currently gathering, starting fresh instead");
                 GatherSkillDiag.Flush();
+                CollectableGatherDiag.Flush();
                 P.TaskManager.EnqueueDelay(100);
 
                 // 這裡是 Enqueue（跑在 SchedulerMain.Tick 上、不在任務內），
@@ -658,7 +659,8 @@ namespace ICE.Scheduler.Tasks
                             else
                             {
                                 bool missingDur = gather.CurrentIntegrity != gather.TotalIntegrity;
-                                var targetSlot = PickTargetSlot(gather.GatheredItems, missionInfo, out var slotSource);
+                                var slots = gather.GatheredItems;
+                                var targetSlot = PickTargetSlot(slots, missionInfo, out var slotSource);
                                 if (targetSlot == null)
                                     return false; // 視窗開著卻一格道具都沒有＝還在刷新，下一幀再看。
                                 int gatherChance = targetSlot.GatherChance;
@@ -666,7 +668,7 @@ namespace ICE.Scheduler.Tasks
                                 int playerGp = PlayerHelper.GetGp();
 
                                 GatherSkillDiag.Begin("採集", CosmicHelper.CurrentLunarMission, missionInfo.Attributes, profileId, gatherConfig,
-                                                      playerGp, gatherChance, boonChance, missingDur, slotSource);
+                                                      playerGp, gatherChance, boonChance, missingDur, slotSource, slots: slots);
                                 if (UseGatherAction(profileId, gatherChance, boonChance, missingDur, playerGp))
                                 {
                                     return false;
@@ -730,6 +732,7 @@ namespace ICE.Scheduler.Tasks
                         //   -> If missing durability, check to see if increaseInteg Skill is usable
                         //   -> If not missing durability, collect
 
+                        CollectableGatherDiag.Observe(collectable, CosmicHelper.CurrentLunarMission, currentQuality, currentDur);
                         bool canAct = !Player.IsAnimationLocked && !Player.IsCasting && !Player.IsMoving;
                         bool recover = collectableWatchdog.Observe(
                             new(CosmicHelper.CurrentLunarMission, activeGatherNodeId, collectable.ItemID),
@@ -777,6 +780,7 @@ namespace ICE.Scheduler.Tasks
                 // No longer gathering an item. Time to check current state
                 ResetCollectableWatchdog();
                 GatherSkillDiag.Flush();
+                CollectableGatherDiag.Flush();
                 return true;
             }
 
@@ -1085,7 +1089,7 @@ namespace ICE.Scheduler.Tasks
                     {
                         if (EzThrottler.Throttle("Using special buff", 100))
                         {
-                            ActionManager.Instance()->UseAction(ActionType.GeneralAction, 27);
+                            CollectableGatherDiag.Record("CollectorsHigh", ActionManager.Instance()->UseAction(ActionType.GeneralAction, 27));
                         }
                     }
                     else if (CanUseCollectableAction("Scrutiny"))
@@ -1107,7 +1111,7 @@ namespace ICE.Scheduler.Tasks
                         {
                             if (EzThrottler.Throttle("Using special buff", 100))
                             {
-                                ActionManager.Instance()->UseAction(ActionType.GeneralAction, 27);
+                                CollectableGatherDiag.Record("CollectorsHigh", ActionManager.Instance()->UseAction(ActionType.GeneralAction, 27));
                             }
                         }
                         else if (CanUseCollectableAction("Scrutiny"))
@@ -1203,7 +1207,7 @@ namespace ICE.Scheduler.Tasks
             var actionId = collectorBuffs[action].ClassAction[jobId].ActionId;
             if (EzThrottler.Throttle("Using Action Buff", 100))
             {
-                ActionManager.Instance()->UseAction(ActionType.Action, actionId);
+                CollectableGatherDiag.Record(action, ActionManager.Instance()->UseAction(ActionType.Action, actionId));
             }
         }
         public static unsafe void UseCollectableAction(string action)
@@ -1214,7 +1218,7 @@ namespace ICE.Scheduler.Tasks
             var actionId = collectorAction[action].ClassAction[jobId].ActionId;
             if (EzThrottler.Throttle("using Action Action for collectables", 100))
             {
-                ActionManager.Instance()->UseAction(ActionType.Action, actionId);
+                CollectableGatherDiag.Record(action, ActionManager.Instance()->UseAction(ActionType.Action, actionId));
             }
         }
         public static bool? CheckReduceMission()
@@ -1264,7 +1268,12 @@ namespace ICE.Scheduler.Tasks
                         // 只擋「同一位址同參數組在 15 幀內再送」。
                         if (!Player.IsBusy
                             && AddonPressGuard.TryBeginPress("分解：分解道具", "PurifyItemSelector", desynthWindow, AddonPressGuard.BuildPressKey(true, 12, 0), AddonPressGuard.RoutineRePressEscapeFrames))
+                        {
+                            var reduceMissionId = CosmicHelper.CurrentLunarMission;
+                            ReductionDiag.Arm(reduceMissionId, Mission_Settings.item_collectableId,
+                                              CosmicHelper.SheetMissionDict.TryGetValue(reduceMissionId, out var reduceInfo) ? reduceInfo.Gathering_Min.Keys : Array.Empty<uint>());
                             ECommons.Automation.Callback.Fire(desynthWindow, true, 12, 0);
+                        }
                     }
                 }
                 else if (GenericHelpers.TryGetAddonMaster<WKSMissionInfomation>("WKSMissionInfomation", out var missionInfo) && missionInfo.IsAddonReady)
@@ -1291,6 +1300,7 @@ namespace ICE.Scheduler.Tasks
         {
             if (!Svc.Condition[ConditionFlag.Occupied39])
             {
+                ReductionDiag.Complete();
                 PlayerHelper.GetItemCount(Mission_Settings.item_collectableId, out var count);
                 if (count != 0)
                 {

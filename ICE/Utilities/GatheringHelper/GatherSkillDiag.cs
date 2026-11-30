@@ -1,3 +1,4 @@
+using ECommons.UIHelpers.AddonMasterImplementations;
 using ICE.Config;
 using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
@@ -35,9 +36,12 @@ internal static class GatherSkillDiag
     private static int? remainingNeeded;
     private static int bountifulMinItem;
     private static readonly List<string> casts = new();
+    // 進點當下各格道具的持有數；Flush 時重數一次，差值＝本點實際獲得數。
+    private static readonly Dictionary<uint, int> startCounts = new();
 
     internal static void Begin(string source, uint missionId, MissionAttributes attributes, int profileId, GatherProfile profile,
-                               int gp, int gatherChance, int boonChance, bool missingDur, string slotSource, int? remainingNeeded = null)
+                               int gp, int gatherChance, int boonChance, bool missingDur, string slotSource, int? remainingNeeded = null,
+                               AddonMaster.Gathering.GatheredItem[]? slots = null)
     {
         if (active && GatherSkillDiag.missionId == missionId && !(sawMissingDur && !missingDur))
         {
@@ -62,6 +66,17 @@ internal static class GatherSkillDiag
         GatherSkillDiag.remainingNeeded = remainingNeeded;
         bountifulMinItem = profile.GatherBuffs.BountifulMinItem;
         casts.Clear();
+
+        startCounts.Clear();
+        if (slots != null)
+        {
+            foreach (var slot in slots)
+            {
+                var itemId = slot.ItemID;
+                if (itemId != 0 && !startCounts.ContainsKey(itemId) && PlayerHelper.GetItemCount(itemId, out var count))
+                    startCounts[itemId] = count;
+            }
+        }
 
         var sb = new StringBuilder();
         foreach (var (key, buff) in profile.GatherBuffs.Buffs)
@@ -98,11 +113,31 @@ internal static class GatherSkillDiag
             used += $"（另有 {droppedCasts} 次未列出）";
         IceLogging.Info(
             $"任務 {missionId}（{GatherProfileKinds.LogName(kind)}）用採集配置 #{profileId}「{profileName}」"
-            + $"{(midNode ? "（中途接手）" : string.Empty)}：進點 GP {startGp}；機率讀自{slotSource}：採集率 {gatherChance}%、"
+            + $"{(midNode ? "（中途接手）" : string.Empty)}：進點 GP {startGp}；本點實際獲得 {DescribeGained()}；"
+            + $"機率讀自{slotSource}：採集率 {gatherChance}%、"
             + (boonChance > 0 ? $"額外採集獎勵率 {boonChance}%；" : "額外採集獎勵率讀不到（饋贈一律不放）；")
             + (remainingNeeded is int left ? $"素材還缺 {left}（少於最少獲得數 {bountifulMinItem} 就不放高產II／豐收II）；" : string.Empty)
             + $"放了：{used}；配置有勾：{enabledSkills}",
             $"[採集技能診斷|{source}]");
         casts.Clear();
+        startCounts.Clear();
+    }
+
+    /// <summary>「7 個」或多種道具時「7 個（道具 a×6、道具 b×1）」；進點時沒拿到道具清單回「讀不到」。</summary>
+    private static string DescribeGained()
+    {
+        if (startCounts.Count == 0)
+            return "讀不到";
+
+        int total = 0;
+        var parts = new List<string>();
+        foreach (var (itemId, before) in startCounts)
+        {
+            if (!PlayerHelper.GetItemCount(itemId, out var now) || now == before)
+                continue;
+            total += now - before;
+            parts.Add($"{itemId}×{now - before}");
+        }
+        return parts.Count > 1 ? $"{total} 個（{string.Join("、", parts)}）" : $"{total} 個";
     }
 }

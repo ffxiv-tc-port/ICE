@@ -396,10 +396,11 @@ namespace ICE.Scheduler.Tasks
                         // this is the first window that you see. 
                         if (gather.CurrentIntegrity != 0)
                         {
-                            var targetSlot = PickDualTargetSlot(gather.GatheredItems, missionInfo, out var remainingNeeded, out var slotSource);
+                            var slots = gather.GatheredItems;
+                            var targetSlot = PickDualTargetSlot(slots, missionInfo, out var remainingNeeded, out var slotSource);
                             int boonChance = targetSlot?.BoonChance ?? 0;
                             GatherSkillDiag.Begin("雙職業", CosmicHelper.CurrentLunarMission, missionInfo.Attributes, profileId, gatherConfig, PlayerHelper.GetGp(),
-                                                  targetSlot?.GatherChance ?? 0, boonChance, gather.CurrentIntegrity != gather.TotalIntegrity, slotSource, remainingNeeded);
+                                                  targetSlot?.GatherChance ?? 0, boonChance, gather.CurrentIntegrity != gather.TotalIntegrity, slotSource, remainingNeeded, slots);
                             foreach (var action in Mission_Settings.SkillUseAmount)
                             {
                                 var key = action.Key;
