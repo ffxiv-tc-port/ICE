@@ -10,7 +10,7 @@ namespace ICE.Config
     public class MissionConfigs : IYamlConfig
     {
         // 新檔從 9 起算，不是最新的 12：載入時 ConfigMigrator 會照跑 9→12 的步驟
-        // （補採集增益、任務 1000 改用內建預設、機甲滑桿搬家）。改成 12＝新使用者少跑這幾步。
+        // （補採集增益、任務 1000 改用內建預設、11→12 只推版號）。改成 12＝新使用者少跑這幾步。
         public int ConfigVersion { get; set; } = 9;
 
         #region Safety Settings
@@ -167,21 +167,6 @@ namespace ICE.Config
         // ⚠️ 主視窗自己的開關 ShowOverlay 預設是**關**的——所以沒開主視窗的人
         //    仍然會拿到獨立視窗，這個合併不會讓任何人的功能憑空消失。
         public bool ShowMechaInOverlay { get; set; } = true;
-
-        // 下面兩個是舊鍵：值已由 ConfigMigrator.MigrateMechaGlobalSlidersToPerSkill 搬進
-        //      MechaShapeOverrides[42258].AngleDeg / [42150].Primary，效果值逐一相同。
-        //      欄位刻意留著不刪：①舊設定檔還原得回來 ②遷移本身要讀它們。
-        //      ⚠️ 新碼一律走 MechaActionShapes.ConeAngleFor()／TryResolve()，不要再讀這兩個鍵——
-        //      讀了會靜默忽略 per-skill 覆蓋（失敗形式是「滑桿沒作用」）。
-
-        // 舊鍵：宇宙火焰噴射器（42258）的扇形**全**角（度）。遊戲資料裡沒有（Omen=0），240 是實機校準的起點。
-        public float MechaConeAngleDeg { get; set; } = 240f;
-
-        // 宇宙鑽頭（42150）的矩形長度（公尺）。
-        // ⚠️ 這是**校準**不是資料修正：真值仍未知（沒有命中/未命中的地面真相），
-        //    所以做成滑桿（2~10）讓使用者自己收斂；拉回 7 就是退回 Lumina 原值。
-        // 📌 半寬（XAxisModifier/2 = 2.5）沒有任何回報指出不準，維持走 Lumina 不開設定。
-        public float MechaDrillLength { get; set; } = 4f;
 
         // ---- per-skill 形狀覆蓋（Utilities/MechaOps/MechaActionShapes.cs）----
         // 技能 id → 各維度的覆蓋值。**預設空字典＝完全沿用現行有效值**

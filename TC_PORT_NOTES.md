@@ -97,10 +97,10 @@
 ## 6. 設定檔
 
 - **兩套並存**：YAML `Mission Config.yaml`（`MissionConfigs`，所有現役設定）＋EzConfig `DefaultConfig.json`（`Configuration`，舊版設定，只給遷移用）。上游現在只剩 EzConfig `Config`（前 10 條第 2 條）｜驗：設定資料夾裡兩個檔都在
-- **世代**：`ConfigVersion` 新檔預設 9，遷移鏈跑到 12；11→12 是我方的 `MigrateMechaGlobalSlidersToPerSkill`。新的遷移從 13 起，不要沿用上游編號 — `Config/ConfigMigrator.cs`｜驗：使用者檔的 `configVersion`｜`16d7388` `161185a`
+- **世代**：`ConfigVersion` 新檔預設 9，遷移鏈跑到 12；11→12 原本是我方的機甲全域滑桿搬家，舊版已全部下架後只剩推版號。新的遷移從 13 起，不要沿用上游編號 — `Config/ConfigMigrator.cs`｜驗：使用者檔的 `configVersion`｜`16d7388` `161185a`
 - **存檔**：`Save()` 走去抖動＋每個路徑一把互斥鎖（啟動時 527 次並行寫入失敗）；序列化在主執行緒拍快照、寫檔在背景，靠序號守衛不寫回舊快照（並行修改時 YamlDotNet 擲的例外原本被吞成「存檔失敗」）— `Config/MissionConfigs.cs`、`Config/YamlConfigManager.cs`｜靜默：設定沒存到｜驗：log 沒有「Failed to save MissionConfigs」｜`e02f893` `161185a` `5571b0a`
 - **新鍵**：YamlDotNet 缺鍵吃欄位初始值 ⇒ 新鍵的預設對既有使用者也生效；新設定一律以原行為當預設（刻意的例外：`GatherPickClosestNode` 預設開）— `Config/MissionConfigs.cs`｜驗：欄位初始值
-- **舊鍵不刪**：舊的分頁顯示開關 `Show_*`、機甲舊滑桿 `MechaConeAngleDeg`／`MechaDrillLength` 停止讀取但欄位留著（拿掉欄位＝使用者檔裡那些值再也讀不回來）｜驗：欄位還在 `MissionConfigs`｜`8810296` `16d7388`
+- **舊鍵不刪**：舊的分頁顯示開關 `Show_*` 停止讀取但欄位留著（拿掉欄位＝使用者檔裡那些值再也讀不回來）｜驗：欄位還在 `MissionConfigs`｜`8810296`；例外：機甲舊滑桿 `MechaConeAngleDeg`／`MechaDrillLength` 的值在 v12 已搬進 `MechaShapeOverrides`、所有 release 都是 v12，欄位已拿掉（檔裡殘留的鍵讀取時略過）
 - **任務鍵 0**：寫入端擋掉，既有的由 `ConfigMigrator.UpdateConfigMissionList` 清掉（冪等）｜驗：使用者檔的 `missionConfig` 沒有鍵 0｜`009a761`
 
 ## 7. 在地化

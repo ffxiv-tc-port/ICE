@@ -227,9 +227,8 @@ internal static class MechaActionShapes
     /// <summary>
     /// 宇宙鑽頭（42150）矩形長度的<b>內建校準值</b>，取代先前的全域設定鍵 <c>C.MechaDrillLength</c>。
     /// 📌 值本身沒有變（舊鍵的預設就是 4.0）；
-    /// 變的是它從「一個使用者可調的全域鍵」變成「per-skill 覆蓋的預設底值」。
-    /// 使用者調過的舊值由 <c>ConfigMigrator</c>（設定版本 11→12）搬進
-    /// <c>C.MechaShapeOverrides[42150].Primary</c>，所以效果值逐一相同。
+    /// 變的是它從「一個使用者可調的全域鍵」變成「per-skill 覆蓋的預設底值」
+    /// （<c>C.MechaShapeOverrides[42150].Primary</c>）。
     /// </summary>
     public const float DrillCalibratedLength = 4f;
 
