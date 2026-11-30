@@ -43,7 +43,7 @@ internal static class NpcApproach
             if (distance < StopRange)
             {
                 var r = P.Navmesh.StopOwn();
-                IceLogging.Info($"已走到 {npc.Name} 附近，停下導航：{r.Why}（取消算路={r.CancelledPathfind}、停止路徑={r.StoppedPath}）", "[NpcApproach]");
+                IceLogging.Info($"已走到 {npc.Name} 附近，停下導航：{r.Why}（{r.Kind}）", "[NpcApproach]");
                 return true;
             }
 

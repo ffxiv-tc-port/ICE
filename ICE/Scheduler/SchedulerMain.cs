@@ -70,7 +70,7 @@ namespace ICE.Scheduler
                 {
                     var r = P.Navmesh.StopOwn();
                     if (r.HadIssued)
-                        IceLogging.Info($"停止 ICE 自己的移動：{r.Why}（取消算路={r.CancelledPathfind}、停止路徑={r.StoppedPath}）", "[Schedular - Disable Plugin]");
+                        IceLogging.Info($"停止 ICE 自己的移動：{r.Why}（{r.Kind}）", "[Schedular - Disable Plugin]");
                 }
             }
 

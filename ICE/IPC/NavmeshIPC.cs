@@ -8,14 +8,26 @@ using System.Threading.Tasks;
 #nullable disable
 namespace ICE.IPC;
 
-public class NavmeshIPC : IVnavPort
+public class NavmeshIPC
 {
     public const string Name = "vnavmesh";
     public const string Repo = "https://raw.githubusercontent.com/ffxiv-tc-port/DalamudPluginsTC/main/repo.json";
     public NavmeshIPC()
     {
         EzIPC.Init(this, Name);
-        own = new VnavOwnPath(this, () => System.Environment.TickCount64);
+        routing = new VnavOwnedRouting(
+            owner: "ICE",
+            pathfindAndMoveToOwned: (dest, fly, owner) => (PathfindAndMoveToOwnedRpc ?? throw new IpcNotReadyError("vnavmesh.SimpleMove.PathfindAndMoveToOwned"))(dest, fly, owner),
+            pathfindAndMoveToLegacy: (dest, fly) => PathfindAndMoveToRpc(dest, fly),
+            stopIfOwner: owner => (StopIfOwnerRpc ?? throw new IpcNotReadyError("vnavmesh.Path.StopIfOwner"))(owner),
+            legacyPathfindInProgress: () => PathfindInProgress(),
+            legacyIsRunning: () => IsRunning(),
+            legacyNumQueued: () => PathfindNumQueuedRpc(),
+            legacyCancelAll: () => PathfindCancelAllRpc(),
+            legacyStop: () => Stop(),
+            providerLoaded: () => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == Name && p.IsLoaded),
+            logInfo: message => IceLogging.Info(message, NavFaultHandle),
+            nowMs: () => System.Environment.TickCount64);
     }
     public bool Installed => Utils.HasPlugin(Name);
 
@@ -51,11 +63,10 @@ public class NavmeshIPC : IVnavPort
     /// </para>
     public bool PathfindAndMoveTo(Vector3 destination, bool fly)
     {
-        own.NoteIssued(destination);
         userStopIssuedPathfind = true;
         try
         {
-            return PathfindAndMoveToRpc(destination, fly);
+            return routing.PathfindAndMoveTo(destination, fly);
         }
         catch (System.Reflection.TargetInvocationException e)
         {
@@ -74,13 +85,17 @@ public class NavmeshIPC : IVnavPort
     // 端點名寫死成字面值，理由同 PathfindAndMoveToRpc。
     [EzIPC("Nav.PathfindCancelAll")] private readonly Action PathfindCancelAllRpc;
     [EzIPC("Nav.PathfindNumQueued")] private readonly Func<int> PathfindNumQueuedRpc;
-    [EzIPC("Path.ListWaypoints")] private readonly Func<List<Vector3>> ListWaypointsRpc;
+
+    // 帶擁有者的端點（vnavmesh a5220d3 起）。本檔 EzIPC.Init 沒帶 SafeWrapper ⇒ 舊版沒有這幾支時擲 IpcNotReadyError，
+    // VnavOwnedRouting 靠它判斷退回舊端點。端點名寫死成字面值，理由同 PathfindAndMoveToRpc。
+    [EzIPC("SimpleMove.PathfindAndMoveToOwned")] private readonly Func<Vector3, bool, string, bool> PathfindAndMoveToOwnedRpc;
+    [EzIPC("Path.StopIfOwner")] private readonly Func<string, bool> StopIfOwnerRpc;
 
     /// <summary>ICE 自己送出的移動（<see cref="PathfindAndMoveTo"/>）。只在框架執行緒讀寫。</summary>
-    private readonly VnavOwnPath own;
+    private readonly VnavOwnedRouting routing;
 
-    /// <summary>ICE 送出的移動還沒結束（還在算，或在走而且終點是 ICE 最後送的目的地）。</summary>
-    internal bool IssuedPathfind => own.HasIssued;
+    /// <summary>ICE 送過移動、還沒被 <see cref="StopOwn"/> 結案（舊端點送的看到結束也會放）。</summary>
+    internal bool IssuedPathfind => routing.HasIssued;
 
     /// <summary>給使用者停止用的舊旗標：ICE 送過尋路、而且 SimpleMove 從那之後一直在算（看到一次「沒在算」就放）。只在框架執行緒讀寫。</summary>
     private bool userStopIssuedPathfind;
@@ -102,11 +117,11 @@ public class NavmeshIPC : IVnavPort
             if (!inProgress)
                 userStopIssuedPathfind = false;
         }
-        own.Observe();
+        routing.Observe();
     }
 
     /// <summary>
-    /// 使用者按停止時用（行為同改成 VnavOwnPath 之前）：只取消 ICE 自己送出、可能還在算的尋路；
+    /// 使用者按停止時用（行為同改成只停自己之前）：只取消 ICE 自己送出、可能還在算的尋路；
     /// 沒送過或已算完就不碰（不取消別的插件的尋路）。查不到「還在算」時照舊取消。
     /// </summary>
     public void CancelOwnPathfind()
@@ -136,17 +151,10 @@ public class NavmeshIPC : IVnavPort
     }
 
     /// <summary>
-    /// 只停 ICE 自己發起的移動：算路要「只剩這一筆」且送出 30 秒內才取消（vnavmesh 只有全域取消），
-    /// 在走的路徑要終點對得上才停。問不到 vnavmesh 一律不動手。
+    /// 只停 ICE 自己發起的移動：新版 vnavmesh 用 Path.StopIfOwner（提供端認擁有者）；舊版退回全域停止，
+    /// 但只在 ICE 送過、而且從那之後一直在算或在走時才停。問不到 vnavmesh 一律不動手。
     /// </summary>
-    internal VnavOwnPath.StopResult StopOwn() => own.StopOwn();
-
-    bool IVnavPort.PathIsRunning() => IsRunning();
-    bool IVnavPort.SimpleMoveInProgress() => PathfindInProgress();
-    int IVnavPort.NavPathfindNumQueued() => PathfindNumQueuedRpc();
-    IReadOnlyList<Vector3> IVnavPort.PathWaypoints() => ListWaypointsRpc();
-    void IVnavPort.PathStop() => Stop();
-    void IVnavPort.NavPathfindCancelAll() => PathfindCancelAllRpc();
+    internal VnavOwnedRouting.StopResult StopOwn() => routing.StopOwn();
 
     [EzIPC("Path.%m")] public readonly Action<List<Vector3>, bool> MoveTo;
     [EzIPC("Path.%m")] public readonly Action Stop;
