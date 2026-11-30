@@ -445,6 +445,12 @@ namespace ICE.Config
         /// </remarks>
         public bool GatherPickClosestNode { get; set; } = true;
 
+        /// <summary>
+        /// 數量型任務（限量採集點／限時計分／採集指定數量，緊急任務除外）在高產II 加成算得出 +3 時，
+        /// 不放莫非王土II（與莫非王土），改以高產II 為主。算不出加成時照原本的技能順序。
+        /// </summary>
+        public bool GatherPreferBountifulOnPlus3 { get; set; } = true;
+
         #region Cordial Settings
 
         public bool AutoCordial { get; set; } = false;

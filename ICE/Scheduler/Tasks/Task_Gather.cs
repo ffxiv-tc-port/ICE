@@ -669,7 +669,7 @@ namespace ICE.Scheduler.Tasks
 
                                 GatherSkillDiag.Begin("採集", CosmicHelper.CurrentLunarMission, missionInfo.Attributes, profileId, gatherConfig,
                                                       playerGp, gatherChance, boonChance, missingDur, slotSource, slots: slots);
-                                if (UseGatherAction(profileId, gatherChance, boonChance, missingDur, playerGp))
+                                if (UseGatherAction(profileId, gatherChance, boonChance, missingDur, playerGp, targetSlot.ItemID))
                                 {
                                     return false;
                                 }
@@ -828,7 +828,8 @@ namespace ICE.Scheduler.Tasks
                 return false;
             }
         }
-        public static unsafe bool UseGatherAction(int profileId, int gatherChance, int? boonChance, bool missingDur, int availableGp)
+        /// <param name="targetItemId">這一輪要採的那一格道具；高產II 優先用它算加成，0＝不知道（維持原本順序）。</param>
+        public static unsafe bool UseGatherAction(int profileId, int gatherChance, int? boonChance, bool missingDur, int availableGp, uint targetItemId = 0)
         {
             C.GatherProfiles.TryGetValue(profileId, out var gatherProfile);
             if (gatherProfile == null)
@@ -954,6 +955,8 @@ namespace ICE.Scheduler.Tasks
                 string action = buff.Key;
                 if (CanUseGatheringAction(action, profileId, missingDur, boonChance))
                 {
+                    if (BountifulYieldPriority.ShouldSkipYield(action, profileId, targetItemId))
+                        continue;
                     var actionInfo = GatheringUtil.GathActionDict[action];
                     if (EzThrottler.Throttle($"Using Gathering Action: {action}"))
                     {

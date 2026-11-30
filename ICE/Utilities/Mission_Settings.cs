@@ -76,6 +76,7 @@ namespace ICE.Utilities
         {
             foreach (var key in SkillUseAmount.Keys.ToList())
                 SkillUseAmount[key] = 0;
+            GatheringHelper.BountifulYieldPriority.ResetMissionLog();
         }
 
         internal static bool Abandon = false;

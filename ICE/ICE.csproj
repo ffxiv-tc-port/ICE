@@ -56,6 +56,7 @@
 
 	<ItemGroup>
 		<EmbeddedResource Include="Resources\MissionScores.csv" />
+		<EmbeddedResource Include="Resources\IlvConvertTable.csv" />
 	</ItemGroup>
 
 	<ItemGroup>

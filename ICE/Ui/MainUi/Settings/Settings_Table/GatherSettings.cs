@@ -200,6 +200,16 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                                    "If set to 0, it'll never use a cordial even with it enabled (because... you'll never have 0 gp)").Loc());
             }
 
+            bool preferBountiful = C.GatherPreferBountifulOnPlus3;
+            if (ImGui.Checkbox("Quantity missions: prefer Bountiful Yield II when its bonus is +3".Loc() + "###ICEPreferBountifulOnPlus3", ref preferBountiful))
+            {
+                C.GatherPreferBountifulOnPlus3 = preferBountiful;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(("Limited node, timed and gather-X-amount missions (not critical missions): when your Gathering is high enough " +
+                               "for Bountiful Yield II to add +3 to the item being gathered, King's Yield II / King's Yield are skipped so GP goes to Bountiful Yield II instead. " +
+                               "If the bonus can't be worked out, the profile's normal skill order is used. The decision is written to the log once per mission.").Loc());
+
             if (ImGui.CollapsingHeader("Food Settings".Loc() + "###ICEFoodSettings"))
             {
                 bool useFood = C.UseGatheringFood;
