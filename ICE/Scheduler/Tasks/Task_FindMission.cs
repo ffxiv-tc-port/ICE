@@ -1127,6 +1127,8 @@ namespace ICE.Scheduler.Tasks
                 "[Relic XP Finder]");
         }
 
+        private static readonly OtherZoneSkipLog otherZoneSkipLog = new();
+
         public static unsafe bool? CheckAllProvisional()
         {
             List<uint> WeatherMissions = new();
@@ -1157,8 +1159,6 @@ namespace ICE.Scheduler.Tasks
                         if (m.Value.TerritoryId != Player.Territory)
                         {
                             checkedOtherZone.Add(m.Key);
-                            IceLogging.Debug($"Skipping: [{m.Key}] due to being in a different zone");
-                            IceLogging.Debug($"Current Zone: {Player.Territory} | Mission Zone: {m.Value.TerritoryId}");
                             continue;
                         }
 
@@ -1183,6 +1183,14 @@ namespace ICE.Scheduler.Tasks
                             WeatherMissions.Add(m.Key);
                     }
                 }
+            }
+
+            // 每次找任務都會把另一顆星球勾選的任務整批跳過一次，逐筆記會洗掉整份 log；改成狀態有變才記一行。
+            if (IceLogging.IsEnabled(IceLogging.LogLevel.Debug))
+            {
+                var skipLine = otherZoneSkipLog.Next(Player.Territory, checkedOtherZone, id => CosmicHelper.SheetMissionDict[id].TerritoryId);
+                if (skipLine != null)
+                    IceLogging.Debug(skipLine, "[ICE: Provisional Grind]");
             }
 
             IceLogging.Debug($"Weather Mission Count: {WeatherMissions.Count}");
