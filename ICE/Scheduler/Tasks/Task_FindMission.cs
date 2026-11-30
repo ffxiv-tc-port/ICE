@@ -46,8 +46,7 @@ namespace ICE.Scheduler.Tasks
         private static readonly Random _random = new Random();
         private static uint missionToAbandon = 0;
 
-        private static int timeoutAmount = 0;
-        private static int maxTimeout = 10;
+        private static readonly GrabTimeout grabTimeout = new(10);
 
         /// <summary>
         /// 排程器已經挑好、正要去領的任務 ID（尚未接下來）。0 = 目前沒有選定目標。
@@ -1260,6 +1259,7 @@ namespace ICE.Scheduler.Tasks
                         mission.Select();
                         // 這條路徑沒走 InsertGrabMission，所以要自己標記目標任務。
                         TargetMissionId = id;
+                        grabTimeout.Reset();
                         ProvisionalMissionTaken();
                         CollectableUnlock.WarnIfMissing(id);
                         P.TaskManager.InsertMulti

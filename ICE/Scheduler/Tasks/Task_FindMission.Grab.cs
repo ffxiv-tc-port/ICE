@@ -327,6 +327,7 @@ namespace ICE.Scheduler.Tasks
             // ⚠️ 不能只靠 CheckReroll 裡那個 ExecutingMission 分支清 —— 挑到任務的那一輪
             //    CheckStandard 直接 return true，根本不會再走到 CheckReroll。
             triedJobsThisSweep.Clear();
+            grabTimeout.Reset();
             P.TaskManager.InsertMulti(
                 new(() => Navmesh_MoveToMission(missionId), "Checking if movement is necessary", Utils.TaskConfig),
                 new(() => FrameDelay(8), "Waiting 8 frames before next action"),
@@ -345,7 +346,7 @@ namespace ICE.Scheduler.Tasks
                 Mission_Settings.ResetNodeCounter();
                 Mission_Settings.ResetSkillUse();
                 SchedulerMain.State = IceState.ExecutingMission;
-                timeoutAmount = 0;
+                grabTimeout.Reset();
                 return true;
             }
             else if (GenericHelpers.TryGetAddonMaster<SelectYesno>("SelectYesno", out var select) && select.IsAddonReady)
@@ -401,17 +402,11 @@ namespace ICE.Scheduler.Tasks
             {
                 if (!reroll)
                 {
-                    if (FrameThrottler.Throttle("Timeout Check", 16))
-                    {
-                        timeoutAmount+= 1;
-                    }
-
-                    if (timeoutAmount >= maxTimeout)
+                    if (grabTimeout.Tick(FrameThrottler.Throttle("Timeout Check", 16)))
                     {
                         IceLogging.Info("We've met the timeout threshold on grabbing a mission. Unsure if the timer just... ran out or something? *-shrugs-* starting the whol process again");
                         SchedulerMain.State = IceState.GrabMission;
                         P.TaskManager.Tasks.Clear();
-                        timeoutAmount = 0;
                         return true;
                     }
                 }
@@ -421,7 +416,7 @@ namespace ICE.Scheduler.Tasks
                 {
                     SchedulerMain.State = IceState.GrabMission;
                     P.TaskManager.Tasks.Clear();
-                    timeoutAmount = 0;
+                    grabTimeout.Reset();
                     return true;
                 }
 
