@@ -22,11 +22,39 @@ namespace ICE.Scheduler.Tasks
         private static Vector3 fishingHoleLoc = Vector3.Zero;
         private static uint fishingHoleMission;
 
+        /// <summary>限定任務等待中先替這個任務選過釣點（只用來寫「開放時已在釣點」的 log）；跟著釣點選擇一起清。</summary>
+        private static uint prepositionedMission;
+
         /// <summary>清掉單輪的導航選擇（選中的釣點）。ICE 每次開始時呼叫，不把上一輪的目的地帶過來。</summary>
         internal static void ResetNavigationSelection()
         {
             fishingHoleLoc = Vector3.Zero;
             fishingHoleMission = 0;
+            prepositionedMission = 0;
+        }
+
+        /// <summary>任務會走釣點導航：分支順序與 <see cref="Navmesh_MoveToMission"/> 一致（先判採集）。</summary>
+        private static bool IsFishingNavMission(uint missionId)
+            => CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var m)
+               && !m.Attributes.HasFlag(MissionAttributes.Gather) && m.Attributes.HasFlag(MissionAttributes.Fish);
+
+        /// <summary>任務的寫死釣點清單；兩層都可能缺（見 <see cref="Navmesh_MoveToMission"/>）。</summary>
+        private static bool TryGetFishingHoles(uint territory, Vector2 location, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out List<GatheringUtil.FisherSpotInfo>? holes)
+        {
+            holes = null;
+            return GatheringUtil.MoonFishingLocations.TryGetValue(territory, out var territorySpots)
+                   && territorySpots.TryGetValue(location, out holes)
+                   && holes.Count > 0;
+        }
+
+        /// <summary>隨機選一個釣點並記下屬於哪個任務；限定任務等待中先前往與開放後前往共用。</summary>
+        private static void SelectFishingHole(uint missionId, List<GatheringUtil.FisherSpotInfo> holes)
+        {
+            var randomIndex = new Random().Next(holes.Count);
+            fishingHoleLoc = holes[randomIndex].FishingSpot;
+            fishingHoleMission = missionId;
+            IceLogging.Info($"任務 {missionId}：選定第 {randomIndex} 個釣點（共 {holes.Count} 個）{fishingHoleLoc}，開始前往。",
+                            "[FindMission: 釣點]");
         }
 
         public static unsafe bool? Navmesh_MoveToMission(uint missionId)
@@ -197,9 +225,7 @@ namespace ICE.Scheduler.Tasks
                 // 🔴 MoonFishingLocations 是**寫死在原始碼裡的釣點座標表**（上游照國際服建的）：外層鍵是區域 ID、
                 //    內層鍵是任務的地圖旗標座標，而且是 Vector2 的**浮點數相等比對** —— 跟遊戲資料之間沒有任何共同保證，
                 //    所以兩層都用 TryGetValue（裸索引找不到鍵是丟例外、不是回 null）。
-                if (!GatheringUtil.MoonFishingLocations.TryGetValue(territory, out var territorySpots)
-                    || !territorySpots.TryGetValue(location, out var fishingHole)
-                    || fishingHole.Count == 0)
+                if (!TryGetFishingHoles(territory, location, out var fishingHole))
                 {
                     if (EzThrottler.Throttle("ICE: fishing hole data missing", 5000))
                     {
@@ -231,6 +257,8 @@ namespace ICE.Scheduler.Tasks
                         if (Player.DistanceTo(fishSpot.FishingSpot) < 2)
                         {
                             IceLogging.Info("We're currently at a fishing spot! Continuing onto facing position -> grabbing the mission");
+                            if (prepositionedMission == missionId)
+                                IceLogging.Info($"限定任務：開放時已在任務 {missionId} 的釣點，直接接任務。", "[FindMission: 釣點]");
                             ResetNavigationSelection();
                             return true;
                         }
@@ -239,15 +267,8 @@ namespace ICE.Scheduler.Tasks
 
                 if (fishingHoleLoc == Vector3.Zero)
                 {
-                    var _random = new Random();
-                    var randomIndex = _random.Next(fishingHole.Count);
                     if (EzThrottler.Throttle("Setting destination"))
-                    {
-                        fishingHoleLoc = fishingHole[randomIndex].FishingSpot;
-                        fishingHoleMission = missionId;
-                        IceLogging.Info($"任務 {missionId}：選定第 {randomIndex} 個釣點（共 {fishingHole.Count} 個）{fishingHoleLoc}，開始前往。",
-                                        "[FindMission: 釣點]");
-                    }
+                        SelectFishingHole(missionId, fishingHole);
                 }
                 else if (!Task_NavmeshMove.NavToDestination(fishingHoleLoc))
                 {
@@ -261,6 +282,8 @@ namespace ICE.Scheduler.Tasks
                 {
                     // 抵達就在同一幀往下走；選中的點已保證屬於這個任務，不再交給下一幀另一套判斷。
                     IceLogging.Info($"任務 {missionId}：已抵達選定的釣點 {fishingHoleLoc}，接著領任務。", "[FindMission: 釣點]");
+                    if (prepositionedMission == missionId)
+                        IceLogging.Info($"限定任務：開放時已在前往任務 {missionId} 的釣點（等待中先選好的同一點），沒有重騎。", "[FindMission: 釣點]");
                     ResetNavigationSelection();
                     return true;
                 }

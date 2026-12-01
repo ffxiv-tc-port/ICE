@@ -349,6 +349,9 @@ namespace ICE.Config
         /// <summary>上面那個「連續幾次」。小於 1 一律當 1。</summary>
         public int ProvisionalDemoteAfterMisses { get; set; } = 2;
 
+        /// <summary>限定任務模式等開放時，下一個開放的只會是一個勾選的釣魚任務，就先騎到它的釣點等。新鍵，預設開。</summary>
+        public bool ProvisionalPrepositionFishing { get; set; } = true;
+
         // 標準任務的階級挑選順序（使用者可以拖曳調整，例如想先刷低階把任務數衝上去）。
         // ⚠️ 讀取端一定要補上這裡缺少的階級，否則舊設定檔或手動編輯少了某一階，
         //    那一階的任務會永遠不被挑到 —— 靜默失效。見 Task_FindMission.RankOrder。

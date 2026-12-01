@@ -441,7 +441,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                 float buttonRowHeight = (ImGui.GetTextLineHeight() + 8 * globalScale + 4 * globalScale) + scrollbarSize;
 
                 if (C.GrindProvisionals)
+                {
                     DrawProvisionalGoldRow();
+                    DrawProvisionalPrepositionRow();
+                }
 
                 using (var missionButtons = ImRaii.Child("##tab_scroll", new Vector2(0, buttonRowHeight), false, ImGuiWindowFlags.HorizontalScrollbar))
                 {
@@ -671,6 +674,22 @@ namespace ICE.Ui.MainUi.ModeSelect
 
             if (onlyUngolded)
                 DrawProvisionalDemoteRow();
+        }
+
+        /// <summary>限定任務模式：等開放時先前往下一個釣魚任務的釣點。</summary>
+        private static void DrawProvisionalPrepositionRow()
+        {
+            bool preposition = C.ProvisionalPrepositionFishing;
+            if (ImGui.Checkbox("Ride to the fishing spot while waiting".Loc() + "###ICEProvisionalPrepositionFishing", ref preposition))
+            {
+                C.ProvisionalPrepositionFishing = preposition;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(("While Provisional Grind waits for a time-limited mission to open, if the next one to open is a single checked fishing mission, " +
+                                "I.C.E. rides to its fishing spot right away and takes the mission there as soon as it opens.\n" +
+                                "It stays put when the next opening is weather-limited, more than one mission opens at once, the mission is not fishing, " +
+                                "or the opening is more than 20 minutes away (checked again later).\n" +
+                                "Off: wait where you are and ride after the mission opens.").Loc());
         }
 
         /// <summary>「只刷未金星」的子選項：連續沒金星就排到最後。</summary>

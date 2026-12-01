@@ -145,4 +145,35 @@ internal static class ProvisionalWindowPlan
             return new(DecisionKind.Retry, RetryRealSeconds, next, openings, unknown);
         return new(DecisionKind.Wait, Math.Min(next.SecondsUntil + ArrivalBufferRealSeconds, MaxWaitRealSeconds), next, openings, unknown);
     }
+
+    /// <summary>同時開放的判定寬度（現實秒）：同一份決策裡同一時段的候選秒數相等，留一點浮點餘裕。</summary>
+    internal const double SameOpeningRealSeconds = 1;
+
+    /// <summary>等待中可以先前往開工點的任務：這次等待結束時會開放、而且開放的只會是這一個勾選的釣魚任務。</summary>
+    /// <param name="isFishing">任務會走釣點導航（與實際前往任務地點時的分支判定一致）。</param>
+    /// <returns>(任務, null)；不先前往時 (0, 原因)。</returns>
+    internal static (uint MissionId, string? Skip) PrepositionTarget(Decision decision, IReadOnlySet<uint> candidates, Func<uint, bool> isFishing)
+    {
+        if (decision.Kind != DecisionKind.Wait || decision.Next is not { } next)
+            return (0, "沒有預測到開放時間");
+        if (next.Kind != OpeningKind.Time)
+            return (0, "不是時間限定");
+        if (decision.WaitSeconds < next.SecondsUntil)
+            return (0, "開放時間超過單次等待上限，下一輪再判斷");
+
+        uint source = 0;
+        foreach (var o in decision.Openings)
+        {
+            if (o.SecondsUntil > next.SecondsUntil + SameOpeningRealSeconds)
+                continue;
+            if (source != 0 && o.SourceId != source)
+                return (0, "同時開放的不只一個任務");
+            source = o.SourceId;
+        }
+        if (!candidates.Contains(source))
+            return (0, $"開放的 [{source}] 不在勾選的候選裡");
+        if (!isFishing(source))
+            return (0, $"[{source}] 不是釣魚任務");
+        return (source, null);
+    }
 }

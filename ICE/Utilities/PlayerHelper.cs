@@ -258,12 +258,28 @@ public class PlayerHelper
 
             if (itemCondition <= below)
             {
-                IceLogging.Debug($"Found an item that needed repair. Condition: {itemCondition}");
+                LogRepairNeedChange(below, true, itemCondition);
                 return true;
             }
         }
 
+        LogRepairNeedChange(below, false, 0);
         return false;
+    }
+
+    // 修理中每幀都會判定：同一門檻只在「需要／不需要修理」改變時各記一行。只在框架執行緒呼叫。
+    private static readonly Dictionary<float, bool> repairNeedLogged = new();
+
+    private static void LogRepairNeedChange(float below, bool needed, int itemCondition)
+    {
+        var known = repairNeedLogged.TryGetValue(below, out var previous);
+        if (known && previous == needed)
+            return;
+        repairNeedLogged[below] = needed;
+        if (needed)
+            IceLogging.Debug($"Found an item that needed repair. Condition: {itemCondition}（門檻 {below}）");
+        else if (known)
+            IceLogging.Debug($"修理門檻 {below}：裝備耐久都已高於門檻。");
     }
 
     public class ManipInfo
