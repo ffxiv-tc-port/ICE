@@ -444,6 +444,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 {
                     DrawProvisionalGoldRow();
                     DrawProvisionalPrepositionRow();
+                    DrawProvisionalGapFillRow();
                 }
 
                 using (var missionButtons = ImRaii.Child("##tab_scroll", new Vector2(0, buttonRowHeight), false, ImGuiWindowFlags.HorizontalScrollbar))
@@ -690,6 +691,34 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 "It stays put when the next opening is weather-limited, more than one mission opens at once, the mission is not fishing, " +
                                 "or the opening is more than 20 minutes away (checked again later).\n" +
                                 "Off: wait where you are and ride after the mission opens.").Loc());
+        }
+
+        /// <summary>限定任務模式：等開放的空檔先接勾選的一般任務；開著才顯示安全餘裕。</summary>
+        private static void DrawProvisionalGapFillRow()
+        {
+            bool gapFill = C.ProvisionalGapFill;
+            if (ImGui.Checkbox("Fill the wait with regular missions".Loc() + "###ICEProvisionalGapFill", ref gapFill))
+            {
+                C.ProvisionalGapFill = gapFill;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(("While Provisional Grind waits for a time-limited mission to open, I.C.E. first takes one checked regular mission that will surely finish before the opening.\n" +
+                                "Estimate = the longest of that mission's last 10 turn-ins (needs at least 3), plus travel for gathering/fishing. " +
+                                "It must fit in the time left minus the safety margin, 30 s of fixed overhead, and 150 s to ride to the fishing spot when that option applies.\n" +
+                                "Missions of the current job are tried first. If none fits, it may switch once to another job (job priority order) that has one that fits, counting 15 s for the switch.\n" +
+                                "A mission once taken is always finished. No filling when a checked mission is weather-limited or its opening can't be predicted.\n" +
+                                "Off: just wait.").Loc());
+            if (!gapFill)
+                return;
+
+            ImGui.SameLine();
+            var margin = C.ProvisionalGapFillMarginSeconds;
+            ImGui.SetNextItemWidth(UiScale.Px(90f));
+            if (ImGui.InputInt("Safety margin (s)".Loc() + "###ICEProvisionalGapFillMargin", ref margin, 10))
+            {
+                C.ProvisionalGapFillMarginSeconds = ProvisionalGapFillPlan.ClampMargin(margin);
+                C.Save();
+            }
         }
 
         /// <summary>「只刷未金星」的子選項：連續沒金星就排到最後。</summary>

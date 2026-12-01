@@ -51,6 +51,7 @@ namespace ICE.Scheduler.Tasks
             provisionalAnnouncedSource = 0;
             provisionalPreposition = 0;
             provisionalPrepositionArrived = false;
+            ResetGapFill();
         }
 
         /// <summary>中止佇列的停止路徑用：等待中就記一行結束並清掉。</summary>
@@ -156,6 +157,11 @@ namespace ICE.Scheduler.Tasks
                         IceLogging.Info($"限定任務：勾選的 {candidates.Count} 個候選都不在任務板上，其中預測不了開放時間的："
                                         + (decision.Unknown.Count == 0 ? "（沒有候選或讀不到艾奧傑亞時間）" : string.Join("、", decision.Unknown.Select(id => $"[{id}]")))
                                         + "；維持每 5 秒重查，之後重查不再重複這段訊息。", ProvisionalHandle);
+                        if (C.ProvisionalGapFill)
+                        {
+                            NoteGap(0, DateTime.MinValue);
+                            GapFillSkip("有預測不了開放時間的候選", null);
+                        }
                     }
                     P.TaskManager.EnqueueDelay(5000);
                     return;
@@ -166,8 +172,16 @@ namespace ICE.Scheduler.Tasks
                     return;
             }
 
+            var decidedUtc = DateTime.UtcNow;
+            if (C.ProvisionalGapFill && TryBeginGapFill(decision, candidates, decidedUtc))
+                return;
+            StartProvisionalWait(decision, candidates, decidedUtc);
+        }
+
+        /// <summary>預測得到下一個開放：排等待任務等到那時（期間視設定先騎到釣點）。<paramref name="now"/>＝做決策的時刻。</summary>
+        private static void StartProvisionalWait(Plan.Decision decision, IReadOnlyList<uint> candidates, DateTime now)
+        {
             var next = decision.Next!.Value;
-            var now = DateTime.UtcNow;
             var opens = now.AddSeconds(next.SecondsUntil);
             var until = now.AddSeconds(decision.WaitSeconds);
             var capped = decision.WaitSeconds < next.SecondsUntil;

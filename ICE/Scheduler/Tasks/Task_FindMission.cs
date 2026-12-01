@@ -1131,6 +1131,7 @@ namespace ICE.Scheduler.Tasks
 
         public static unsafe bool? CheckAllProvisional()
         {
+            NoteGapFillReturned();
             List<uint> WeatherMissions = new();
             List<uint> SequenceMissions = new();
             List<uint> TimedMissions = new();

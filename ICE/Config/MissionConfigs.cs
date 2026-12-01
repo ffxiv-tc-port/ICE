@@ -352,6 +352,12 @@ namespace ICE.Config
         /// <summary>限定任務模式等開放時，下一個開放的只會是一個勾選的釣魚任務，就先騎到它的釣點等。新鍵，預設開。</summary>
         public bool ProvisionalPrepositionFishing { get; set; } = true;
 
+        /// <summary>限定任務模式等開放的空檔夠長時，先接一個勾選的一般任務填空（見 ProvisionalGapFillPlan）。新鍵，預設關。</summary>
+        public bool ProvisionalGapFill { get; set; } = false;
+
+        /// <summary>填空任務預估做完後，離開放至少還要留這麼多秒；讀取端夾在 30～600。</summary>
+        public int ProvisionalGapFillMarginSeconds { get; set; } = 60;
+
         // 標準任務的階級挑選順序（使用者可以拖曳調整，例如想先刷低階把任務數衝上去）。
         // ⚠️ 讀取端一定要補上這裡缺少的階級，否則舊設定檔或手動編輯少了某一階，
         //    那一階的任務會永遠不被挑到 —— 靜默失效。見 Task_FindMission.RankOrder。
