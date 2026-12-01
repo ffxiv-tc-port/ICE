@@ -797,14 +797,14 @@ namespace ICE.Ui
                 var (classScore, cappedClassScore, totalScores, classId) = CosmicHelper.GetCosmicClassScores();
 
                 ImGui.TextUnformatted(string.Create(CultureInfo.InvariantCulture,
-                    $"{Svc.Data.GetExcelSheet<ClassJob>().GetRow(classId).Abbreviation}: {(float)cappedClassScore / 500_000:P} ({classScore:N0})"));
+                    $"{Svc.Data.GetExcelSheet<ClassJob>().GetRow(classId).Name}: {(float)cappedClassScore / 500_000:P} ({classScore:N0})"));
                 ImGui.SameLine();
                 using (ImRaii.Disabled())
                 {
                     ImGui.TextUnformatted("--");
                     ImGui.SameLine();
                     ImGui.TextUnformatted(string.Create(CultureInfo.InvariantCulture,
-                        $"All: {(float)totalScores / 11 / 500_000:P} ({SeIconChar.CrossWorld.ToIconChar()} {11 * 500_000 - totalScores:N0})"));
+                        $"{"All".Loc()}: {(float)totalScores / 11 / 500_000:P} ({SeIconChar.CrossWorld.ToIconChar()} {11 * 500_000 - totalScores:N0})"));
                 }
             }
             catch
