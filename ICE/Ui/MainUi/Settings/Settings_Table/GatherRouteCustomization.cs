@@ -1,5 +1,6 @@
 using Dalamud.Interface.Colors;
 using ICE.Utilities.GatheringHelper;
+using ICE.Utilities.ImGuiTools;
 using System.Collections.Generic;
 using System.IO;
 
@@ -22,7 +23,7 @@ internal static class GatherRouteCustomization
 
     public static void Draw()
     {
-        ImGui.TextWrapped(("The plugin ships with a built-in gathering route for every mission flag. " +
+        ImGui_Tools.FoldedHelp(("The plugin ships with a built-in gathering route for every mission flag. " +
                            "Drop your own .yaml into the custom folder and it replaces the built-in route " +
                            "for that same zone and flag - the built-in one is never deleted, so you can always go back.").Loc());
 

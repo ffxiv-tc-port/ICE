@@ -1,4 +1,5 @@
 using Dalamud.Interface;
+using ICE.Utilities.ImGuiTools;
 
 namespace ICE.Ui.MainUi.Settings.Settings_Table
 {
@@ -11,69 +12,107 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
     {
         public static void Draw()
         {
-            ImGui.TextWrapped(("Turn off the sidebar entries you never use. " +
+            if (!SettingsSearch.Active)
+            {
+                ImGui_Tools.FoldedHelp(("Turn off the sidebar entries you never use. " +
                                "The Settings entry itself can never be hidden - these switches live in it, " +
                                "so there is always a way back.").Loc());
-            ImGui.Dummy(new(0, 5));
-
-            bool showMissions = C.Show_Page_Missions;
-            if (ImGui.Checkbox("Show Missions".Loc() + "###ICEShowPageMissions", ref showMissions))
-            {
-                C.Show_Page_Missions = showMissions;
-                C.Save();
+                ImGui.Dummy(new(0, 5));
             }
 
-            bool showGathering = C.Show_Page_Gathering;
-            if (ImGui.Checkbox("Show Gathering".Loc() + "###ICEShowPageGathering", ref showGathering))
+            var showMissionsLabel = "Show Missions".Loc();
+            if (SettingsSearch.Row(showMissionsLabel))
             {
-                C.Show_Page_Gathering = showGathering;
-                C.Save();
+                bool showMissions = C.Show_Page_Missions;
+                if (ImGui.Checkbox(showMissionsLabel + "###ICEShowPageMissions", ref showMissions))
+                {
+                    C.Show_Page_Missions = showMissions;
+                    C.Save();
+                }
             }
 
-            bool showHubActivities = C.Show_Page_HubActivities;
-            if (ImGui.Checkbox("Show Hub Activities".Loc() + "###ICEShowPageHubActivities", ref showHubActivities))
+            var showGatheringLabel = "Show Gathering".Loc();
+            if (SettingsSearch.Row(showGatheringLabel))
             {
-                C.Show_Page_HubActivities = showHubActivities;
-                C.Save();
+                bool showGathering = C.Show_Page_Gathering;
+                if (ImGui.Checkbox(showGatheringLabel + "###ICEShowPageGathering", ref showGathering))
+                {
+                    C.Show_Page_Gathering = showGathering;
+                    C.Save();
+                }
             }
 
-            bool showMechaOps = C.Show_Page_MechaOps;
-            if (ImGui.Checkbox("Show Mecha Ops".Loc() + "###ICEShowPageMechaOps", ref showMechaOps))
+            var showHubActivitiesLabel = "Show Hub Activities".Loc();
+            if (SettingsSearch.Row(showHubActivitiesLabel))
             {
-                C.Show_Page_MechaOps = showMechaOps;
-                C.Save();
+                bool showHubActivities = C.Show_Page_HubActivities;
+                if (ImGui.Checkbox(showHubActivitiesLabel + "###ICEShowPageHubActivities", ref showHubActivities))
+                {
+                    C.Show_Page_HubActivities = showHubActivities;
+                    C.Save();
+                }
             }
 
-            bool showHelp = C.Show_Page_Help;
-            if (ImGui.Checkbox("Show Help & Diagnostics".Loc() + "###ICEShowPageHelp", ref showHelp))
+            var showMechaOpsLabel = "Show Mecha Ops".Loc();
+            if (SettingsSearch.Row(showMechaOpsLabel))
             {
-                C.Show_Page_Help = showHelp;
-                C.Save();
+                bool showMechaOps = C.Show_Page_MechaOps;
+                if (ImGui.Checkbox(showMechaOpsLabel + "###ICEShowPageMechaOps", ref showMechaOps))
+                {
+                    C.Show_Page_MechaOps = showMechaOps;
+                    C.Save();
+                }
+            }
+
+            var showHelpLabel = "Show Help & Diagnostics".Loc();
+            if (SettingsSearch.Row(showHelpLabel))
+            {
+                bool showHelp = C.Show_Page_Help;
+                if (ImGui.Checkbox(showHelpLabel + "###ICEShowPageHelp", ref showHelp))
+                {
+                    C.Show_Page_Help = showHelp;
+                    C.Save();
+                }
             }
 
             // ---- 側欄下半的三個內嵌控件組 ----
             // 上面五個管的是「會切頁」的一級項；這三個管的是直接畫在側欄裡的控件組。
             // 📌 全部預設 true，所以升上來的人版面完全不變。
-            bool showMoonSelection = C.Show_Side_MoonSelection;
-            if (ImGui.Checkbox("Show Moon Selection".Loc() + "###ICEShowSideMoonSelection", ref showMoonSelection))
+            var showMoonSelectionLabel = "Show Moon Selection".Loc();
+            if (SettingsSearch.Row(showMoonSelectionLabel))
             {
-                C.Show_Side_MoonSelection = showMoonSelection;
-                C.Save();
+                bool showMoonSelection = C.Show_Side_MoonSelection;
+                if (ImGui.Checkbox(showMoonSelectionLabel + "###ICEShowSideMoonSelection", ref showMoonSelection))
+                {
+                    C.Show_Side_MoonSelection = showMoonSelection;
+                    C.Save();
+                }
             }
 
-            bool showClassSelection = C.Show_Side_ClassSelection;
-            if (ImGui.Checkbox("Show Class Selection".Loc() + "###ICEShowSideClassSelection", ref showClassSelection))
+            var showClassSelectionLabel = "Show Class Selection".Loc();
+            if (SettingsSearch.Row(showClassSelectionLabel))
             {
-                C.Show_Side_ClassSelection = showClassSelection;
-                C.Save();
+                bool showClassSelection = C.Show_Side_ClassSelection;
+                if (ImGui.Checkbox(showClassSelectionLabel + "###ICEShowSideClassSelection", ref showClassSelection))
+                {
+                    C.Show_Side_ClassSelection = showClassSelection;
+                    C.Save();
+                }
             }
 
-            bool showToolRelicXp = C.Show_Side_ToolRelicXp;
-            if (ImGui.Checkbox("Show Tool Relic XP".Loc() + "###ICEShowSideToolRelicXp", ref showToolRelicXp))
+            var showToolRelicXpLabel = "Show Tool Relic XP".Loc();
+            if (SettingsSearch.Row(showToolRelicXpLabel))
             {
-                C.Show_Side_ToolRelicXp = showToolRelicXp;
-                C.Save();
+                bool showToolRelicXp = C.Show_Side_ToolRelicXp;
+                if (ImGui.Checkbox(showToolRelicXpLabel + "###ICEShowSideToolRelicXp", ref showToolRelicXp))
+                {
+                    C.Show_Side_ToolRelicXp = showToolRelicXp;
+                    C.Save();
+                }
             }
+
+            if (SettingsSearch.Active)
+                return;
 
             ImGui.Dummy(new(0, 5));
             // 📌 這一行講的是「藏起來的東西去哪了」：側欄不留佔位提示，在這裡講一次就好。

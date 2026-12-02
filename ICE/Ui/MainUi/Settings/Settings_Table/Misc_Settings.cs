@@ -23,77 +23,111 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
         //    而 id 預設就是標籤本身 —— 兩節翻成同一個字串會靜默共用開合狀態。
         internal static void DrawSettingsPage()
         {
-            if (ImGui_Tools.PageSection("Stop When...".Loc(), "ICESecStopWhen", defaultOpen: true))
+            SettingsSearch.BeginPage();
+            try
+            {
+                DrawSettingsSections();
+            }
+            finally
+            {
+                SettingsSearch.EndPage();
+            }
+        }
+
+        private static void DrawSettingsSections()
+        {
+            if (SettingsSearch.Section("Stop When...".Loc(), "ICESecStopWhen", defaultOpen: true))
                 StopWhen.Draw();
 
-            if (ImGui_Tools.PageSection("Safety Settings".Loc(), "ICESecSafety"))
+            if (SettingsSearch.Section("Safety Settings".Loc(), "ICESecSafety"))
                 SafetySettings.Draw();
 
             // 自動使用道具與自動修理併成一節：各自的小標題留著當子標題，中間的 Separator() 也保留。
-            if (ImGui_Tools.PageSection("Automation".Loc(), "ICESecAutomation"))
+            if (SettingsSearch.Section("Automation".Loc(), "ICESecAutomation"))
             {
                 AutoUse();
                 Separator();
                 RepairSettings();
             }
 
-            if (ImGui_Tools.PageSection("Mount Settings".Loc(), "ICESecMount"))
+            if (SettingsSearch.Section("Mount Settings".Loc(), "ICESecMount"))
                 MountSelection();
 
             // 「交件之後會發生什麼事」都收在這一節（與上面 Automation 節同形狀：
             // 子區塊各自帶小標題，中間用 Separator 分開）。
-            if (ImGui_Tools.PageSection("Post Mission Commands".Loc(), "ICESecPostMission"))
+            if (SettingsSearch.Section("Post Mission Commands".Loc(), "ICESecPostMission"))
             {
                 TurninPraiseSettings();
                 Separator();
                 PostMissionCommands();
             }
 
-            if (ImGui_Tools.PageSection("Mission Playlists".Loc(), "ICESecMissionPlaylists"))
+            if (SettingsSearch.Section("Mission Playlists".Loc(), "ICESecMissionPlaylists"))
                 MissionPlaylists();
 
-            if (ImGui_Tools.PageSection("Overlay Window".Loc(), "ICESecOverlay"))
+            if (SettingsSearch.Section("Overlay Window".Loc(), "ICESecOverlay"))
                 OverlaySettings();
 
-            if (ImGui_Tools.PageSection("Interface & Navigation".Loc(), "ICESecInterface"))
+            if (SettingsSearch.Section("Interface & Navigation".Loc(), "ICESecInterface"))
                 InterfaceSettings.Draw();
 
-            if (ImGui_Tools.PageSection("Record Settings".Loc(), "ICESecRecords"))
+            if (SettingsSearch.Section("Record Settings".Loc(), "ICESecRecords"))
                 TimeRecords();
         }
 
 
         private static void OverlaySettings()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.WindowMaximize, "Overlay Window".Loc());
-            ImGui.Dummy(new (0, 5));
+            var overlayTitle = "Overlay Window".Loc();
+            if (SettingsSearch.Group(overlayTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.WindowMaximize, overlayTitle);
+                ImGui.Dummy(new (0, 5));
+            }
 
+            // 下面三個子項的停用條件吃這個值，所以先讀出來，不跟著列一起被搜尋藏掉。
             bool showOverlay = C.ShowOverlay;
-            if (ImGui.Checkbox("Show Overlay".Loc() + "###ICEShowOverlay", ref showOverlay))
+            var showOverlayLabel = "Show Overlay".Loc();
+            if (SettingsSearch.Row(showOverlayLabel))
             {
-                C.ShowOverlay = showOverlay;
-                C.Save();
+                if (ImGui.Checkbox(showOverlayLabel + "###ICEShowOverlay", ref showOverlay))
+                {
+                    C.ShowOverlay = showOverlay;
+                    C.Save();
+                }
             }
 
-            bool ShowSeconds = C.ShowSeconds;
-            if (ImGui.Checkbox("Show Seconds".Loc() + "###ICEShowSeconds", ref ShowSeconds))
+            var showSecondsLabel = "Show Seconds".Loc();
+            if (SettingsSearch.Row(showSecondsLabel))
             {
-                C.ShowSeconds = ShowSeconds;
-                C.Save();
+                bool ShowSeconds = C.ShowSeconds;
+                if (ImGui.Checkbox(showSecondsLabel + "###ICEShowSeconds", ref ShowSeconds))
+                {
+                    C.ShowSeconds = ShowSeconds;
+                    C.Save();
+                }
             }
 
-            bool showExpOverlay = C.ShowExpBars;
-            if (ImGui.Checkbox("Show Experience Bars on Overlay".Loc() + "###ICEShowExpBars", ref showExpOverlay))
+            var showExpLabel = "Show Experience Bars on Overlay".Loc();
+            if (SettingsSearch.Row(showExpLabel))
             {
-                C.ShowExpBars = showExpOverlay;
-                C.Save();
+                bool showExpOverlay = C.ShowExpBars;
+                if (ImGui.Checkbox(showExpLabel + "###ICEShowExpBars", ref showExpOverlay))
+                {
+                    C.ShowExpBars = showExpOverlay;
+                    C.Save();
+                }
             }
 
-            bool showTotalScore = C.ShowTotalScore;
-            if (ImGui.Checkbox("Show Total Score".Loc() + "###ICEShowTotalScore", ref showTotalScore))
+            var showTotalScoreLabel = "Show Total Score".Loc();
+            if (SettingsSearch.Row(showTotalScoreLabel))
             {
-                C.ShowTotalScore = showTotalScore;
-                C.Save();
+                bool showTotalScore = C.ShowTotalScore;
+                if (ImGui.Checkbox(showTotalScoreLabel + "###ICEShowTotalScore", ref showTotalScore))
+                {
+                    C.ShowTotalScore = showTotalScore;
+                    C.Save();
+                }
             }
 
             // ---- 疊加層各區塊 ----
@@ -103,47 +137,56 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             {
                 ImGui.Indent();
 
-                bool showWeather = C.ShowOverlayWeather;
-                if (ImGui.Checkbox("Show Weather Forecast".Loc() + "###ICEShowOverlayWeather", ref showWeather))
+                var showWeatherLabel = "Show Weather Forecast".Loc();
+                var showWeatherHelp = ("The weather line on the overlay: what it is now, what comes next, and how long " +
+                                      "until it changes.\nOn by default - turning it off only hides the line.").Loc();
+                if (SettingsSearch.Row(showWeatherLabel, showWeatherHelp))
                 {
-                    C.ShowOverlayWeather = showWeather;
-                    C.Save();
-                }
-                ImGui.SameLine();
-                ImGui.TextDisabled("?");
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    ImGui_Tools.TooltipInDisabled(("The weather line on the overlay: what it is now, what comes next, and how long " +
-                                      "until it changes.\nOn by default - turning it off only hides the line.").Loc());
-                }
-
-                bool showTimed = C.ShowOverlayTimedMissions;
-                if (ImGui.Checkbox("Show Timed Missions".Loc() + "###ICEShowOverlayTimedMissions", ref showTimed))
-                {
-                    C.ShowOverlayTimedMissions = showTimed;
-                    C.Save();
-                }
-                ImGui.SameLine();
-                ImGui.TextDisabled("?");
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    ImGui_Tools.TooltipInDisabled(("The job icons for the missions available this hour and the next one.\n" +
-                                      "On by default - turning it off only hides the line.").Loc());
+                    bool showWeather = C.ShowOverlayWeather;
+                    if (ImGui.Checkbox(showWeatherLabel + "###ICEShowOverlayWeather", ref showWeather))
+                    {
+                        C.ShowOverlayWeather = showWeather;
+                        C.Save();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("?");
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui_Tools.TooltipInDisabled(showWeatherHelp);
                 }
 
-                bool showJobScore = C.ShowOverlayJobScore;
-                if (ImGui.Checkbox("Show Job Score Bars".Loc() + "###ICEShowOverlayJobScore", ref showJobScore))
+                var showTimedLabel = "Show Timed Missions".Loc();
+                var showTimedHelp = ("The job icons for the missions available this hour and the next one.\n" +
+                                      "On by default - turning it off only hides the line.").Loc();
+                if (SettingsSearch.Row(showTimedLabel, showTimedHelp))
                 {
-                    C.ShowOverlayJobScore = showJobScore;
-                    C.Save();
+                    bool showTimed = C.ShowOverlayTimedMissions;
+                    if (ImGui.Checkbox(showTimedLabel + "###ICEShowOverlayTimedMissions", ref showTimed))
+                    {
+                        C.ShowOverlayTimedMissions = showTimed;
+                        C.Save();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("?");
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui_Tools.TooltipInDisabled(showTimedHelp);
                 }
-                ImGui.SameLine();
-                ImGui.TextDisabled("?");
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    ImGui_Tools.TooltipInDisabled(("The relic tool score bar for the job of your current mission.\n" +
+
+                var showJobScoreLabel = "Show Job Score Bars".Loc();
+                var showJobScoreHelp = ("The relic tool score bar for the job of your current mission.\n" +
                                       "This is a different line from 'Show Total Score' above, which is the combined one.\n" +
-                                      "On by default - turning it off only hides the bars.").Loc());
+                                      "On by default - turning it off only hides the bars.").Loc();
+                if (SettingsSearch.Row(showJobScoreLabel, showJobScoreHelp))
+                {
+                    bool showJobScore = C.ShowOverlayJobScore;
+                    if (ImGui.Checkbox(showJobScoreLabel + "###ICEShowOverlayJobScore", ref showJobScore))
+                    {
+                        C.ShowOverlayJobScore = showJobScore;
+                        C.Save();
+                    }
+                    ImGui.SameLine();
+                    ImGui.TextDisabled("?");
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui_Tools.TooltipInDisabled(showJobScoreHelp);
                 }
 
                 ImGui.Unindent();

@@ -18,102 +18,153 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
     {
         private static void AutoUse()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.PersonRays, "Auto-Use".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
+            var autoUseTitle = "Auto-Use".Loc();
+            if (SettingsSearch.Group(autoUseTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.PersonRays, autoUseTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
 
             // 📌 英文鍵刻意維持 "Auto-Use Moon Sprint" 不改：那是 ini 的查找鍵，
             //    改掉會讓既有的繁中條目與上游合併同時失配。中文譯名（官方術語「宇宙衝刺」）在 ini 那一側。
-            bool AutoMoonSprint = C.MoonSprint;
-            if (ImGui.Checkbox("Auto-Use Moon Sprint".Loc() + "###ICEAutoMoonSprint", ref AutoMoonSprint))
-            {
-                C.MoonSprint = AutoMoonSprint;
-                C.Save();
-            }
-            ImGui.SameLine();
-            ImGui.TextDisabled("?");
-            if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip(("In a Cosmic Exploration zone, keeps Stellar Sprint up while you are moving.\n" +
+            var moonSprintLabel = "Auto-Use Moon Sprint".Loc();
+            var moonSprintHelp = ("In a Cosmic Exploration zone, keeps Stellar Sprint up while you are moving.\n" +
                                   "Crafters and gatherers get Stellar Sprint (the 1-second-recast one). " +
                                   "Any other job falls back to the ordinary Sprint, exactly as before.\n" +
                                   "It never fires while mounted, casting, gathering, crafting, in a cutscene, or between areas.\n" +
-                                  "It also pauses while you are taking part in a mecha event, or whenever ICE cannot tell whether you are.").Loc());
+                                  "It also pauses while you are taking part in a mecha event, or whenever ICE cannot tell whether you are.").Loc();
+            if (SettingsSearch.Row(moonSprintLabel, moonSprintHelp))
+            {
+                bool AutoMoonSprint = C.MoonSprint;
+                if (ImGui.Checkbox(moonSprintLabel + "###ICEAutoMoonSprint", ref AutoMoonSprint))
+                {
+                    C.MoonSprint = AutoMoonSprint;
+                    C.Save();
+                }
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(moonSprintHelp);
             }
 
-            bool DisableLunarAura = C.RemoveStellarStatus;
-            if (ImGui.Checkbox("Auto-Remove Stellar Status".Loc() + "###ICEAutoRemoveStellarStatus", ref DisableLunarAura))
+            var removeStellarLabel = "Auto-Remove Stellar Status".Loc();
+            if (SettingsSearch.Row(removeStellarLabel))
             {
-                C.RemoveStellarStatus = DisableLunarAura;
-                C.Save();
+                bool DisableLunarAura = C.RemoveStellarStatus;
+                if (ImGui.Checkbox(removeStellarLabel + "###ICEAutoRemoveStellarStatus", ref DisableLunarAura))
+                {
+                    C.RemoveStellarStatus = DisableLunarAura;
+                    C.Save();
+                }
             }
 
-            bool DisableRedAlertPathing = C.DisablePathfindingToRedAlert;
-            if (ImGui.Checkbox("Disable Pathfinding to Red Alerts".Loc() + "###ICEDisableRedAlertPathing", ref DisableRedAlertPathing))
+            var redAlertPathingLabel = "Disable Pathfinding to Red Alerts".Loc();
+            if (SettingsSearch.Row(redAlertPathingLabel))
             {
-                C.DisablePathfindingToRedAlert = DisableRedAlertPathing;
-                C.Save();
+                bool DisableRedAlertPathing = C.DisablePathfindingToRedAlert;
+                if (ImGui.Checkbox(redAlertPathingLabel + "###ICEDisableRedAlertPathing", ref DisableRedAlertPathing))
+                {
+                    C.DisablePathfindingToRedAlert = DisableRedAlertPathing;
+                    C.Save();
+                }
             }
 
-            bool returnAfterCritical = C.ReturnToBaseAfterCritical;
-            if (ImGui.Checkbox("Return to base after a Critical Mission".Loc() + "###ICEReturnToBaseAfterCritical", ref returnAfterCritical))
-            {
-                C.ReturnToBaseAfterCritical = returnAfterCritical;
-                C.Save();
-            }
-            ImGuiEx.HelpMarker(("When a Critical Mission ends (turned in, abandoned or timed out), ICE uses Duty Action I to return to base once, then picks up the next mission as usual.\n" +
+            var returnAfterCriticalLabel = "Return to base after a Critical Mission".Loc();
+            var returnAfterCriticalHelp = ("When a Critical Mission ends (turned in, abandoned or timed out), ICE uses Duty Action I to return to base once, then picks up the next mission as usual.\n" +
                                 "If it cannot get back within 30 seconds (action unavailable, mecha event, not in a known zone), it gives up and carries on; the reason is written to the log.\n" +
-                                "Not done when ICE is about to stop (e.g. Stop after current mission).").Loc());
+                                "Not done when ICE is about to stop (e.g. Stop after current mission).").Loc();
+            if (SettingsSearch.Row(returnAfterCriticalLabel, returnAfterCriticalHelp))
+            {
+                bool returnAfterCritical = C.ReturnToBaseAfterCritical;
+                if (ImGui.Checkbox(returnAfterCriticalLabel + "###ICEReturnToBaseAfterCritical", ref returnAfterCritical))
+                {
+                    C.ReturnToBaseAfterCritical = returnAfterCritical;
+                    C.Save();
+                }
+                ImGuiEx.HelpMarker(returnAfterCriticalHelp);
+            }
         }
 
         private static void RepairSettings()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.Hammer, "Repair Settings".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
-
-            bool repairAtVendor = C.RepairAtVendor;
-            if (ImGui.Checkbox("Repair at Vendor".Loc() + "###ICERepairAtVendor", ref repairAtVendor))
+            var repairTitle = "Repair Settings".Loc();
+            if (SettingsSearch.Group(repairTitle))
             {
-                C.RepairAtVendor = repairAtVendor;
-                C.Save();
+                ImGuiEx.IconWithText(FontAwesomeIcon.Hammer, repairTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
+
+            // 下面兩個自行修理的停用條件吃這個值，所以先讀出來，不跟著列一起被搜尋藏掉。
+            bool repairAtVendor = C.RepairAtVendor;
+            var repairAtVendorLabel = "Repair at Vendor".Loc();
+            if (SettingsSearch.Row(repairAtVendorLabel))
+            {
+                if (ImGui.Checkbox(repairAtVendorLabel + "###ICERepairAtVendor", ref repairAtVendor))
+                {
+                    C.RepairAtVendor = repairAtVendor;
+                    C.Save();
+                }
             }
 
             using (ImRaii.Disabled(repairAtVendor))
             {
-                bool selfRepairGather = C.SelfRepairGather;
-                if (ImGui.Checkbox("Self Repair Gather".Loc() + "###ICESelfRepairGather", ref selfRepairGather))
+                var selfRepairGatherLabel = "Self Repair Gather".Loc();
+                if (SettingsSearch.Row(selfRepairGatherLabel))
                 {
-                    C.SelfRepairGather = selfRepairGather;
-                    C.Save();
+                    bool selfRepairGather = C.SelfRepairGather;
+                    if (ImGui.Checkbox(selfRepairGatherLabel + "###ICESelfRepairGather", ref selfRepairGather))
+                    {
+                        C.SelfRepairGather = selfRepairGather;
+                        C.Save();
+                    }
                 }
 
-                bool selfRepairCrafter = C.SelfRepairCrafter;
-                if (ImGui.Checkbox("Self Repair Crafter".Loc() + "###ICESelfRepairCrafter", ref selfRepairCrafter))
+                var selfRepairCrafterLabel = "Self Repair Crafter".Loc();
+                if (SettingsSearch.Row(selfRepairCrafterLabel))
                 {
-                    C.SelfRepairCrafter= selfRepairCrafter;
-                    C.Save();
+                    bool selfRepairCrafter = C.SelfRepairCrafter;
+                    if (ImGui.Checkbox(selfRepairCrafterLabel + "###ICESelfRepairCrafter", ref selfRepairCrafter))
+                    {
+                        C.SelfRepairCrafter= selfRepairCrafter;
+                        C.Save();
+                    }
                 }
             }
 
-            float repairAmount = C.RepairPercent;
-            ImGui.SetNextItemWidth(UiScale.Px(150));
-            if (ImGui.SliderFloat("###Repair %", ref repairAmount, 0f, 99f, "%.0f%%"))
+            // 修理門檻滑桿沒有可見標籤，搜尋時靠小標題「修理設定」找到。
+            if (SettingsSearch.Row(repairTitle))
             {
-                if (C.RepairPercent != repairAmount)
+                float repairAmount = C.RepairPercent;
+                ImGui.SetNextItemWidth(UiScale.Px(150));
+                if (ImGui.SliderFloat("###Repair %", ref repairAmount, 0f, 99f, "%.0f%%"))
                 {
-                    C.RepairPercent = (int)repairAmount;
-                    C.SaveDebounced();
+                    if (C.RepairPercent != repairAmount)
+                    {
+                        C.RepairPercent = (int)repairAmount;
+                        C.SaveDebounced();
+                    }
                 }
             }
         }
 
         private static void TimeRecords()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.Clock, "Record Settings".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
+            var recordsTitle = "Record Settings".Loc();
+            if (SettingsSearch.Group(recordsTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.Clock, recordsTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
+
+            var timeHistoryLabel = "Average Time History to keep".Loc();
+            var timeHistoryHelp = ("Anything below 0 to keep all logs\n" +
+                                 "Above 0 to keep a set limit").Loc();
+            if (!SettingsSearch.Row(timeHistoryLabel, timeHistoryHelp))
+                return;
 
             int TimeHistory = C.TimeHistoryLimit;
             ImGui.SetNextItemWidth(UiScale.Px(100));
-            if (ImGui.InputInt("Average Time History to keep".Loc() + "###ICETimeHistoryLimit", ref TimeHistory))
+            if (ImGui.InputInt(timeHistoryLabel + "###ICETimeHistoryLimit", ref TimeHistory))
             {
                 C.TimeHistoryLimit = TimeHistory;
                 C.Save();
@@ -121,10 +172,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             ImGui.SameLine();
             ImGui.TextDisabled("?");
             if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip(("Anything below 0 to keep all logs\n" +
-                                 "Above 0 to keep a set limit").Loc());
-            }
+                ImGui.SetTooltip(timeHistoryHelp);
         }
 
         private static bool visualizeRadius = false;
@@ -142,35 +190,45 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             float minMountRange = C.MountRadius;
             float dismountRange = C.DismountRadius;
 
-            ImGuiEx.IconWithText(FontAwesomeIcon.Feather, "Mount Settings".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
-
-            if (ImGui.Button("Select Mounting Option".Loc() + "###ICESelectMountingOption"))
+            var mountTitle = "Mount Settings".Loc();
+            if (SettingsSearch.Group(mountTitle))
             {
-                availableMounts.Clear();
-                availableMounts[0] = "Mount Roulette";
-
-                var mountSheet = Svc.Data.GetExcelSheet<Mount>();
-
-                foreach (var mountItem in Utils.MountUnlockQueryMissing() ? Enumerable.Empty<Mount>() : mountSheet)
-                {
-                    //Checking to see if the current mount is unlocked
-                    if (!PlayerState.Instance()->IsMountUnlocked(mountItem.RowId)) continue;
-
-                    string mountName = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(mountItem.Singular.ToString().ToLower());
-                    uint id = mountItem.RowId;
-
-                    availableMounts[id] = mountName;
-                }
-
-                mountSearchText = "";
-                mountDisplayOffset = 0;
-
-                ImGui.OpenPopup("Mount Options");
+                ImGuiEx.IconWithText(FontAwesomeIcon.Feather, mountTitle);
+                ImGui.Dummy(new Vector2(0, 5));
             }
-            ImGui.SameLine();
-            ImGui.AlignTextToFramePadding();
-            ImGui.Text("Mount: ??".Loc(C.MountName.Loc()));
+
+            // 只藏按鈕那一列；下面的彈出視窗照常每幀處理，開著時不會因為搜尋字變了就被切掉一半。
+            var selectMountLabel = "Select Mounting Option".Loc();
+            var mountNameLine = "Mount: ??".Loc(C.MountName.Loc());
+            if (SettingsSearch.Row(selectMountLabel, mountNameLine))
+            {
+                if (ImGui.Button(selectMountLabel + "###ICESelectMountingOption"))
+                {
+                    availableMounts.Clear();
+                    availableMounts[0] = "Mount Roulette";
+
+                    var mountSheet = Svc.Data.GetExcelSheet<Mount>();
+
+                    foreach (var mountItem in Utils.MountUnlockQueryMissing() ? Enumerable.Empty<Mount>() : mountSheet)
+                    {
+                        //Checking to see if the current mount is unlocked
+                        if (!PlayerState.Instance()->IsMountUnlocked(mountItem.RowId)) continue;
+
+                        string mountName = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(mountItem.Singular.ToString().ToLower());
+                        uint id = mountItem.RowId;
+
+                        availableMounts[id] = mountName;
+                    }
+
+                    mountSearchText = "";
+                    mountDisplayOffset = 0;
+
+                    ImGui.OpenPopup("Mount Options");
+                }
+                ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                ImGui.Text(mountNameLine);
+            }
 
             if (ImGui.BeginPopup("Mount Options"))
             {
@@ -224,34 +282,53 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.EndPopup();
             }
 
-            if (ImGui.Checkbox("Use mount outside mission".Loc() + "###ICEUseMountOutsideMission", ref mountOutsideMission))
+            var mountOutsideLabel = "Use mount outside mission".Loc();
+            if (SettingsSearch.Row(mountOutsideLabel))
             {
-                C.UseMountOutsideMission = mountOutsideMission;
-                C.Save();
+                if (ImGui.Checkbox(mountOutsideLabel + "###ICEUseMountOutsideMission", ref mountOutsideMission))
+                {
+                    C.UseMountOutsideMission = mountOutsideMission;
+                    C.Save();
+                }
             }
 
-            if (ImGui.Checkbox("Use mount in mission".Loc() + "###ICEUseMountInMission", ref mountInMission))
+            var mountInLabel = "Use mount in mission".Loc();
+            if (SettingsSearch.Row(mountInLabel))
             {
-                C.UseMountInMission = mountInMission;
-                C.Save();
+                if (ImGui.Checkbox(mountInLabel + "###ICEUseMountInMission", ref mountInMission))
+                {
+                    C.UseMountInMission = mountInMission;
+                    C.Save();
+                }
             }
 
-            ImGui.SetNextItemWidth(UiScale.Px(100));
-            if (ImGui.DragFloat("Minimum Mounting Range".Loc() + "###ICEMinMountRange", ref minMountRange, 1))
+            var minMountRangeLabel = "Minimum Mounting Range".Loc();
+            var visualizeRadiusLabel = "Visualize radius".Loc();
+            if (SettingsSearch.Row(minMountRangeLabel, more: visualizeRadiusLabel))
             {
-                C.MountRadius = minMountRange;
-                C.Save();
+                ImGui.SetNextItemWidth(UiScale.Px(100));
+                if (ImGui.DragFloat(minMountRangeLabel + "###ICEMinMountRange", ref minMountRange, 1))
+                {
+                    C.MountRadius = minMountRange;
+                    C.Save();
+                }
+                ImGui.SameLine();
+                ImGui.Checkbox(visualizeRadiusLabel + "###ICEVisualizeMountRadius", ref visualizeRadius);
             }
-            ImGui.SameLine();
-            ImGui.Checkbox("Visualize radius".Loc() + "###ICEVisualizeMountRadius", ref visualizeRadius);
-            ImGui.SetNextItemWidth(UiScale.Px(100));
-            if (ImGui.DragFloat("Dismount Target Range".Loc() + "###ICEDismountRange", ref dismountRange, 1))
+
+            var dismountRangeLabel = "Dismount Target Range".Loc();
+            var visualizeDismountLabel = "Visualize Dismount Radius".Loc();
+            if (SettingsSearch.Row(dismountRangeLabel, more: visualizeDismountLabel))
             {
-                C.DismountRadius = dismountRange;
-                C.Save();
+                ImGui.SetNextItemWidth(UiScale.Px(100));
+                if (ImGui.DragFloat(dismountRangeLabel + "###ICEDismountRange", ref dismountRange, 1))
+                {
+                    C.DismountRadius = dismountRange;
+                    C.Save();
+                }
+                ImGui.SameLine();
+                ImGui.Checkbox(visualizeDismountLabel + "###ICEVisualizeDismountRadius", ref visualizeDismountRadius);
             }
-            ImGui.SameLine();
-            ImGui.Checkbox("Visualize Dismount Radius".Loc() + "###ICEVisualizeDismountRadius", ref visualizeDismountRadius);
 
             using (var drawList = PictoService.Draw())
             {
@@ -273,11 +350,20 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
         private static void MissionPlaylists()
         {
+            const string playlistTitle = "任務預設";
+            const string playlistIntro = "儲存目前啟用的任務組合。載入預設會關閉未列入的任務，但不會改變任務優先順序或個別任務設定。";
+            // 搜尋判斷放在補空集合之前：被搜尋藏掉的節不該連帶動到設定物件。
+            if (!SettingsSearch.Row(playlistTitle, playlistIntro))
+                return;
+
             C.MissionPlaylists ??= new();
 
-            ImGuiEx.IconWithText(FontAwesomeIcon.List, "任務預設");
-            ImGui.Dummy(new Vector2(0, 5));
-            ImGui.TextWrapped("儲存目前啟用的任務組合。載入預設會關閉未列入的任務，但不會改變任務優先順序或個別任務設定。");
+            if (!SettingsSearch.Active)
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.List, playlistTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
+            ImGui_Tools.FoldedHelp(playlistIntro);
 
             ImGui.SetNextItemWidth(UiScale.Px(220));
             ImGui.InputText("預設名稱", ref playlistName, 100);
@@ -338,31 +424,46 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
         /// <summary>交件拿到金評時請 TataruPraise 誇一句。純通知，不影響交件流程。</summary>
         private static void TurninPraiseSettings()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.Comment, "Mission Complete Announcements".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
+            var announcementsTitle = "Mission Complete Announcements".Loc();
+            if (SettingsSearch.Group(announcementsTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.Comment, announcementsTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
+
+            var praiseOnGoldLabel = "Have Tataru praise you on a gold turn-in (requires TataruPraise)".Loc();
+            var praiseOnGoldHelp = ("Calls TataruPraise once per mission that is turned in with a gold rating.\n" +
+                                  "Does nothing at all when TataruPraise is not installed, and never affects turn-in or scheduling.\n" +
+                                  "TataruPraise also has to have its own master switch on, be off cooldown, and have voiced lines in the \"宇宙\" category.").Loc();
+            if (!SettingsSearch.Row(praiseOnGoldLabel, praiseOnGoldHelp))
+                return;
 
             bool praiseOnGold = C.PraiseOnGoldTurnin;
-            if (ImGui.Checkbox("Have Tataru praise you on a gold turn-in (requires TataruPraise)".Loc() + "###ICEPraiseOnGoldTurnin", ref praiseOnGold))
+            if (ImGui.Checkbox(praiseOnGoldLabel + "###ICEPraiseOnGoldTurnin", ref praiseOnGold))
             {
                 C.PraiseOnGoldTurnin = praiseOnGold;
                 C.Save();
             }
             if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip(("Calls TataruPraise once per mission that is turned in with a gold rating.\n" +
-                                  "Does nothing at all when TataruPraise is not installed, and never affects turn-in or scheduling.\n" +
-                                  "TataruPraise also has to have its own master switch on, be off cooldown, and have voiced lines in the \"宇宙\" category.").Loc());
-            }
+                ImGui.SetTooltip(praiseOnGoldHelp);
         }
 
         private static void PostMissionCommands()
         {
-            ImGuiEx.IconWithText(FontAwesomeIcon.Play, "Post Mission Commands".Loc());
-            ImGui.Dummy(new Vector2(0, 5));
+            var postMissionTitle = "Post Mission Commands".Loc();
+            if (SettingsSearch.Group(postMissionTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.Play, postMissionTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
 
-            ImGui.TextWrapped(("Input below a list of commands that you would like to run after a run has been completed. \n" +
+            var postMissionIntro = ("Input below a list of commands that you would like to run after a run has been completed. \n" +
                               "This is kind of my way of letting you somewhat script/set up a sequence of other things that you would like to do that might not be included in the plugin itself. \n" +
-                              "If you want something more complex, just make an SND script at that point. And have this run that script post lol.").Loc());
+                              "If you want something more complex, just make an SND script at that point. And have this run that script post lol.").Loc();
+            if (!SettingsSearch.Row(postMissionTitle, postMissionIntro))
+                return;
+
+            ImGui_Tools.FoldedHelp(postMissionIntro);
 
             if (ImGui.Button("Add New Command".Loc() + "###ICEAddNewCommand"))
             {
@@ -429,6 +530,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
         private static void Separator()
         {
+            if (SettingsSearch.Active)
+                return;
             ImGui.Dummy(new Vector2(0, 5));
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 5));
