@@ -74,6 +74,7 @@ public class MissionTimer
         {
             Time = duration.TotalSeconds,
             State = Mission_Settings.TurninState,
+            At = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         });
 
         if (Mission_Settings.TurninState == TurninState.Bronze)
@@ -168,6 +169,7 @@ public class MissionTimer
         // 與 FailedCounters 成對：「重設統計」要把放棄耗時一起清掉，
         // 否則清空次數卻留著時間，效率指標會被一筆對不上任何記錄的成本壓著。
         stats.AbandonedTimeSeconds = 0;
+        stats.AbandonRecords?.Clear();
 
         C.Save();
     }
@@ -347,7 +349,7 @@ public class MissionTimer
         }
     }
 
-    /// <param name="how">只進「連續未金星」的 log 措辭，不影響計數。</param>
+    /// <param name="how">進「連續未金星」的 log 措辭與 <see cref="AbandonData.How"/>，不影響計數。</param>
     public void AbandonMission(string how = "放棄")
     {
         stopwatch.Stop();
@@ -374,6 +376,16 @@ public class MissionTimer
         stats.FailedCounters++;
         // 放棄耗時累加進成本。key 0 的防護在上面，走到這裡的一定是真任務。
         stats.AbandonedTimeSeconds += abandonedSeconds;
+        var records = stats.AbandonRecords ??= new();
+        records.Add(new AbandonData
+        {
+            At = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Seconds = abandonedSeconds,
+            How = how,
+        });
+        // 與 TurninRecords 同一個上限；放棄沒有評價可分組，整串只留最近的 N 筆。
+        if (TimeHistoryLimit > 0 && records.Count > TimeHistoryLimit)
+            records.RemoveRange(0, records.Count - TimeHistoryLimit);
         ProvisionalMissTracker.NoteAbandon(currentMission, how);
         C.Save();
         currentMission = 0;

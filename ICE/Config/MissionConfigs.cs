@@ -915,6 +915,7 @@ namespace ICE.Config
                 return null!;
             var c = SaveSnapshot.Shallow(s)!;
             c.TurninRecords = SaveSnapshot.CopyList(s.TurninRecords, SaveSnapshot.Shallow)!;
+            c.AbandonRecords = SaveSnapshot.CopyList(s.AbandonRecords, SaveSnapshot.Shallow)!;
             c.Times = SaveSnapshot.CopyList(s.Times)!;
             return c;
         }
@@ -964,6 +965,8 @@ namespace ICE.Config
         // ⚠️ 舊設定檔沒有這個鍵，反序列化時吃初始值 0。
         public double AbandonedTimeSeconds { get; set; } = 0;
         public List<TurninData> TurninRecords { get; set; } = new();
+        // 與 FailedCounters 同步追加；有它之前的放棄只留在計數裡，這裡查不到。
+        public List<AbandonData> AbandonRecords { get; set; } = new();
         // Old References to time below for migration
         [YamlIgnore]
         public List<double> Times { get; set; } = new();
@@ -973,6 +976,18 @@ namespace ICE.Config
     {
         public double Time { get; set; }
         public TurninState State { get; set; }
+        /// <summary>交件時間（Unix 秒）；0＝有這個欄位之前的舊紀錄，時間不明。</summary>
+        public long At { get; set; }
+    }
+
+    public class AbandonData
+    {
+        /// <summary>放棄時間（Unix 秒）。</summary>
+        public long At { get; set; }
+        /// <summary>從開始計時到放棄的秒數。</summary>
+        public double Seconds { get; set; }
+        /// <summary><see cref="MissionTimer.AbandonMission"/> 的 how（「放棄」或「未達銅星回報」）。</summary>
+        public string How { get; set; } = string.Empty;
     }
 
     public class GatherProfile
