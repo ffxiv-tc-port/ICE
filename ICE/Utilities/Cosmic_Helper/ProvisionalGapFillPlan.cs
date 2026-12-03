@@ -202,21 +202,24 @@ internal static class ProvisionalGapFillPlan
     /// <param name="SwitchJob">目前職業做不了，要換到 <see cref="Candidate.JobId"/>。</param>
     /// <param name="JobRank">要換的職業在職業優先度裡的位置；目前職業給 0。</param>
     /// <param name="BoardOrder">任務板上的順序（同級時照它）。</param>
-    internal readonly record struct SpecialCandidate(Candidate Timing, int TypeRank, bool Golded, bool SwitchJob, int JobRank, int BoardOrder);
+    /// <param name="Vouchers">法恩娜探索計畫票據數（多的先，排在所有其他鍵之前）；票據優先關著時呼叫端一律給 0。</param>
+    internal readonly record struct SpecialCandidate(Candidate Timing, int TypeRank, bool Golded, bool SwitchJob, int JobRank, int BoardOrder,
+                                                     uint Vouchers = 0);
 
     /// <param name="Chosen">挑到的；沒挑到＝null，原因在 <paramref name="Skip"/>。</param>
     /// <param name="FromLimit">預估用的是任務時限（統計不足）。</param>
     /// <param name="AllGolded">候選全都金星（＝照類型順序挑）。</param>
     internal readonly record struct SpecialPick(SpecialCandidate? Chosen, double NeedSeconds, double BudgetSeconds, bool FromLimit, bool AllGolded, string? Skip);
 
-    /// <summary>挑選順序：沒金星的先 → 類型順序 → 不必換職業的先 → 職業優先度 → 任務板順序。</summary>
+    /// <summary>挑選順序：票據多的先 → 沒金星的先 → 類型順序 → 不必換職業的先 → 職業優先度 → 任務板順序。</summary>
     internal static List<SpecialCandidate> OrderSpecial(IEnumerable<SpecialCandidate> pool)
     {
         var list = new List<SpecialCandidate>(pool);
         // List.Sort 不穩定：最後一鍵用任務板順序（各列唯一）當決勝。
         list.Sort((a, b) =>
         {
-            var c = a.Golded.CompareTo(b.Golded);
+            var c = b.Vouchers.CompareTo(a.Vouchers);
+            if (c == 0) c = a.Golded.CompareTo(b.Golded);
             if (c == 0) c = a.TypeRank.CompareTo(b.TypeRank);
             if (c == 0) c = a.SwitchJob.CompareTo(b.SwitchJob);
             if (c == 0) c = a.JobRank.CompareTo(b.JobRank);

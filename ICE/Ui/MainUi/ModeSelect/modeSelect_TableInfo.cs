@@ -174,7 +174,9 @@ namespace ICE.Ui.MainUi.ModeSelect
 
         /// <summary>排序方式 12～15＝效益欄：金星率、平均耗時（升冪）、每小時金星、每小時信用點。</summary>
         internal const int SortGoldRate = 12, SortAverageTime = 13, SortGoldPerHour = 14, SortCreditsPerHour = 15;
-        private const int LastSortOption = SortCreditsPerHour;
+        /// <summary>排序方式 16＝法恩娜探索計畫票據（降冪）。</summary>
+        internal const int SortVouchers = 16;
+        private const int LastSortOption = SortVouchers;
 
         private static bool IsAscending(int option) => option is 9 or SortAverageTime;
 
@@ -209,6 +211,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         SortGoldPerHour => eff.GoldPerHour,
                         _ => eff.CreditsPerHour,
                     };
+                case SortVouchers: return VoucherPriority.Vouchers(i.RewardItem, i.RewardItemAmount);
                 default: return 0;
             }
         }
@@ -636,12 +639,22 @@ namespace ICE.Ui.MainUi.ModeSelect
                 #region Planet Tokens
 
                 ImGui.TableSetColumnIndex(columnIndexCount);
-                ImGui.TableHeader("Token".Loc());
+                var vouchersActive = C.TableSortOption == SortVouchers;
+                ImGui.TableHeader(vouchersActive ? "Token".Loc() + " ▼" : "Token".Loc());
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
                     ImGui.Text("Tokens that can be earned from this mission".Loc());
+                    ImGui.Text("Phaenna missions give Phaenna Exploration Vouchers.".Loc());
+                    ImGui.TextUnformatted(vouchersActive
+                        ? "The table is sorted by this column (Settings > Table > Sort By).".Loc()
+                        : "Click to sort the table by this column (same as Settings > Table > Sort By).".Loc());
                     ImGui.EndTooltip();
+                }
+                if (!vouchersActive && ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                {
+                    C.TableSortOption = SortVouchers;
+                    C.Save();
                 }
                 columnIndexCount++;
 
@@ -949,6 +962,8 @@ namespace ICE.Ui.MainUi.ModeSelect
                     ImGui.TableNextColumn();
                     string itemAmount = missionInfo.RewardItemAmount > 0 ? NumberText(missionInfo.RewardItemAmount) : "-";
                     Table_FullCenterText(itemAmount);
+                    if (missionInfo.RewardItem == VoucherPriority.PhaennaVoucherItemId && missionInfo.RewardItemAmount > 0 && ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Phaenna Exploration Vouchers: ??".Loc(missionInfo.RewardItemAmount));
 
                     #endregion
 

@@ -506,6 +506,9 @@ namespace ICE.Scheduler.Tasks
             }
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
             {
+                // 原本的挑法＝類型順序 → 任務板順序的第一個；先照那個順序攤平，票據優先只在這份清單裡重排。
+                var board = x.StellerMissions;
+                var candidates = new List<WKSMission.StellarMissions>();
                 foreach (var missionType in types ?? MissionPrioOrder())
                 {
                     var missionIds = ProvisionalSet(missionType);
@@ -513,21 +516,27 @@ namespace ICE.Scheduler.Tasks
                     if (missionIds.Count == 0)
                         continue;
 
-                    foreach (var mission in x.StellerMissions)
+                    foreach (var mission in board)
                     {
                         if (missionIds.Contains(mission.MissionId) && !IsRefusalSkipped(mission.MissionId))
-                        {
-                            mission.Select();
-                            // Insert the task for the following:
-                            // -> Check if mission is a gathering or critical
-                            //   -> If yes, insert a task to check if need to pathfind to area
-                            // -> Insert delay here (small one, like 500 ms)
-                            // -> Insert grab mission and switch states to whichever is necessary
-                            InsertGrabMission(mission.MissionId);
-
-                            return true;
-                        }
+                            candidates.Add(mission);
                     }
+                }
+
+                var ordered = VoucherOrder(candidates, m => m.MissionId);
+                if (ordered.Count > 0)
+                {
+                    var mission = ordered[0];
+                    NoteVoucherPick("限定任務分頁", candidates[0].MissionId, mission.MissionId);
+                    mission.Select();
+                    // Insert the task for the following:
+                    // -> Check if mission is a gathering or critical
+                    //   -> If yes, insert a task to check if need to pathfind to area
+                    // -> Insert delay here (small one, like 500 ms)
+                    // -> Insert grab mission and switch states to whichever is necessary
+                    InsertGrabMission(mission.MissionId);
+
+                    return true;
                 }
 
                 IceLogging.Debug("No mission was found under the critical tab, continuing onto the next", "[Provisional Mission Check]");
@@ -668,6 +677,17 @@ namespace ICE.Scheduler.Tasks
                     if (C.PickNearbyMission && candidates.Count > 1)
                         candidates = PreferNearbyStandard(candidates, m => m.MissionId, rankType,
                                                           C.UseTableSortForMissionOrder, goldRankUsed, goldRateRankUsed);
+
+                    // 票據優先放最後＝主鍵，同票據維持上面所有規則的順序；金星率不足的降級仍在票據之前判。
+                    // 台服 7.30 給票據的全是【高難+】限定任務（不在一般分頁），這裡目前恆為原順序。
+                    if (candidates.Count > 1)
+                    {
+                        var before = candidates[0].MissionId;
+                        var rateRank = goldRateRankUsed;
+                        candidates = VoucherOrder(candidates, m => m.MissionId,
+                                                  rateRank == null ? null : m => rateRank(m.MissionId));
+                        NoteVoucherPick($"一般任務 {rankType} 階", before, candidates[0].MissionId);
+                    }
 
                     foreach (var mission in candidates)
                     {
@@ -1254,6 +1274,7 @@ namespace ICE.Scheduler.Tasks
                 return true;
             }
 
+            HashSet<uint>? demotedTail = null;
             if (C.ProvisionalOnlyUngolded)
             {
                 var goldState = ReadGoldState(ordered.Concat(checkedOtherZone));
@@ -1275,6 +1296,8 @@ namespace ICE.Scheduler.Tasks
                                      + (plan.GoldKnown ? string.Empty : "（讀不到金星狀態，不過濾）"), "[ICE: Provisional Grind]");
                 }
                 ordered = plan.Order;
+                if (plan.DemotedFrom < plan.Order.Count)
+                    demotedTail = plan.Order.Skip(plan.DemotedFrom).ToHashSet();
             }
 
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
@@ -1283,11 +1306,19 @@ namespace ICE.Scheduler.Tasks
                 // 緊急任務不在限定分頁上（剛切分頁時讀到的殘留列也不能選）；沒有開放時段，也不拿來排等待。
                 var criticalPending = ordered.Count(IsCriticalMission);
                 ordered = ordered.Where(id => !IsCriticalMission(id)).ToList();
-                foreach (var id in ordered)
+                // 原本＝照 ordered 找第一個在任務板上的；票據優先只重排在任務板上的，降級的尾段仍排在最後。
+                var board = x.StellerMissions;
+                var onBoard = VoucherPriority.OnBoard(ordered, board.Select(m => m.MissionId).ToHashSet());
+                var tail = demotedTail;
+                Func<uint, int>? tierOf = tail == null ? null : id => tail.Contains(id) ? 1 : 0;
+                var picks = VoucherOrder(onBoard, id => id, tierOf);
+                if (picks.Count > 0)
                 {
-                    var mission = x.StellerMissions.Where(x => x.MissionId == id).FirstOrDefault();
+                    var id = picks[0];
+                    var mission = board.FirstOrDefault(m => m.MissionId == id);
                     if (mission != null)
                     {
+                        NoteVoucherPick("限定任務模式", onBoard[0], id);
                         mission.Select();
                         // 這條路徑沒走 InsertGrabMission，所以要自己標記目標任務。
                         TargetMissionId = id;
@@ -1311,7 +1342,8 @@ namespace ICE.Scheduler.Tasks
                     WaitForCriticalAlertOnly(criticalPending);
                     return true;
                 }
-                HandleNoProvisionalMission(ordered);
+                // 同時開放的幾個裡先就位的那個＝開放後會先挑的那個，所以等待也照票據排過的順序。
+                HandleNoProvisionalMission(VoucherOrder(ordered, id => id, tierOf));
                 return true;
             }
 

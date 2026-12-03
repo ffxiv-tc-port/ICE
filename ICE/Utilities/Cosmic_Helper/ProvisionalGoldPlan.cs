@@ -16,7 +16,9 @@ internal static class ProvisionalGoldPlan
     /// <param name="KeptPrerequisites">已金星、但後續任務也在候選裡且還沒金星而保留的前置數量。</param>
     /// <param name="GoldKnown">false＝讀不到金星狀態，<paramref name="Order"/> 是原候選（只依降級重排）。</param>
     /// <param name="Demoted">排到最後的未金星任務數（降級，不是移除）。</param>
-    internal readonly record struct Result(List<uint> Order, int Pending, int KeptPrerequisites, bool GoldKnown, int Demoted = 0)
+    /// <param name="DemotedFrom"><paramref name="Order"/> 從這個索引起是降級的尾段（降級的未金星＋只為它們保留的前置）；≥ Order.Count＝沒有尾段。</param>
+    internal readonly record struct Result(List<uint> Order, int Pending, int KeptPrerequisites, bool GoldKnown, int Demoted = 0,
+                                           int DemotedFrom = int.MaxValue)
     {
         /// <summary>沒有勾選的候選，或勾選的全都金星了（不需要解鎖任何後續）。</summary>
         internal bool NothingLeft => Order.Count == 0;
@@ -62,8 +64,9 @@ internal static class ProvisionalGoldPlan
             foreach (var id in candidates)
                 (isDemoted(id) ? back : front).Add(id);
             var demotedCount = back.Count;
+            var demotedFrom = front.Count;
             front.AddRange(back);
-            return new Result(front, candidates.Count, 0, false, demotedCount);
+            return new Result(front, candidates.Count, 0, false, demotedCount, demotedFrom);
         }
 
         var inPool = new HashSet<uint>(candidates);
@@ -111,8 +114,9 @@ internal static class ProvisionalGoldPlan
             (onlyForDemoted ? keptForDemoted : order).Add(id);
         }
 
+        var tailFrom = order.Count;
         order.AddRange(pendingDemoted);
         order.AddRange(keptForDemoted);
-        return new Result(order, pending.Count + pendingDemoted.Count, kept, true, pendingDemoted.Count);
+        return new Result(order, pending.Count + pendingDemoted.Count, kept, true, pendingDemoted.Count, tailFrom);
     }
 }

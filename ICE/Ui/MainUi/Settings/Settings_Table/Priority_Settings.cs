@@ -36,6 +36,24 @@ namespace ICE.Ui.SettingTabs
             return "  —  " + text;
         }
 
+        /// <summary>「票據優先」開關；挑選規則分節與限定任務模式欄共用（控制項 id 各自帶後綴）。</summary>
+        internal static void DrawVoucherPriority(string idSuffix)
+        {
+            var vouchers = C.PrioritizeVoucherMissions;
+            if (ImGui.Checkbox("Prioritize missions with the most Phaenna Exploration Vouchers".Loc() + "###ICEPrioritizeVouchers" + idSuffix, ref vouchers))
+            {
+                C.PrioritizeVoucherMissions = vouchers;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(
+                ("Among the missions listed on the mission board right now, the one giving the most Phaenna Exploration Vouchers is taken first; missions with the same number keep the order of the other rules.\n" +
+                "Only listed missions count: a later step of a sequential mission is listed only after the earlier step is done, so it is never taken before it opens.\n" +
+                "Only the [Expert+] provisional missions on Phaenna give vouchers (15-115). It applies on the Provisional tab (sequential, timed and weather compared together), in Provisional Grind and in its gap filling.\n" +
+                "It never moves a mission past the Critical tab, the rank order of the Standard tab, or missions moved to the back for repeated misses or a low gold rate. 'Un-golded first' comes after vouchers.\n" +
+                "Each time vouchers change the pick, one line is written to the log.\n" +
+                "Off: unchanged.").Loc());
+        }
+
         /// <summary>「距離優先」開關與宇宙工具經驗模式的分數容差；挑選規則分節與宇宙工具經驗設定欄共用（控制項 id 各自帶後綴）。</summary>
         internal static void DrawPickNearbyMission(string idSuffix)
         {
@@ -88,6 +106,8 @@ namespace ICE.Ui.SettingTabs
             //    所以獨立成一節而不是併進任務優先度那一節。
             if (ImGui_Tools.PageSection("Mission Picking Rules".Loc(), "ICEPrioSecRules", defaultOpen: true))
             {
+                DrawVoucherPriority("Prio");
+
                 var prioritizeUngolded = C.PrioritizeUngoldedMissions;
                 if (ImGui.Checkbox("Prioritize missions without a gold star".Loc() + "###ICEPrioritizeUngolded", ref prioritizeUngolded))
                 {

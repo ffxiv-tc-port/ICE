@@ -240,7 +240,8 @@ namespace ICE.Scheduler.Tasks
             var pool = rows.Select(r => new Gap.SpecialCandidate(
                 new Gap.Candidate(r.Id, r.Job, (r.Config.TurninRecords ?? []).Select(t => t.Time).ToList(),
                                   GapFillExtraSeconds(r.Id, r.Info, r.Config, sameJob: r.Job == job), r.Info.TimeLimitSeconds),
-                MissionTypeOrder.Rank(order, r.Type), gold?.GetValueOrDefault(r.Id) ?? false, r.Job != job, r.JobRank, r.Order)).ToList();
+                MissionTypeOrder.Rank(order, r.Type), gold?.GetValueOrDefault(r.Id) ?? false, r.Job != job, r.JobRank, r.Order,
+                C.PrioritizeVoucherMissions ? MissionVouchers(r.Id) : 0)).ToList();
 
             var parts = new List<string>();
             if (nWaiting > 0) parts.Add($"等待中的目標 {nWaiting}");
@@ -274,6 +275,8 @@ namespace ICE.Scheduler.Tasks
                 var type = CosmicHelper.SheetMissionDict.TryGetValue(id, out var info) && MissionTypeOrder.TypeOf(info.Attributes) is { } t ? MissionTypeLabel(t) : "?";
                 var est = Gap.Estimate(c.Timing, out var fromLimit) is { } e ? $"{e + Math.Max(0, c.Timing.ExtraSeconds):F0} 秒{(fromLimit ? "（時限）" : string.Empty)}" : "無預估";
                 sb.Append($"[{id}]{type}{(c.Golded ? "已金星" : "沒金星")} {est}");
+                if (c.Vouchers > 0)
+                    sb.Append($" 票據 {c.Vouchers}");
                 if (c.SwitchJob)
                     sb.Append($" 換 {(Job)c.Timing.JobId}");
             }
@@ -304,6 +307,12 @@ namespace ICE.Scheduler.Tasks
             if (pick.Chosen is { } chosen)
             {
                 var id = chosen.Timing.MissionId;
+                if (chosen.Vouchers > 0)
+                {
+                    var plain = Gap.ChooseSpecial(pool.Select(c => c with { Vouchers = 0 }).ToList(), secondsUntil, margin,
+                                                  Gap.PrepositionSeconds(preposition), allowSwitch: !gapFillSwitchedJob);
+                    NoteVoucherPick("限定任務空檔", plain.Chosen?.Timing.MissionId ?? 0, id);
+                }
                 var info = CosmicHelper.SheetMissionDict[id];
                 var type = MissionTypeOrder.TypeOf(info.Attributes) is { } t ? MissionTypeLabel(t) : "?";
                 var why = (chosen.Golded ? (pick.AllGolded ? "已金星；可接的全都金星，照任務優先度" : "已金星；沒金星的都來不及") : "沒金星")

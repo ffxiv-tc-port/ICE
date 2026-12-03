@@ -46,6 +46,10 @@ namespace ICE.Config
         // 排序會回到原本的順序。
         public bool PrioritizeUngoldedMissions { get; set; } = false;
 
+        // 任務板上現在可接的候選裡，法恩娜探索計畫票據多的先挑；同數量照其他規則。使用者要求預設開。
+        // 不跨分頁（緊急分頁、一般分頁的階級順序照舊），也不把降級的（多次沒金星、金星率不足）拉回前面。
+        public bool PrioritizeVoucherMissions { get; set; } = true;
+
         // 同一階級之內改用「表格設定 → 排序方式」的順序來挑任務（預設關閉＝維持遊戲清單順序）。
         // 與 PrioritizeUngoldedMissions 可以並用：先套表格排序，再把未金星的穩定排到前面。
         public bool UseTableSortForMissionOrder { get; set; } = false;
