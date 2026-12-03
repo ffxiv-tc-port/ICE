@@ -915,6 +915,23 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.TextDisabled("?");
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(MechaAutoCastRow.AutoMoveAbout());
+
+                var moveOn = C.MechaHelperAutoCast && C.MechaHelperAutoMove;
+                bool gameFace = C.MechaHelperGameFace;
+                using (ImRaii.Disabled(!moveOn))
+                {
+                    if (ImGui.Checkbox("Turn with the game's auto-face (when your game setting is on)".Loc() + "###ICEMechaHelperGameFace", ref gameFace))
+                    {
+                        C.MechaHelperGameFace = gameFace;
+                        C.Save();
+                    }
+                }
+                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(MechaAutoCastRow.GameFaceAbout());
             }
 
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────

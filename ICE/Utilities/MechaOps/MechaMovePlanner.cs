@@ -5,7 +5,7 @@ namespace ICE.Utilities.MechaOps;
 // 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針反射呼叫回放錄製，改這裡要一起改探針。
 //  - 輸入只有數值快照：目標只收「已驗證個人目標」（呼叫端先用 MechaAutoDecision.IsVerifiedPersonal 篩）。
 //  - 命中判定一律走 MechaAutoDecision.NarrowHit（與實際施放同一把尺）。
-//  - 面向只靠走路帶出：扇形站位的面向＝從站位往錨點目標的方向，最後 1.2 公尺直走進站位。
+//  - 扇形站位的面向＝從站位往錨點目標的方向；遊戲轉向可用時直接到站再轉，否則最後 1.2 公尺直走進站位帶出面向。
 
 /// <summary>一個已驗證個人目標的純值快照。</summary>
 internal readonly record struct MechaMoveTarget(Vector3 Position, float Hitbox);
@@ -200,8 +200,23 @@ internal static class MechaMovePlanner
     public static MechaMoveStand? BestStand(
         MechaAutoShape shape, Vector3 player, IReadOnlyList<MechaMoveTarget> targets, int minHits, float cooldownSec,
         Vector3 avoid, float avoidRadius)
+        => BestStandCore(shape, player, targets, minHits, cooldownSec, avoid, avoidRadius, false);
+
+    /// <summary>
+    /// 同 <see cref="BestStand"/>，但扇形站位的面向不限「朝錨點」：遊戲轉向可用時面向可以任意，
+    /// 每個站位另試「朝形狀內每個目標」與「該目標貼扇形左右邊」三種面向，取命中最多的（同數保留朝錨點）。
+    /// </summary>
+    public static MechaMoveStand? BestStandAnyHeading(
+        MechaAutoShape shape, Vector3 player, IReadOnlyList<MechaMoveTarget> targets, int minHits, float cooldownSec,
+        Vector3 avoid, float avoidRadius)
+        => BestStandCore(shape, player, targets, minHits, cooldownSec, avoid, avoidRadius, shape.IsCone);
+
+    private static MechaMoveStand? BestStandCore(
+        MechaAutoShape shape, Vector3 player, IReadOnlyList<MechaMoveTarget> targets, int minHits, float cooldownSec,
+        Vector3 avoid, float avoidRadius, bool anyHeading)
     {
         MechaMoveStand? best = null;
+        var near = anyHeading ? new List<MechaMoveTarget>() : null;
         var plan = PlanningShape(shape);
         var horizonSq = Horizon * Horizon;
         var need = Math.Max(1, minHits);
@@ -244,6 +259,8 @@ internal static class MechaMovePlanner
             if (avoidRadius > 0f && Flat(stand, avoid) <= avoidRadius)
                 return;
             var hits = HitCount(plan, stand, heading, targets);
+            if (near != null)
+                (heading, hits) = FreeHeading(plan, stand, heading, hits, targets, near);
             if (hits < need)
                 return;
             var travel = Flat(player, stand) / WalkSpeed + extraSec;
@@ -252,6 +269,71 @@ internal static class MechaMovePlanner
                 best = new MechaMoveStand(stand, heading, hits, score, travel);
         }
     }
+
+    /// <summary>站在 <paramref name="stand"/> 時命中最多的面向；起點是 (<paramref name="heading"/>, <paramref name="hits"/>)，只有嚴格更多才換。</summary>
+    private static (float Heading, int Hits) FreeHeading(
+        MechaAutoShape plan, Vector3 stand, float heading, int hits, IReadOnlyList<MechaMoveTarget> targets, List<MechaMoveTarget> near)
+    {
+        near.Clear();
+        foreach (var t in targets)
+        {
+            var reach = plan.Radius + MathF.Max(0f, t.Hitbox);
+            var dx = t.Position.X - stand.X;
+            var dz = t.Position.Z - stand.Z;
+            if (dx * dx + dz * dz <= reach * reach)
+                near.Add(t);
+        }
+        if (near.Count <= hits)
+            return (heading, hits);
+        var half = plan.FullAngleDeg * MathF.PI / 360f;
+        foreach (var t in near)
+        {
+            var b = HeadingTo(stand, t.Position);
+            for (var k = 0; k < 3; k++)
+            {
+                var h = k == 0 ? b : k == 1 ? b - half + 0.01f : b + half - 0.01f;
+                var n = HitCount(plan, stand, h, near);
+                if (n > hits)
+                    (heading, hits) = (h, n);
+            }
+        }
+        return (heading, hits);
+    }
+
+    /// <summary>
+    /// 遊戲轉向能不能用；回空字串＝能，否則是原因。<paramref name="autoFaceValue"/> 是遊戲設定
+    /// 「發動技能時轉身面向目標」的值，null＝讀不到。只有值剛好是 1 才算能用（不替使用者切換）。
+    /// </summary>
+    public static string FaceGate(bool settingOn, bool faceFnResolved, bool configFnResolved, bool frameworkPresent, uint? autoFaceValue)
+    {
+        if (!settingOn)
+            return "ICE 設定「轉向用遊戲的自動面向」關閉";
+        if (!faceFnResolved)
+            return "找不到遊戲函式 AutoFaceTargetPosition";
+        if (!configFnResolved)
+            return "找不到遊戲函式 ConfigBase.GetConfigOption";
+        if (!frameworkPresent)
+            return "Framework 為 null";
+        if (autoFaceValue is not { } v)
+            return "讀不到遊戲設定「發動技能時轉身面向目標」";
+        if (v != 1)
+            return $"遊戲設定「發動技能時轉身面向目標」關著（值 {v}）";
+        return "";
+    }
+
+    /// <summary>呼叫當下的額外條件：框架執行緒、不在放完定身期（面向鎖住）。回空字串＝可以呼叫。</summary>
+    public static string FaceCallGate(bool onFrameworkThread, long lastOwnCastTick, long now, long rootMs)
+    {
+        if (!onFrameworkThread)
+            return "不在框架執行緒";
+        if (lastOwnCastTick != 0 && now - lastOwnCastTick < rootMs)
+            return "放完定身中（面向鎖住）";
+        return "";
+    }
+
+    /// <summary>從 <paramref name="from"/> 往 <paramref name="heading"/> 方向 <paramref name="distance"/> 公尺的點（給遊戲轉向函式的目標位置）。</summary>
+    public static Vector3 FacePoint(Vector3 from, float heading, float distance)
+        => new(from.X + MathF.Sin(heading) * distance, from.Y, from.Z + MathF.Cos(heading) * distance);
 
     /// <summary>扇形站位的起步點：站位正後方 <see cref="ApproachBack"/> 公尺。</summary>
     public static Vector3 ApproachPoint(Vector3 stand, float heading)

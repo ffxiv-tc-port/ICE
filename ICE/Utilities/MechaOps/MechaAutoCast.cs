@@ -66,7 +66,7 @@ internal static unsafe class MechaAutoCast
     private static readonly List<PosSample> posSamples = [];
     private static float lastSpeed = float.NaN;
 
-    private readonly record struct PendingVerify(long Tick, uint ActionId, int Predicted, int PersBefore, int GainedAtCast);
+    private readonly record struct PendingVerify(long Tick, uint ActionId, int Predicted, int PersBefore, int GainedAtCast, string Face);
     private static readonly List<PendingVerify> pendingVerify = [];
 
     private readonly record struct InstanceKey(ulong ObjectId, uint DataId, int Qx, int Qz);
@@ -451,14 +451,16 @@ internal static unsafe class MechaAutoCast
         lastOwnCastTick = now;
         lastAutoIssueTick = now;
         MechaEventRecorder.NoteAutoCast(r.ActionId);
+        var face = MechaMoveController.FaceModeForCast;
         MechaMoveController.NoteCast(now);
-        pendingVerify.Add(new PendingVerify(now, r.ActionId, r.NarrowPersonal, i.PersonalProgress, gained));
+        pendingVerify.Add(new PendingVerify(now, r.ActionId, r.NarrowPersonal, i.PersonalProgress, gained, face));
         LastReason = MechaAutoReason.None;
         lastLoggedReason = null;
 
         IceLogging.Info(
             $"施放 {r.ActionId}：窄形狀內個人目標 {r.NarrowPersonal}；寬形狀內非個人目標 {r.WideBlockers}"
-            + $"；施放前 pers={i.PersonalProgress}/{i.PersonalProgressMax}；水平速度 {SpeedText()} m/s（{(i.PlayerMoving ? "移動中" : "站著")}）；第 {casts} 次",
+            + $"；施放前 pers={i.PersonalProgress}/{i.PersonalProgressMax}；水平速度 {SpeedText()} m/s（{(i.PlayerMoving ? "移動中" : "站著")}）；第 {casts} 次"
+            + (face.Length > 0 ? $"；轉向={face}" : ""),
             Prefix);
     }
 
@@ -508,7 +510,8 @@ internal static unsafe class MechaAutoCast
             if (delta == 0)
                 emptyCasts++;
             IceLogging.Info(
-                $"施放 {v.ActionId} 後 5 秒：pers 實增 {delta}（預測 {v.Predicted}，施放前 pers={v.PersBefore}；5 秒內的下一發也會算進來）",
+                $"施放 {v.ActionId} 後 5 秒：pers 實增 {delta}（預測 {v.Predicted}，施放前 pers={v.PersBefore}；5 秒內的下一發也會算進來）"
+                + (v.Face.Length > 0 ? $"；轉向={v.Face}" : ""),
                 Prefix);
         }
     }

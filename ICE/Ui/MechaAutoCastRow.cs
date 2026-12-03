@@ -99,6 +99,7 @@ internal static class MechaAutoCastRow
         MechaMovePhase.Travel when MechaMoveController.PatrollingZone => ("Patrolling areas".Loc(), ImGuiColors.HealerGreen),
         MechaMovePhase.Travel => ("Heading to a stand".Loc(), ImGuiColors.HealerGreen),
         MechaMovePhase.AtStand => ("At the stand".Loc(), ImGuiColors.HealerGreen),
+        MechaMovePhase.Align => ("Turning to face targets".Loc(), ImGuiColors.HealerGreen),
         MechaMovePhase.Rooted => ("Rooted after the cast".Loc(), ImGuiColors.DalamudGrey),
         MechaMovePhase.Deliver => ("Handing in".Loc(), ImGuiColors.TankBlue),
         MechaMovePhase.Yield => ("Stepping aside for you".Loc(), ImGuiColors.DalamudYellow),
@@ -109,14 +110,21 @@ internal static class MechaAutoCastRow
     public static string AutoMoveAbout()
         => ("Off by default. Only takes effect after you press Start Auto-Cast, and only for that event.\n" +
             "ICE walks you between your spawn areas (read from the map), casts only once you stand still with at least " +
-            "the minimum number of your targets in range (Min Targets While Moving), walks the last 1.2 m so you face them, " +
+            "the minimum number of your targets in range (Min Targets While Moving), turns you to face them (see the auto-face option), " +
             "and hands in at the nearest field probe when you carry 17 or more (8 or more with a probe within 15 m; " +
             "near the end of the event 3 or more, then anything).\n" +
-            "It never mounts or dismounts, never turns you in place, and never touches pilot actions.\n" +
+            "It never mounts or dismounts, never changes your game settings, and never touches pilot actions.\n" +
             "Press a movement key, push the stick or hold both mouse buttons and it steps aside; " +
             "1.5 seconds after you stop it carries on from where you are.\n" +
             "If vnavmesh is missing, another plugin takes over movement, it gets stuck 3 times in a row, " +
             "or a hand-in does not register, it falls back to auto-cast only and says so in chat.").Loc();
+
+    public static string GameFaceAbout()
+        => ("On (default): if your game setting 'Face target when using an action' is already on, auto-move goes straight to the stand " +
+            "and asks the game to turn you toward your targets, then waits a moment before casting.\n" +
+            "ICE only reads that game setting - it never switches it for you.\n" +
+            "If the setting is off, or the turn does not take (says so in chat once), it walks the last 1.2 m instead so you face them.\n" +
+            "Off: always walk the last 1.2 m.").Loc();
 
     private static string RunningDetail()
         => "Casts ?? / predicted hits ?? / gained ?? / casts that gained nothing within 5 s ??".Loc(

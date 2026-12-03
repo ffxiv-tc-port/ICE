@@ -8,6 +8,7 @@ namespace ICE.Utilities.MechaOps;
 //  - 判不出來一律往「不動、不放」倒：導航狀態問不到、速度不明、標記讀不到都不送移動；施放只在到站停妥時放行。
 //  - 只會擋施放、不會製造施放：AllowCast 為 true 也還要 MechaAutoDecision 判「放」。
 //  - 退回（Fallback）後本場不再移動，施放回到原本的自動施放規則。
+//  - 遊戲轉向（Face 指令）只在 FaceAvailable 時規劃；300 ms 面向沒動＝本場改走路帶出（FaceBroken）。
 
 internal enum MechaMovePhase
 {
@@ -19,6 +20,7 @@ internal enum MechaMovePhase
     Deliver = 5,
     Yield = 6,
     Fallback = 7,
+    Align = 8,
 }
 
 internal enum MechaMoveFallback
@@ -38,9 +40,13 @@ internal enum MechaMoveCmdKind
     PathTo = 2,
     WalkTo = 3,
     Fallback = 4,
+    Face = 5,
 }
 
-/// <summary>移動指令。WalkTo 帶 <paramref name="HasVia"/> 時先直走到 <paramref name="Via"/> 再直走到 <paramref name="Dest"/>（最後一段決定面向）。</summary>
+/// <summary>
+/// 移動指令。WalkTo 帶 <paramref name="HasVia"/> 時先直走到 <paramref name="Via"/> 再直走到 <paramref name="Dest"/>（最後一段決定面向）；
+/// Face＝請遊戲把角色轉向 <paramref name="Dest"/> 這個位置。
+/// </summary>
 internal readonly record struct MechaMoveCommand(MechaMoveCmdKind Kind, Vector3 Dest, float Range, bool HasVia = false, Vector3 Via = default)
 {
     public static readonly MechaMoveCommand Nothing = new(MechaMoveCmdKind.None, default, 0f);
@@ -82,6 +88,9 @@ internal sealed class MechaMoveObs
     public IReadOnlyList<Vector3> Probes { get; init; } = [];
     public int MinTargets { get; init; } = MechaAutoDecision.DefaultMovingMinTargets;
     public MechaNavState Nav { get; init; }
+
+    /// <summary>這一輪遊戲轉向的前置檢查全部成立（設定開著、函式解得到、遊戲設定本來就是開）。</summary>
+    public bool FaceAvailable { get; init; }
 }
 
 internal sealed class MechaMoveMachine(Action<string> log)
@@ -121,6 +130,18 @@ internal sealed class MechaMoveMachine(Action<string> log)
     public const long AvoidStandMs = 8000;
     public const float AvoidStandRadius = 1.5f;
 
+    /// <summary>遊戲轉向：面向差這麼小算對齊，對齊後再等這麼久才放（讓伺服器收到新面向）。</summary>
+    public const float AlignToleranceDeg = 3f;
+    public const long AlignSettleMs = 150;
+
+    /// <summary>呼叫後這麼久面向變化不到 <see cref="AlignMovedDeg"/>＝函式無效，本場改走路帶出。</summary>
+    public const long AlignNoMoveMs = 300;
+    public const float AlignMovedDeg = 1f;
+
+    /// <summary>有在轉但這麼久還沒對齊：這個站位改走路帶出（不算函式無效）。</summary>
+    public const long AlignTimeoutMs = 1500;
+    public const float FacePointDistance = 10f;
+
     private enum GoalKind { None, Stand, Zone }
 
     public MechaMovePhase Phase { get; private set; }
@@ -138,7 +159,20 @@ internal sealed class MechaMoveMachine(Action<string> log)
     public float WalkMeters { get; private set; }
     public int CurrentThreshold { get; private set; } = 1;
 
+    /// <summary>遊戲轉向這一場判定無效（呼叫後面向沒動），之後一律走路帶出。</summary>
+    public bool FaceBroken { get; private set; }
+    public int Aligns { get; private set; }
+
+    /// <summary>最近一次到站停妥時面向怎麼來的（log 與 5 秒驗證對照用）；空字串＝還沒到站過。</summary>
+    public string LastFaceMode { get; private set; } = "";
+
     private GoalKind goal;
+    private bool standFace;
+    private long alignStartAt;
+    private long alignedAt;
+    private float alignRotStart;
+    private float alignDiffStart;
+    private string? alignRejected;
     private MechaMoveStand stand;
 
     /// <summary>選這個站位時的門檻：門檻之後回升（剛找到合格站位）也照這個放，免得一到站就放棄。</summary>
@@ -190,9 +224,21 @@ internal sealed class MechaMoveMachine(Action<string> log)
         lastPlanAt = lastSwitchAt = avoidUntil = 0;
         zoneVisited = [];
         lastPos = null;
+        FaceBroken = false;
+        Aligns = 0;
+        LastFaceMode = "";
+        standFace = false;
+        alignRejected = null;
     }
 
     public void End() => Phase = MechaMovePhase.Off;
+
+    /// <summary>Controller 執行 Face 指令時前置檢查沒過（沒有呼叫遊戲函式）：這個站位改走路帶出。</summary>
+    public void NoteFaceRejected(string why)
+    {
+        if (Phase == MechaMovePhase.Align)
+            alignRejected = why;
+    }
 
     /// <summary>移動模式下的施放閘門：只在到站停妥、窄形狀內 ≥ 目前門檻時放行。關閉或退回後不擋。</summary>
     public bool AllowCast(int narrowPersonal)
@@ -293,7 +339,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         // ---- 定身（自動或手動施放後）----
         if (o.LastOwnCastTick != 0 && now - o.LastOwnCastTick < RootMs)
         {
-            if (Phase == MechaMovePhase.AtStand)
+            if (Phase is MechaMovePhase.AtStand or MechaMovePhase.Align)
             {
                 Phase = MechaMovePhase.Rooted;
                 rootedAt = o.LastOwnCastTick;
@@ -333,6 +379,9 @@ internal sealed class MechaMoveMachine(Action<string> log)
 
         switch (Phase)
         {
+            case MechaMovePhase.Align:
+                return StepAlign(o);
+
             case MechaMovePhase.AtStand:
             {
                 var stillThere = MechaMovePlanner.HitCount(MechaMovePlanner.PlanningShape(o.Shape), stand.Position, stand.Heading, targets);
@@ -412,9 +461,13 @@ internal sealed class MechaMoveMachine(Action<string> log)
         return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
     }
 
+    /// <summary>遊戲轉向可用時扇形面向可任意（BestStandAnyHeading）；否則面向只能朝錨點（走路帶出）。</summary>
     private MechaMoveStand? Best(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, float cd)
-        => MechaMovePlanner.BestStand(o.Shape, o.Position, targets, CurrentThreshold, cd,
-            avoidStand, o.Now < avoidUntil ? AvoidStandRadius : 0f);
+        => o.FaceAvailable && !FaceBroken
+            ? MechaMovePlanner.BestStandAnyHeading(o.Shape, o.Position, targets, CurrentThreshold, cd,
+                avoidStand, o.Now < avoidUntil ? AvoidStandRadius : 0f)
+            : MechaMovePlanner.BestStand(o.Shape, o.Position, targets, CurrentThreshold, cd,
+                avoidStand, o.Now < avoidUntil ? AvoidStandRadius : 0f);
 
     private MechaMoveCommand SetStand(MechaMoveObs o, MechaMoveStand b, string why)
     {
@@ -425,7 +478,8 @@ internal sealed class MechaMoveMachine(Action<string> log)
         log($"計畫（{why}）：站位；距離 {MechaMovePlanner.Flat(o.Position, b.Position):F1}m；預期命中 {b.Hits}；門檻 {CurrentThreshold}；"
             + $"分數 {b.Score:F2}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
 
-        if (!o.Shape.IsCone)
+        standFace = o.Shape.IsCone && o.FaceAvailable && !FaceBroken;
+        if (!o.Shape.IsCone || standFace)
         {
             leg = 1;
             return Send(o, MechaMoveCmdKind.PathTo, b.Position, StandRange, true);
@@ -441,6 +495,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     private MechaMoveCommand FinalWalk(MechaMoveObs o, bool newTrip)
     {
         leg = 1;
+        standFace = false;
         var approach = MechaMovePlanner.ApproachPoint(stand.Position, stand.Heading);
         Vector3? via = MechaMovePlanner.Flat(o.Position, approach) > ApproachRange ? approach : null;
         return Send(o, MechaMoveCmdKind.WalkTo, stand.Position, 0f, newTrip, via);
@@ -520,12 +575,87 @@ internal sealed class MechaMoveMachine(Action<string> log)
             var ratio = legStraightSec > 0.05f ? used / 1000f / legStraightSec : float.NaN;
             log($"到站：用時 {used} ms；對直線估計比值 {(float.IsFinite(ratio) ? ratio.ToString("F2") : "-")}；"
                 + $"面向差 {(o.Shape.IsCone ? MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading).ToString("F0") + "°" : "-（圓形）")}；"
-                + $"離站位 {d:F2}m；實際面向內 {MechaMovePlanner.HitCount(o.Shape, o.Position, o.Rotation, o.Targets)} 個");
+                + $"離站位 {d:F2}m；實際面向內 {MechaMovePlanner.HitCount(o.Shape, o.Position, o.Rotation, o.Targets)} 個；"
+                + $"轉向={(!o.Shape.IsCone ? "不必（圓形）" : standFace ? "接著用遊戲函式" : "走路帶出")}");
+            if (!o.Shape.IsCone)
+            {
+                LastFaceMode = "圓形不必轉";
+                return null;
+            }
+            if (standFace)
+                return BeginAlign(o);
+            LastFaceMode = "走路帶出";
             return null;
         }
 
         Phase = MechaMovePhase.Plan;
         return null;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  遊戲轉向（只在 FaceAvailable 時規劃；任何不成立都改走路帶出）
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>扇形站位到站後：已經對齊就不呼叫；否則送 Face，等對齊再進 AtStand。</summary>
+    private MechaMoveCommand BeginAlign(MechaMoveObs o)
+    {
+        var diff = MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading);
+        if (diff <= AlignToleranceDeg)
+        {
+            LastFaceMode = "不必轉";
+            log($"轉向：方式=不必轉；面向差 {diff:F1}°");
+            return MechaMoveCommand.Nothing;
+        }
+        if (!o.FaceAvailable)
+        {
+            log($"轉向：方式=走路（遊戲轉向此刻不可用），這個站位改走路帶出；面向差 {diff:F0}°");
+            return FinalWalk(o, false);
+        }
+        Phase = MechaMovePhase.Align;
+        Aligns++;
+        alignStartAt = o.Now;
+        alignedAt = 0;
+        alignRotStart = o.Rotation;
+        alignDiffStart = diff;
+        alignRejected = null;
+        return new MechaMoveCommand(MechaMoveCmdKind.Face, MechaMovePlanner.FacePoint(o.Position, stand.Heading, FacePointDistance), 0f);
+    }
+
+    private MechaMoveCommand StepAlign(MechaMoveObs o)
+    {
+        var now = o.Now;
+        var diff = MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading);
+        if (alignRejected is { } why)
+        {
+            alignRejected = null;
+            log($"轉向：方式=走路（遊戲函式沒呼叫：{why}），這個站位改走路帶出；面向差 {diff:F0}°");
+            return FinalWalk(o, false);
+        }
+        if (diff <= AlignToleranceDeg)
+        {
+            alignedAt = alignedAt == 0 ? now : alignedAt;
+            if (now - alignedAt < AlignSettleMs)
+                return MechaMoveCommand.Nothing;
+            log($"轉向：方式=遊戲函式；面向差 {alignDiffStart:F0}°→{diff:F1}°；{alignedAt - alignStartAt} ms 對齊，再等 {now - alignedAt} ms 才放");
+            Phase = MechaMovePhase.AtStand;
+            atStandAt = now;
+            LastFaceMode = "遊戲函式";
+            return MechaMoveCommand.Nothing;
+        }
+        alignedAt = 0;
+        var waited = now - alignStartAt;
+        if (waited >= AlignNoMoveMs && MechaMovePlanner.HeadingDiffDeg(o.Rotation, alignRotStart) < AlignMovedDeg)
+        {
+            FaceBroken = true;
+            log($"轉向：方式=遊戲函式無效（呼叫後 {waited} ms 面向沒動，面向差 {diff:F0}°），本場改走路帶出");
+            return FinalWalk(o, false);
+        }
+        if (waited >= AlignTimeoutMs)
+        {
+            log($"轉向：方式=遊戲函式；{waited} ms 仍差 {diff:F0}°（起始 {alignDiffStart:F0}°），這個站位改走路帶出");
+            return FinalWalk(o, false);
+        }
+        return MechaMoveCommand.Nothing;
     }
 
     // ────────────────────────────────────────────────────────────────────

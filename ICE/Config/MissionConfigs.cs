@@ -321,6 +321,8 @@ namespace ICE.Config
         // 自動移動（巡區域、湊到門檻才放、自動繳交；Utilities/MechaOps/MechaMoveController.cs）。預設關；
         // 只在自動施放按開始那一刻開著時才接手移動，每場仍要手動按開始。
         public bool MechaHelperAutoMove { get; set; } = false;
+        // 自動移動的轉向用遊戲的自動面向：只在使用者遊戲設定「發動技能時轉身面向目標」本來就開著時，不改遊戲設定。關＝只走路帶出。
+        public bool MechaHelperGameFace { get; set; } = true;
 
         #endregion
 

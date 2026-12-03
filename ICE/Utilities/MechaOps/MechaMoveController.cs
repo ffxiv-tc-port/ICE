@@ -1,16 +1,22 @@
 using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using FFXIVClientStructs.FFXIV.Common.Configuration;
 using ICE.IPC;
 using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
+using CSFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：只限協助員、只打不會跟其他玩家搶的目標）：
 //  - 只在 MechaAutoCast 執行中、而且按開始那一刻設定「自動移動」開著時才動；本身沒有開始鈕，每場跟著自動施放手動開始。
-//  - 移動只走 vnavmesh IPC（擁有者 ICE.Mecha）：不新增 hook、不寫記憶體、不轉向、不上下坐騎、不選目標。
+//  - 移動只走 vnavmesh IPC（擁有者 ICE.Mecha）：不新增 hook、不寫記憶體或遊戲設定、不上下坐騎、不選目標。
+//  - 轉向只呼叫遊戲 AutoFaceTargetPosition，前置檢查全在 GameFaceUsable／TryGameFace（每次呼叫前同一幀重查）；
+//    遊戲設定「發動技能時轉身面向目標」只讀，本來就是 1 才呼叫。
 //  - 不跨幀保存原生指標：每輪從 MechaAutoInput 與既有快照抄純值；狀態機在 MechaMoveMachine（純邏輯）。
 //  - 只在框架執行緒呼叫；每次停止（含卸載、急停）都 StopIfOwner(ICE.Mecha) 並歸還讓位租約，IPC 全在 VnavMechaLink 裡自包。
-internal static class MechaMoveController
+internal static unsafe class MechaMoveController
 {
     private const string Prefix = "[MechaMove]";
 
@@ -22,6 +28,8 @@ internal static class MechaMoveController
     private static readonly MechaMoveMachine machine = new(Log);
     private static readonly HandsOnProbe hands = new();
     private static readonly HashSet<MechaMoveFallback> chatted = [];
+    private static readonly HashSet<string> faceWhyLogged = [];
+    private static bool faceChatted;
     private static bool armed;
     private static bool sessionArmed;
     private static bool markersLogged;
@@ -40,20 +48,26 @@ internal static class MechaMoveController
     public static int Delivered => machine.Delivered;
     public static int Yields => machine.Yields;
 
+    /// <summary>到站停妥時面向怎麼來的（給施放與 5 秒驗證的 log 對照）；沒接手移動時是空字串。</summary>
+    public static string FaceModeForCast => machine.Phase == MechaMovePhase.AtStand && armed ? machine.LastFaceMode : "";
+
     private static void Log(string message) => IceLogging.Info(message, Prefix);
 
     /// <summary>MechaAutoCast.Start 成功之後呼叫；設定關著就什麼都不做。</summary>
     public static void Begin(MechaAutoShape narrow, int pers, int persMax, long now)
     {
-        armed = sessionArmed = markersLogged = false;
+        armed = sessionArmed = markersLogged = faceChatted = false;
         chatted.Clear();
+        faceWhyLogged.Clear();
         if (!C.MechaHelperAutoMove)
             return;
 
         armed = sessionArmed = true;
         machine.Begin(now);
         var (zones, probes) = ReadMarkers();
-        Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}；轉向=走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走）"
+        var face = GameFaceUsable(out var faceWhy);
+        Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}"
+            + $"；轉向={(face ? "遊戲函式（遊戲設定開著）" : $"走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走；{faceWhy}）")}"
             + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : $"圓 {narrow.Radius:F1}m")}"
             + $"；區域={zones.Count}；探測器={probes.Count}（標記從這一刻起才強制取樣，0 會在 1 秒內補上）；pers={pers}/{persMax}");
     }
@@ -110,9 +124,15 @@ internal static class MechaMoveController
             Probes = probes,
             MinTargets = MinTargets(),
             Nav = navState,
+            FaceAvailable = FaceAvailableLogged(),
         };
 
-        Execute(machine.Step(obs), nav, now, 0);
+        Execute(machine.Step(obs), nav, lastOwnCastTick, now, 0);
+        if (machine.FaceBroken && !faceChatted)
+        {
+            faceChatted = true;
+            Svc.Chat.Print("[I.C.E.] " + "Ground support auto-move: the game's auto-face did not turn you - walking the last step to face targets from now on.".Loc());
+        }
     }
 
     /// <summary>停止並印總結；沒在這一場接手過移動就什麼都不做。卸載、急停、自動施放停止都會走這裡。</summary>
@@ -126,7 +146,8 @@ internal static class MechaMoveController
         Log($"停止總結：原因={reasonText}；施放={casts}；打掉={gained}；每發={(casts > 0 ? (gained / (float)casts).ToString("F2") : "-")}"
             + $"；繳交={machine.Delivered}（{machine.Deliveries} 次）；結束未交={(persLeft >= 0 ? persLeft.ToString() : "?")}"
             + $"；步行={machine.WalkMeters:F0}m；到站={machine.Arrivals}；讓位={machine.Yields}；卡住={machine.StuckTotal}；退回={machine.Fallbacks}"
-            + $"{(machine.FallbackReason != MechaMoveFallback.None ? $"（{machine.FallbackReason}）" : "")}");
+            + $"{(machine.FallbackReason != MechaMoveFallback.None ? $"（{machine.FallbackReason}）" : "")}"
+            + $"；遊戲轉向={machine.Aligns} 次{(machine.FaceBroken ? "（本場判定無效）" : "")}");
         machine.End();
         ReleaseNav(P?.Navmesh?.Mecha, reasonText);
     }
@@ -148,7 +169,7 @@ internal static class MechaMoveController
         nav.ReleaseLease(why);
     }
 
-    private static void Execute(MechaMoveCommand cmd, VnavMechaLink? nav, long now, int depth)
+    private static void Execute(MechaMoveCommand cmd, VnavMechaLink? nav, long lastOwnCastTick, long now, int depth)
     {
         switch (cmd.Kind)
         {
@@ -166,9 +187,13 @@ internal static class MechaMoveController
                         : nav.WalkTo(cmd.HasVia ? [cmd.Via, cmd.Dest] : [cmd.Dest], now, out err)))
                     return;
                 if (depth == 0)
-                    Execute(machine.NoteSendResult(false, err, now), nav, now, 1);
+                    Execute(machine.NoteSendResult(false, err, now), nav, lastOwnCastTick, now, 1);
                 return;
             }
+            case MechaMoveCmdKind.Face:
+                if (!TryGameFace(cmd.Dest, lastOwnCastTick, now, out var why))
+                    machine.NoteFaceRejected(why);
+                return;
             case MechaMoveCmdKind.Fallback:
                 ReleaseNav(nav, "退回只自動施放");
                 if (chatted.Add(machine.FallbackReason))
@@ -187,6 +212,59 @@ internal static class MechaMoveController
         MechaMoveFallback.NoMarkers => "Ground support auto-move: could not read the spawn areas or field probes from the map - auto-cast only from now on.".Loc(),
         _ => "Ground support auto-move stopped - auto-cast only from now on.".Loc(),
     };
+
+    /// <summary>這一輪能不能規劃遊戲轉向；不能的原因每場每種只記一次 Information（不在聊天欄提示）。</summary>
+    private static bool FaceAvailableLogged()
+    {
+        if (machine.FaceBroken)
+            return false;
+        if (GameFaceUsable(out var why))
+            return true;
+        if (faceWhyLogged.Add(why))
+            Log($"轉向：方式=走路帶出；原因={why}");
+        return false;
+    }
+
+    /// <summary>
+    /// 遊戲轉向的前置檢查（設定、函式位址、遊戲設定值）。只讀：GetConfigOption 回的指標只在這一幀這一行用完即丟。
+    /// 遊戲設定不是 1 就不用，也不替使用者切換（切換＝寫遊戲記憶體）。
+    /// </summary>
+    private static bool GameFaceUsable(out string why)
+    {
+        var settingOn = C.MechaHelperGameFace;
+        var faceFn = ActionManager.MemberFunctionPointers.AutoFaceTargetPosition is not null;
+        var configFn = ConfigBase.MemberFunctionPointers.GetConfigOption is not null;
+        var fwk = settingOn && faceFn && configFn ? CSFramework.Instance() : null;
+        uint? value = null;
+        if (fwk != null)
+        {
+            var opt = fwk->SystemConfig.GetConfigOption((uint)ConfigOption.AutoFaceTargetOnAction);
+            if (opt != null)
+                value = opt->Value.UInt;
+        }
+        why = MechaMovePlanner.FaceGate(settingOn, faceFn, configFn, fwk != null, value);
+        return why.Length == 0;
+    }
+
+    /// <summary>
+    /// 呼叫遊戲轉向。同一幀重查 GameFaceUsable、框架執行緒、不在放完定身期（面向鎖住）；任一不成立就不呼叫、回 false。
+    /// <paramref name="point"/> 是純值，函式用的是區域複本的位址。
+    /// </summary>
+    private static bool TryGameFace(Vector3 point, long lastOwnCastTick, long now, out string why)
+    {
+        why = MechaMovePlanner.FaceCallGate(Svc.Framework.IsInFrameworkUpdateThread, lastOwnCastTick, now, MechaMoveMachine.RootMs);
+        if (why.Length > 0 || !GameFaceUsable(out why))
+            return false;
+        var am = ActionManager.Instance();
+        if (am == null)
+        {
+            why = "ActionManager 為 null";
+            return false;
+        }
+        var p = point;
+        am->AutoFaceTargetPosition(&p);
+        return true;
+    }
 
     private static int MinTargets()
         => Math.Clamp(C.MechaHelperMovingMinTargets, MechaAutoDecision.MinMovingMinTargets, MechaAutoDecision.MaxMovingMinTargets);
