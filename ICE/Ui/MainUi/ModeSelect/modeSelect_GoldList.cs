@@ -211,7 +211,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 ImGui.TableNextColumn();
                 CountCell(cfg?.TotalCompletions);
                 ImGui.TableNextColumn();
-                CountCell(cfg?.GoldCompletions);
+                CountCell(cfg == null ? null : MissionGrading.GoldCompletions(cfg.GoldCompletions, cfg.TotalCompletions, known && info!.IsUngraded));
                 ImGui.TableNextColumn();
                 CountCell(cfg?.FailedCounters);
 

@@ -318,13 +318,15 @@ namespace ICE.Ui.MainUi.ModeSelect
                     // 金星穩定度。分母是「含放棄」的嘗試次數 —— 放棄掉的那幾次也花了時間，
                     // 只除以完成次數會把不穩的任務看成穩的。
                     // ⚠️「不知道」要在列上看得見：樣本數 0 顯示 "--"，不要畫成 0%（那會誤導成「試過都沒中」）。
-                    var efficiency = MissionStatsCalculator.CalculateEfficiency(config,
-                        CosmicHelper.SheetMissionDict.TryGetValue(selectedMission, out var effInfo) ? effInfo.CosmoCredit : 0);
+                    var effKnown = CosmicHelper.SheetMissionDict.TryGetValue(selectedMission, out var effInfo);
+                    var ungraded = effKnown && effInfo!.IsUngraded;
+                    var efficiency = MissionStatsCalculator.CalculateEfficiency(config, effKnown ? effInfo!.CosmoCredit : 0, ungraded);
                     var goldAttempts = efficiency.Attempts;
                     if (goldAttempts > 0)
                     {
                         ImGui.Text("Gold rate: ??% (??/?? attempts, ?? abandoned)".Loc(
-                            efficiency.GoldRatePercent.ToString("F0"), config.GoldCompletions, goldAttempts, config.FailedCounters));
+                            efficiency.GoldRatePercent.ToString("F0"),
+                            MissionGrading.GoldCompletions(config.GoldCompletions, config.TotalCompletions, ungraded), goldAttempts, config.FailedCounters));
                     }
                     else
                     {
@@ -338,7 +340,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                          "Time lost to abandons so far: ??\n" +
                                          "Used by the optional 'Minimum gold rate' rule in Mission Picking Rules, and by the " +
                                          "'Effective Score/Min' sort order. Display is never filtered by that rule.").Loc(
-                            FormatTotalTime(config.AbandonedTimeSeconds)));
+                            FormatTotalTime(config.AbandonedTimeSeconds)) + UngradedNote(ungraded));
                     }
                     if (efficiency.HasRecords)
                     {

@@ -658,7 +658,8 @@ namespace ICE.Scheduler.Tasks
                             //    裸寫的 ICE 會先綁到 ICE.ICE 這個類別（global using static 帶進來的），
                             //    再取 .Config 就變成存取它的非公開成員，編譯錯誤看起來像「保護層級」問題。
                             if (attempts < global::ICE.Config.MissionConfigs.MinGoldRateSampleSize) return 0;
-                            var rate = 100.0 * cfg.GoldCompletions / attempts;
+                            var rate = MissionGrading.GoldRatePercent(cfg.GoldCompletions, cfg.TotalCompletions, cfg.FailedCounters,
+                                                                      CosmicHelper.IsUngradedMission(missionId));
                             return rate < C.MinGoldRatePercentForPicking ? 1 : 0;
                         }
 

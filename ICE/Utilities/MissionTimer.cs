@@ -250,14 +250,9 @@ public class MissionTimer
         {
             if (turninRecords == null || turninRecords.Count == 0) return 0;
 
-            int bronzeCount = turninRecords.Count(t => t.State == TurninState.Bronze);
-            int silverCount = turninRecords.Count(t => t.State == TurninState.Silver);
-            int goldCount = turninRecords.Count(t => t.State == TurninState.Gold);
-
-            // 乘數與 Task_TurninMission.UpdateScoreInfo 的實得成果模型一致：金 5／銀 4／其他 1。
-            double totalScore = (bronzeCount * baseScore * 1.0) +
-                               (silverCount * baseScore * 4.0) +
-                               (goldCount * baseScore * 5.0);
+            double totalScore = 0;
+            for (var i = 0; i < turninRecords.Count; i++)
+                totalScore += baseScore * MissionGrading.CreditWeight(turninRecords[i].State);
 
             double totalTimeMinutes = EffectiveMinutes(turninRecords, abandonedTimeSeconds, totalCompletions);
 
@@ -286,7 +281,7 @@ public class MissionTimer
 
         /// <param name="Attempts">交件＋放棄的生涯次數；小於 <see cref="ICE.Config.MissionConfigs.MinGoldRateSampleSize"/> 算樣本少。</param>
         /// <param name="HasRecords">有保留的交件記錄；false 時三個時間類數字都沒有意義（不是 0）。</param>
-        /// <param name="GoldPerHour">保留記錄裡的金星數 ÷「有效」時間（含放棄）。</param>
+        /// <param name="GoldPerHour">保留記錄裡的金星數 ÷「有效」時間（含放棄）。不分級的任務每筆交件都算金星。</param>
         /// <param name="CreditsPerHour">＝詳情頁「有效」列的宇宙信用點 ×60。</param>
         public readonly record struct Efficiency(int Attempts, bool HasRecords, double GoldRatePercent, double AverageSeconds,
                                                  double GoldPerHour, double CreditsPerHour)
@@ -295,17 +290,18 @@ public class MissionTimer
         }
 
         /// <summary>任務表效益欄、表格排序與詳情頁共用的一份數字（不配置記憶體，每幀呼叫也可以）。</summary>
-        public static Efficiency CalculateEfficiency(MissionSettings cfg, uint cosmoCredit)
+        /// <param name="ungraded"><c>CosmicInfo.IsUngraded</c>：交件完成就算金星。</param>
+        public static Efficiency CalculateEfficiency(MissionSettings cfg, uint cosmoCredit, bool ungraded)
         {
             var attempts = cfg.TotalCompletions + cfg.FailedCounters;
-            var goldRate = attempts > 0 ? 100.0 * cfg.GoldCompletions / attempts : 0;
+            var goldRate = MissionGrading.GoldRatePercent(cfg.GoldCompletions, cfg.TotalCompletions, cfg.FailedCounters, ungraded);
             var records = cfg.TurninRecords;
             if (records == null || records.Count == 0)
                 return new(attempts, false, goldRate, 0, 0, 0);
 
             var gold = 0;
             for (var i = 0; i < records.Count; i++)
-                if (records[i].State == TurninState.Gold)
+                if (MissionGrading.RecordCountsAsGold(records[i].State, ungraded))
                     gold++;
 
             var minutes = EffectiveMinutes(records, cfg.AbandonedTimeSeconds, cfg.TotalCompletions);

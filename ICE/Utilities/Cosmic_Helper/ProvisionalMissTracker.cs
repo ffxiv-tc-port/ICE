@@ -21,10 +21,10 @@ internal static class ProvisionalMissTracker
                || info.Attributes.HasFlag(MissionAttributes.ProvisionalTimed)
                || info.Attributes.HasFlag(MissionAttributes.ProvisionalSequential));
 
-    /// <summary>任務結束的結果。Critical／None（遊戲自己取消之類）不算拿到也不算失手。</summary>
+    /// <summary>任務結束的結果。不分級的任務交件視同金星；None（遊戲自己取消之類）不算拿到也不算失手。</summary>
     internal static void NoteTurnin(uint missionId, TurninState state)
     {
-        if (state == TurninState.Gold)
+        if (MissionGrading.TurninCountsAsGold(state, CosmicHelper.IsUngradedMission(missionId)))
         {
             if (ProvisionalMissStreak.RecordGold(missionId) && Active)
                 IceLogging.Info($"任務 {MissionChain.DescribeMission(missionId)} 拿到金星，連續未金星計數清零、恢復原本順序。", Handle);

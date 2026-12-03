@@ -202,7 +202,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 case >= SortGoldRate and <= SortCreditsPerHour:
                     var noData = option == SortAverageTime ? double.MaxValue : -1d;
                     if (!C.MissionConfig.TryGetValue(id, out var effCfg)) return noData;
-                    var eff = MissionStatsCalculator.CalculateEfficiency(effCfg, i.CosmoCredit);
+                    var eff = MissionStatsCalculator.CalculateEfficiency(effCfg, i.CosmoCredit, i.IsUngraded);
                     if (!eff.EnoughSamples || (option != SortGoldRate && !eff.HasRecords)) return noData;
                     return option switch
                     {

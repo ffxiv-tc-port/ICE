@@ -116,9 +116,16 @@ public static unsafe partial class CosmicHelper
         /// 通過那個測試，它們卻是評價型。所以不要拿數字範圍當判別依據。
         /// </remarks>
         public bool IsTimeGraded => Attributes.HasFlag(MissionAttributes.ScoreTimeRemaining);
+
+        /// <summary>不分金銀銅（資料表銀、金星條件都是 0）：ICE 自己的金星統計把交件完成算成金星。</summary>
+        public bool IsUngraded => Cosmic_Helper.MissionGrading.IsUngraded(SilverScore, GoldScore);
     }
 
     public static Dictionary<uint, CosmicInfo> SheetMissionDict = new();
+
+    /// <summary>查不到任務資料＝當成有分級（照舊只算金星）。</summary>
+    public static bool IsUngradedMission(uint missionId)
+        => SheetMissionDict.TryGetValue(missionId, out var info) && info.IsUngraded;
 
     /// <summary>
     /// 任務類型分類鍵——跟主視窗任務分頁（<c>modeSelect_Standard.Draw</c> 的 Standard 分類，也就是

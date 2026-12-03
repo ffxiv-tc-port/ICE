@@ -58,7 +58,7 @@ namespace ICE.Config
         // 與 PrioritizeUngoldedMissions 可以並用：先套表格排序，再把未金星的穩定排到前面。
         public bool UseTableSortForMissionOrder { get; set; } = false;
 
-        // 挑任務時要求的最低金星率（百分比；0 = 關閉）。金星率＝GoldCompletions ÷（TotalCompletions + FailedCounters）。
+        // 挑任務時要求的最低金星率（百分比；0 = 關閉）。金星率＝MissionGrading.GoldRatePercent（不分級的緊急任務交件即算金星）。
         // ⚠️ 只在 UseTableSortForMissionOrder 開啟的挑任務路徑上生效，而且只是把不達標的任務排到同階級隊尾，
         //    不是把它從候選池移除（移除會把候選池掏空，觸發 CheckReroll 連續重骰）。
         // ⚠️ 嘗試次數 < MinGoldRateSampleSize 的任務一律視為達標；表格顯示不受這個門檻影響。

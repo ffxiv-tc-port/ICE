@@ -11,7 +11,7 @@ namespace ICE.Ui.MainUi.ModeSelect
     // 三處不會各算各的。只在繪製執行緒用。
     internal partial class modeSelect_TableInfo
     {
-        private readonly record struct EfficiencyInputs(int Total, int Failed, int Gold, int Records, double Abandoned, double Average, uint Credit);
+        private readonly record struct EfficiencyInputs(int Total, int Failed, int Gold, int Records, double Abandoned, double Average, uint Credit, bool Ungraded);
 
         private sealed class EfficiencyText
         {
@@ -33,6 +33,8 @@ namespace ICE.Ui.MainUi.ModeSelect
             {
                 ImGui.BeginTooltip();
                 ImGui.TextUnformatted(description.Loc());
+                if (sortOption is SortGoldRate or SortGoldPerHour)
+                    ImGui.TextUnformatted(UngradedNoteLoc());
                 ImGui.TextUnformatted("Fewer than ?? attempts: shown faded as 'few samples' and sorted last.".Loc(MissionConfigs.MinGoldRateSampleSize));
                 ImGui.TextUnformatted(active
                     ? "The table is sorted by this column (Settings > Table > Sort By).".Loc()
@@ -73,15 +75,16 @@ namespace ICE.Ui.MainUi.ModeSelect
 
         private static EfficiencyText EfficiencyTextFor(uint id, MissionSettings cfg, uint cosmoCredit)
         {
+            var ungraded = CosmicHelper.IsUngradedMission(id);
             var inputs = new EfficiencyInputs(cfg.TotalCompletions, cfg.FailedCounters, cfg.GoldCompletions,
-                                              cfg.TurninRecords?.Count ?? 0, cfg.AbandonedTimeSeconds, cfg.AverageTime, cosmoCredit);
+                                              cfg.TurninRecords?.Count ?? 0, cfg.AbandonedTimeSeconds, cfg.AverageTime, cosmoCredit, ungraded);
             if (EfficiencyCache.TryGetValue(id, out var cached) && cached.Inputs == inputs)
                 return cached;
 
             cached ??= EfficiencyCache[id] = new EfficiencyText();
             cached.Inputs = inputs;
 
-            var eff = MissionStatsCalculator.CalculateEfficiency(cfg, cosmoCredit);
+            var eff = MissionStatsCalculator.CalculateEfficiency(cfg, cosmoCredit, ungraded);
             cached.Enough = eff.EnoughSamples;
             if (eff.Attempts == 0)
             {
@@ -97,7 +100,8 @@ namespace ICE.Ui.MainUi.ModeSelect
                     cached.Cells[i] = "few samples".Loc();
                 cached.Tooltip = "Only ?? attempt(s) so far: gold rate ??%, average time ??, gold/hr ??, credits/hr ??. Not used for sorting until there are ??."
                     .Loc(eff.Attempts, eff.GoldRatePercent.ToString("F0"), TimeText(eff), RateText(eff, eff.GoldPerHour, "F1"),
-                         RateText(eff, eff.CreditsPerHour, "N0"), MissionConfigs.MinGoldRateSampleSize);
+                         RateText(eff, eff.CreditsPerHour, "N0"), MissionConfigs.MinGoldRateSampleSize)
+                    + UngradedNote(ungraded);
                 return cached;
             }
 
@@ -106,10 +110,18 @@ namespace ICE.Ui.MainUi.ModeSelect
             cached.Cells[2] = RateText(eff, eff.GoldPerHour, "F1");
             cached.Cells[3] = RateText(eff, eff.CreditsPerHour, "N0");
             cached.Tooltip = eff.HasRecords
-                ? "?? attempts (?? gold). Gold/hr and credits/hr count the time lost to abandoned runs.".Loc(eff.Attempts, cfg.GoldCompletions)
+                ? "?? attempts (?? gold). Gold/hr and credits/hr count the time lost to abandoned runs.".Loc(eff.Attempts,
+                      MissionGrading.GoldCompletions(cfg.GoldCompletions, cfg.TotalCompletions, ungraded))
                 : "?? attempts, all abandoned: no turn-in time recorded, so the time columns are unknown.".Loc(eff.Attempts);
+            cached.Tooltip += UngradedNote(ungraded);
             return cached;
         }
+
+        private static string UngradedNote(bool ungraded)
+            => ungraded ? "\n" + UngradedNoteLoc() : string.Empty;
+
+        internal static string UngradedNoteLoc()
+            => "Critical missions have no bronze/silver/gold tiers: every completion counts as gold.".Loc();
 
         /// <summary>工具經驗格的說明：這一類經驗 ÷ 每次成功交件的期望分鐘（與「每分鐘期望經驗」挑選同一個分母）。只在滑鼠停留時組字串。</summary>
         private static void RelicXpRateTooltip(MissionSettings cfg, uint timeLimitSeconds, int xpAmount)
