@@ -9,9 +9,10 @@ namespace ICE.Utilities.Cosmic_Helper;
 /// </summary>
 /// <remarks>
 /// 本檔刻意不引用 Dalamud／遊戲／設定型別：離線探針直接連結這個檔編譯。
-/// 金星優先：開放時間或耗時有任何不確定就不接；只看接之前的估計，接了就做完，不為趕時段中途放棄。
-/// 可用時間＝離開放的秒數 − 安全餘裕 − 固定成本 −（之後要先騎到釣點）−（要換職業）；任務的預估（含前往）要 ≤ 可用時間才接。
-/// 預估＝交件紀錄夠就取統計最長；不夠就用任務時限（時限到任務就結束，是做完的上界）；兩者都沒有＝不接。
+/// 只看接之前的估計，接了就做完，不為趕時段中途放棄。
+/// 可用時間＝離截止的秒數 − 安全餘裕 − 固定成本 −（之後要先就位）−（要換職業）；任務的預估（含前往）要 ≤ 可用時間才接。
+/// 截止＝目標任務的開放時段還來得及接的最後時刻（<see cref="GapWindowDeadline"/>），不是開放那一刻。
+/// 預估＝交件紀錄夠就取統計最長；不夠用任務時限；再不夠用 <see cref="FallbackSeconds"/>；都沒有＝不接。
 /// </remarks>
 internal static class ProvisionalGapFillPlan
 {
@@ -49,9 +50,40 @@ internal static class ProvisionalGapFillPlan
 
     /// <param name="RecentTimes">交件耗時（秒），舊到新。</param>
     /// <param name="ExtraSeconds">接任務之前統計沒算到的時間（前往任務地點、等 GP）。</param>
-    /// <param name="TimeLimitSeconds">任務時限；0＝沒有時限（統計不足就不接）。</param>
+    /// <param name="TimeLimitSeconds">任務時限；0＝沒有時限。</param>
+    /// <param name="FallbackSeconds">統計不足又沒有時限時的保守預估（<see cref="FallbackSeconds"/>）；0＝沒有。</param>
     internal readonly record struct Candidate(uint MissionId, uint JobId, IReadOnlyList<double> RecentTimes, double ExtraSeconds,
-                                              uint TimeLimitSeconds = 0);
+                                              uint TimeLimitSeconds = 0, double FallbackSeconds = 0);
+
+    /// <summary>交件紀錄只有 1～2 筆時，最長那筆乘上這個倍數當預估。</summary>
+    internal const double FewSamplesFactor = 1.5;
+
+    /// <summary>
+    /// 統計不足又沒有時限時的保守預估：自己有 1～2 筆交件＝最長 × <see cref="FewSamplesFactor"/>；
+    /// 一筆都沒有＝同 LevelGroup、同類（製作／採集／釣魚）任務各自統計預估的上四分位（至少要 <see cref="MinSamples"/> 個任務）；都沒有＝null。
+    /// </summary>
+    internal static double? FallbackSeconds(IReadOnlyList<double>? ownTimes, IReadOnlyList<double> peerEstimates)
+    {
+        var longest = 0.0;
+        var used = 0;
+        if (ownTimes != null)
+        {
+            foreach (var t in ownTimes)
+            {
+                if (double.IsNaN(t) || double.IsInfinity(t) || t <= 0)
+                    continue;
+                used++;
+                longest = Math.Max(longest, t);
+            }
+        }
+        if (used > 0)
+            return longest * FewSamplesFactor;
+        if (peerEstimates.Count < MinSamples)
+            return null;
+        var sorted = new List<double>(peerEstimates);
+        sorted.Sort();
+        return sorted[(int)Math.Ceiling(0.75 * sorted.Count) - 1];
+    }
 
     /// <param name="MissionId">0＝不接，原因在 <paramref name="Skip"/>。</param>
     /// <param name="NeedSeconds">預估（統計最長＋接之前的時間）。</param>
@@ -78,19 +110,39 @@ internal static class ProvisionalGapFillPlan
         return used >= MinSamples ? longest : null;
     }
 
-    /// <summary>任務本身的耗時預估（不含 <see cref="Candidate.ExtraSeconds"/>）：統計優先，不足用時限；都沒有＝null。</summary>
-    internal static double? Estimate(Candidate c, out bool fromLimit)
+    internal enum EstimateSource { None, Stats, Limit, Fallback }
+
+    /// <summary>任務本身的耗時預估（不含 <see cref="Candidate.ExtraSeconds"/>）：統計 → 時限 → 保守預估；都沒有＝null。</summary>
+    internal static double? EstimateWithSource(Candidate c, out EstimateSource source)
     {
-        fromLimit = false;
+        source = EstimateSource.None;
         if (EstimateSeconds(c.RecentTimes) is { } stats)
+        {
+            source = EstimateSource.Stats;
             return stats;
-        if (c.TimeLimitSeconds == 0)
-            return null;
-        fromLimit = true;
-        return c.TimeLimitSeconds;
+        }
+        if (c.TimeLimitSeconds > 0)
+        {
+            source = EstimateSource.Limit;
+            return c.TimeLimitSeconds;
+        }
+        if (c.FallbackSeconds > 0)
+        {
+            source = EstimateSource.Fallback;
+            return c.FallbackSeconds;
+        }
+        return null;
     }
 
-    internal static double? Estimate(Candidate c) => Estimate(c, out _);
+    /// <param name="fromLimit">不是統計（時限或保守預估）。</param>
+    internal static double? Estimate(Candidate c, out bool fromLimit)
+    {
+        var e = EstimateWithSource(c, out var source);
+        fromLimit = source is EstimateSource.Limit or EstimateSource.Fallback;
+        return e;
+    }
+
+    internal static double? Estimate(Candidate c) => EstimateWithSource(c, out _);
 
     /// <summary>天氣候選的截止＝預報開始 − 這麼多秒（本機時鐘與伺服器的差、任務板刷新的時間差）。</summary>
     internal const double WeatherForecastSlackSeconds = 60;
@@ -141,6 +193,44 @@ internal static class ProvisionalGapFillPlan
                 (best, bestCut) = (o, c);
         }
         return new(Math.Max(0, bestCut), best, weather);
+    }
+
+    /// <summary>
+    /// 填空的截止＝目標任務的開放時段還來得及接的最後時刻：每個自己有時段的候選 k（照挑選順序），
+    /// 截止 ≤ 時段結束 − 在它之前、時段結束前就開放的其他候選各自的預估與固定成本；取最小，且不早於 <see cref="GapDeadline"/>（開放那一刻）。
+    /// 連續任務的後段（開放取決於鏈首）沒有自己的時段、不設限；時段長度不知道的候選，截止就是它開放那一刻。
+    /// </summary>
+    /// <param name="targetSeconds">候選做完要多久（呼叫端給保守預估）。</param>
+    internal static Deadline GapWindowDeadline(ProvisionalWindowPlan.Decision decision, Func<uint, double> targetSeconds)
+    {
+        var atOpening = GapDeadline(decision);
+        static double Slack(ProvisionalWindowPlan.Opening o) => o.Kind == ProvisionalWindowPlan.OpeningKind.Weather ? WeatherForecastSlackSeconds : 0;
+
+        var own = new List<ProvisionalWindowPlan.Opening>();
+        foreach (var o in decision.Openings)
+        {
+            if (o.CandidateId == o.SourceId)
+                own.Add(o);
+        }
+        if (own.Count == 0)
+            return atOpening;
+
+        double? best = null;
+        var bestSource = atOpening.Source;
+        foreach (var k in own)
+        {
+            var latest = k.WindowSeconds > 0 ? k.SecondsUntil + k.WindowSeconds - Slack(k) : k.SecondsUntil - Slack(k);
+            foreach (var j in own)
+            {
+                if (j.CandidateId == k.CandidateId)
+                    break;
+                if (j.SecondsUntil - Slack(j) < latest)
+                    latest -= Math.Max(0, targetSeconds(j.CandidateId)) + OverheadSeconds;
+            }
+            if (best == null || latest < best)
+                (best, bestSource) = (latest, k);
+        }
+        return best is { } b && b > atOpening.SecondsUntil ? atOpening with { SecondsUntil = b, Source = bestSource } : atOpening;
     }
 
     /// <param name="prepositionSeconds">空檔之後先就位的時間（<see cref="PrepositionSeconds"/>）。</param>
@@ -207,9 +297,10 @@ internal static class ProvisionalGapFillPlan
                                                      double Vouchers = 0);
 
     /// <param name="Chosen">挑到的；沒挑到＝null，原因在 <paramref name="Skip"/>。</param>
-    /// <param name="FromLimit">預估用的是任務時限（統計不足）。</param>
+    /// <param name="FromLimit">預估不是統計（任務時限或保守預估，見 <paramref name="Source"/>）。</param>
     /// <param name="AllGolded">候選全都金星（＝照類型順序挑）。</param>
-    internal readonly record struct SpecialPick(SpecialCandidate? Chosen, double NeedSeconds, double BudgetSeconds, bool FromLimit, bool AllGolded, string? Skip);
+    internal readonly record struct SpecialPick(SpecialCandidate? Chosen, double NeedSeconds, double BudgetSeconds, bool FromLimit, bool AllGolded, string? Skip,
+                                                EstimateSource Source = EstimateSource.None);
 
     /// <summary>挑選順序：票據多的先 → 沒金星的先 → 類型順序 → 不必換職業的先 → 職業優先度 → 任務板順序。</summary>
     internal static List<SpecialCandidate> OrderSpecial(IEnumerable<SpecialCandidate> pool)
@@ -249,7 +340,7 @@ internal static class ProvisionalGapFillPlan
                 needSwitch++;
                 continue;
             }
-            if (Estimate(c.Timing, out var fromLimit) is not { } est)
+            if (EstimateWithSource(c.Timing, out var source) is not { } est)
             {
                 noEstimate++;
                 continue;
@@ -257,7 +348,7 @@ internal static class ProvisionalGapFillPlan
             var b = c.SwitchJob ? Budget(secondsUntilOpening, marginSeconds, prepositionSeconds, switchJob: true) : budget;
             var need = est + Math.Max(0, c.Timing.ExtraSeconds);
             if (need <= b)
-                return new(c, need, b, fromLimit, allGolded, null);
+                return new(c, need, b, source != EstimateSource.Stats, allGolded, null, source);
             shortest = Math.Min(shortest, need);
         }
 
@@ -265,7 +356,7 @@ internal static class ProvisionalGapFillPlan
         if (shortest < double.MaxValue)
             parts.Add($"時間不夠：最短的預估 {shortest:F0} 秒，可用 {Math.Max(0, budget):F0} 秒");
         if (noEstimate > 0)
-            parts.Add($"{noEstimate} 個沒有耗時統計也沒有任務時限");
+            parts.Add($"{noEstimate} 個沒有耗時統計也沒有任務時限（也推估不出來）");
         if (needSwitch > 0)
             parts.Add($"{needSwitch} 個要換職業但這個空檔已經換過");
         return new(null, shortest < double.MaxValue ? shortest : 0, budget, false, allGolded,

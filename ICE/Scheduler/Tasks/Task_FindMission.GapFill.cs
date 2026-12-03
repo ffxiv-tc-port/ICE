@@ -84,10 +84,15 @@ namespace ICE.Scheduler.Tasks
 
             var blocker = C.OnlyGrabMission ? "開了「只接任務」，接了也要自己做"
                 : Gap.GapBlocker(decision, C.ProvisionalGapFillUseWeatherForecast, WeatherOverrideText(decision));
-            var deadline = blocker == null ? Gap.GapDeadline(decision) : new Gap.Deadline(next.SecondsUntil, next, 0);
+            gapPeerEstimates.Clear();
+            var deadline = blocker == null ? Gap.GapWindowDeadline(decision, GapTargetSeconds) : new Gap.Deadline(next.SecondsUntil, next, 0);
+            var windowNote = deadline.SecondsUntil > next.SecondsUntil + 1
+                ? $"；截止＝[{deadline.Source.CandidateId}] 開放時段還來得及接的最後時刻（本機 {decidedUtc.AddSeconds(deadline.SecondsUntil).ToLocalTime():HH:mm:ss}，"
+                  + $"開放後約 {deadline.SecondsUntil - next.SecondsUntil:F0} 秒）"
+                : string.Empty;
             var ctx = new GapFillContext(decision, candidates.ToList(), decidedUtc, decidedUtc.AddSeconds(deadline.SecondsUntil))
             {
-                DeadlineNote = DescribeForecastDeadline(decision, deadline, decidedUtc),
+                DeadlineNote = DescribeForecastDeadline(decision, deadline, decidedUtc) + windowNote,
             };
             if (blocker == null && Gap.Budget(deadline.SecondsUntil, C.ProvisionalGapFillMarginSeconds, Gap.PrepositionSeconds(PrepositionAfterGap(ctx)), switchJob: false) <= 0)
                 blocker = "空檔扣掉安全餘裕與固定成本後沒有剩";
@@ -238,8 +243,7 @@ namespace ICE.Scheduler.Tasks
             // 讀不到金星狀態＝全部當沒金星（只照類型排），不是「全都金星」。
             var gold = ReadGoldState(rows.Select(r => r.Id));
             var pool = rows.Select(r => new Gap.SpecialCandidate(
-                new Gap.Candidate(r.Id, r.Job, (r.Config.TurninRecords ?? []).Select(t => t.Time).ToList(),
-                                  GapFillExtraSeconds(r.Id, r.Info, r.Config, sameJob: r.Job == job), r.Info.TimeLimitSeconds),
+                GapCandidate(r.Id, r.Job, r.Info, r.Config, sameJob: r.Job == job),
                 MissionTypeOrder.Rank(order, r.Type), gold?.GetValueOrDefault(r.Id) ?? false, r.Job != job, r.JobRank, r.Order,
                 C.PrioritizeVoucherMissions ? MissionVoucherValue(r.Id) : 0)).ToList();
 
@@ -273,7 +277,9 @@ namespace ICE.Scheduler.Tasks
                     sb.Append('、');
                 var id = c.Timing.MissionId;
                 var type = CosmicHelper.SheetMissionDict.TryGetValue(id, out var info) && MissionTypeOrder.TypeOf(info.Attributes) is { } t ? MissionTypeLabel(t) : "?";
-                var est = Gap.Estimate(c.Timing, out var fromLimit) is { } e ? $"{e + Math.Max(0, c.Timing.ExtraSeconds):F0} 秒{(fromLimit ? "（時限）" : string.Empty)}" : "無預估";
+                var est = Gap.EstimateWithSource(c.Timing, out var src) is { } e
+                    ? $"{e + Math.Max(0, c.Timing.ExtraSeconds):F0} 秒{src switch { Gap.EstimateSource.Limit => "（時限）", Gap.EstimateSource.Fallback => "（推估）", _ => string.Empty }}"
+                    : "無預估";
                 sb.Append($"[{id}]{type}{(c.Golded ? "已金星" : "沒金星")} {est}");
                 if (c.Vouchers > 0)
                     sb.Append($" 票據 {VoucherText(id)}");
@@ -316,7 +322,7 @@ namespace ICE.Scheduler.Tasks
                 var info = CosmicHelper.SheetMissionDict[id];
                 var type = MissionTypeOrder.TypeOf(info.Attributes) is { } t ? MissionTypeLabel(t) : "?";
                 var why = (chosen.Golded ? (pick.AllGolded ? "已金星；可接的全都金星，照任務優先度" : "已金星；沒金星的都來不及") : "沒金星")
-                          + $"，預估 {pick.NeedSeconds:F0} 秒{(pick.FromLimit ? "（交件紀錄不足 3 筆，用任務時限）" : string.Empty)}"
+                          + $"，預估 {pick.NeedSeconds:F0} 秒{pick.Source switch { Gap.EstimateSource.Limit => "（交件紀錄不足 3 筆，用任務時限）", Gap.EstimateSource.Fallback => "（交件紀錄不足又沒有時限，用推估）", _ => string.Empty }}"
                           + $"、可用 {pick.BudgetSeconds:F0} 秒＝空檔扣掉{GapFillCosts(margin, preposition, chosen.SwitchJob)}";
 
                 if (chosen.SwitchJob)
@@ -421,7 +427,47 @@ namespace ICE.Scheduler.Tasks
         }
 
         private static Gap.Candidate GapCandidate(uint id, uint job, CosmicHelper.CosmicInfo info, global::ICE.Config.MissionSettings config, bool sameJob)
-            => new(id, job, (config.TurninRecords ?? []).Select(t => t.Time).ToList(), GapFillExtraSeconds(id, info, config, sameJob), info.TimeLimitSeconds);
+        {
+            var times = (config.TurninRecords ?? []).Select(t => t.Time).ToList();
+            return new(id, job, times, GapFillExtraSeconds(id, info, config, sameJob), info.TimeLimitSeconds, GapFallbackSeconds(info, times));
+        }
+
+        private const MissionAttributes WorkKinds = MissionAttributes.Craft | MissionAttributes.Gather | MissionAttributes.Fish;
+
+        /// <summary>同 LevelGroup、同類（製作／採集／釣魚）任務各自的統計預估；一次空檔判斷內共用，開始判斷時清掉。</summary>
+        private static readonly Dictionary<(uint Rank, MissionAttributes Kind), List<double>> gapPeerEstimates = new();
+
+        /// <summary>統計不足又沒有時限時的保守預估（<see cref="Gap.FallbackSeconds"/>）；用不到或算不出＝0。</summary>
+        private static double GapFallbackSeconds(CosmicHelper.CosmicInfo info, List<double> times)
+        {
+            if (info.TimeLimitSeconds > 0 || Gap.EstimateSeconds(times) != null)
+                return 0;
+            var key = (info.Rank, info.Attributes & WorkKinds);
+            if (!gapPeerEstimates.TryGetValue(key, out var peers))
+            {
+                peers = new List<double>();
+                foreach (var (id, cfg) in C.MissionConfig)
+                {
+                    if (!CosmicHelper.SheetMissionDict.TryGetValue(id, out var other) || other.Rank != key.Rank || (other.Attributes & WorkKinds) != key.Item2)
+                        continue;
+                    if (Gap.EstimateSeconds((cfg.TurninRecords ?? []).Select(t => t.Time).ToList()) is { } est)
+                        peers.Add(est);
+                }
+                gapPeerEstimates[key] = peers;
+            }
+            return Gap.FallbackSeconds(times, peers) ?? 0;
+        }
+
+        /// <summary>算填空截止用：勾選的候選做完要多久（含前往）；完全估不出來時保守當 10 分鐘。</summary>
+        private static double GapTargetSeconds(uint id)
+        {
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(id, out var info) || !C.MissionConfig.TryGetValue(id, out var config))
+                return GapUnknownTargetSeconds;
+            var c = GapCandidate(id, Player.JobId, info, config, sameJob: true);
+            return Gap.Estimate(c) is { } est ? est + Math.Max(0, c.ExtraSeconds) : GapUnknownTargetSeconds;
+        }
+
+        private const double GapUnknownTargetSeconds = 600;
 
         /// <summary>任務板一般分頁上、目前職業可接的勾選任務，照「任務優先度」的階級順序；開了「沒金星的優先」再把未金星排前面。</summary>
         private static unsafe List<Gap.Candidate> GapFillOffered(WKSMission board, uint job)

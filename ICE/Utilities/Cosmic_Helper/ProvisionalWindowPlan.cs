@@ -39,8 +39,12 @@ internal static class ProvisionalWindowPlan
     /// <param name="CandidateId">勾選的候選任務。</param>
     /// <param name="SourceId">決定開放時間的任務（候選本身，或連續任務鏈最前面那個）。</param>
     /// <param name="SecondsUntil">距離開放的現實秒數；<paramref name="JustOpened"/> 時為 0。</param>
+    /// <param name="WindowSeconds">開放之後時段還有多長（現實秒）；0＝不知道（剛開放、或預報看不到天氣什麼時候變）。</param>
     internal readonly record struct Opening(uint CandidateId, uint SourceId, OpeningKind Kind, double SecondsUntil, bool JustOpened,
-                                            uint StartHour, uint EndHour, uint WeatherId);
+                                            uint StartHour, uint EndHour, uint WeatherId, double WindowSeconds = 0);
+
+    /// <summary>天氣一期＝8 艾奧傑亞小時；預報看不到下一次變天時當成這麼長。</summary>
+    internal const double WeatherPeriodRealSeconds = 8 * 3600 * RealSecondsPerEtSecond;
 
     internal enum DecisionKind
     {
@@ -86,7 +90,8 @@ internal static class ProvisionalWindowPlan
         var since = Mod(Mod(etNowSeconds, EtDaySeconds) - startHour * 3600L, EtDaySeconds);
         if (since < OpeningGraceEtSeconds)
             return new(candidateId, sourceId, OpeningKind.Time, 0, true, startHour, endHour, 0);
-        return new(candidateId, sourceId, OpeningKind.Time, (EtDaySeconds - since) * RealSecondsPerEtSecond, false, startHour, endHour, 0);
+        var window = Mod((long)endHour - startHour, 24) * 3600 * RealSecondsPerEtSecond;
+        return new(candidateId, sourceId, OpeningKind.Time, (EtDaySeconds - since) * RealSecondsPerEtSecond, false, startHour, endHour, 0, window);
     }
 
     /// <param name="forecast">第 0 筆＝目前天氣（起點 ≤ 0），之後每筆＝天氣改變的時間點，秒數相對於現在。</param>
@@ -100,7 +105,10 @@ internal static class ProvisionalWindowPlan
         for (var k = 1; k < forecast.Count; k++)
         {
             if (forecast[k].WeatherId == weatherId && forecast[k].SecondsFromNow > 0)
-                return new(candidateId, sourceId, OpeningKind.Weather, forecast[k].SecondsFromNow, false, 0, 0, weatherId);
+            {
+                var window = k + 1 < forecast.Count ? forecast[k + 1].SecondsFromNow - forecast[k].SecondsFromNow : WeatherPeriodRealSeconds;
+                return new(candidateId, sourceId, OpeningKind.Weather, forecast[k].SecondsFromNow, false, 0, 0, weatherId, Math.Max(0, window));
+            }
         }
         return null;
     }
