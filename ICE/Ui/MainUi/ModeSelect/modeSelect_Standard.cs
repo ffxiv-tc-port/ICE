@@ -697,19 +697,22 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 "Off: wait where you are and ride after the mission opens.").Loc());
         }
 
-        /// <summary>限定任務模式：等開放的空檔先接勾選的一般任務；開著才顯示安全餘裕。</summary>
+        /// <summary>限定任務模式：等開放的空檔先接其他限定／緊急任務（最後備案：勾選的一般任務）；開著才顯示安全餘裕。</summary>
         private static void DrawProvisionalGapFillRow()
         {
             bool gapFill = C.ProvisionalGapFill;
-            if (ImGui.Checkbox("Fill the wait with regular missions".Loc() + "###ICEProvisionalGapFill", ref gapFill))
+            if (ImGui.Checkbox("Fill the wait with other missions".Loc() + "###ICEProvisionalGapFill", ref gapFill))
             {
                 C.ProvisionalGapFill = gapFill;
                 C.Save();
             }
-            ImGuiEx.HelpMarker(("While Provisional Grind waits for a time-limited mission to open, I.C.E. first takes one checked regular mission that will surely finish before the opening.\n" +
-                                "Estimate = the longest of that mission's last 10 turn-ins (needs at least 3), plus travel for gathering/fishing. " +
+            ImGuiEx.HelpMarker(("While Provisional Grind waits for a time-limited mission to open, I.C.E. first takes one other mission that will surely finish before the opening.\n" +
+                                "Candidates, in order: other provisional (sequential/timed/weather) and critical missions on the board right now, checked or not, " +
+                                "except the ones being waited for and missions set to manual. Un-golded first; if all are golded, by the mission type order in Mission Priority. " +
+                                "Checked regular missions are the last resort.\n" +
+                                "Estimate = the longest of that mission's last 10 turn-ins (needs at least 3); with fewer turn-ins, the mission's own time limit. Gathering/fishing adds travel. " +
                                 "It must fit in the time left minus the safety margin, 30 s of fixed overhead, and 150 s to ride to the fishing spot when that option applies.\n" +
-                                "Missions of the current job are tried first. If none fits, it may switch once to another job (job priority order) that has one that fits, counting 15 s for the switch.\n" +
+                                "It may switch job once per wait (job priority order), counting 15 s for the switch.\n" +
                                 "A mission once taken is always finished. No filling when a checked mission is weather-limited or its opening can't be predicted.\n" +
                                 "Off: just wait.").Loc());
             if (!gapFill)

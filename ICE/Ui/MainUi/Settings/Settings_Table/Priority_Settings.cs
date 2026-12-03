@@ -1,6 +1,7 @@
 ﻿using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
+using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.ImGuiTools;
 using System;
 using System.Collections.Generic;
@@ -154,8 +155,8 @@ namespace ICE.Ui.SettingTabs
             ImGui.Text("Drag items to reorder mission priority (higher = processed first):".Loc());
             ImGui.Separator();
 
-            // Create a copy for manipulation
-            var currentOrder = C.MissionPrio.ToList();
+            // 舊設定缺的類型（緊急任務）在啟動時已補齊；這裡再補一次只為了畫面與存回去的清單完整。
+            var currentOrder = MissionTypeOrder.Normalize(C.MissionPrio, out _);
             bool orderChanged = false;
 
             for (int i = 0; i < currentOrder.Count; i++)
@@ -230,12 +231,7 @@ namespace ICE.Ui.SettingTabs
             // Reset to default button
             if (ImGui.Button("Reset to Default".Loc() + "##Mission"))
             {
-                C.MissionPrio = new List<ProvisionalTypes>
-                {
-                    ProvisionalTypes.ProvisionalWeather,
-                    ProvisionalTypes.ProvisionalSequential,
-                    ProvisionalTypes.ProvisionalTimed
-                };
+                C.MissionPrio = MissionTypeOrder.Default.ToList();
                 C.Save();
             }
         }
@@ -418,6 +414,7 @@ namespace ICE.Ui.SettingTabs
                 ProvisionalTypes.ProvisionalWeather => "Weather Missions".Loc(),
                 ProvisionalTypes.ProvisionalSequential => "Sequence Missions".Loc(),
                 ProvisionalTypes.ProvisionalTimed => "Timed Missions".Loc(),
+                ProvisionalTypes.Critical => "Critical Missions".Loc(),
                 _ => type.ToString()
             };
         }
@@ -430,6 +427,7 @@ namespace ICE.Ui.SettingTabs
                 ProvisionalTypes.ProvisionalWeather => FontAwesomeIcon.Cloud.ToIconString(),
                 ProvisionalTypes.ProvisionalSequential => FontAwesomeIcon.ListOl.ToIconString(),
                 ProvisionalTypes.ProvisionalTimed => FontAwesomeIcon.Clock.ToIconString(),
+                ProvisionalTypes.Critical => FontAwesomeIcon.ExclamationTriangle.ToIconString(),
                 _ => FontAwesomeIcon.Question.ToIconString()
             };
         }

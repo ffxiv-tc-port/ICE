@@ -174,6 +174,7 @@ public sealed partial class ICE : IDalamudPlugin
         ConfigMigrator.UpdateConfigMissionList();
         ConfigMigrator.MigrateConfigv1();
         ConfigMigrator.CheckMissions();
+        ConfigMigrator.NormalizeMissionPrio();
         GatheringUtil.UpdateCriticalWeather();
         TestLoadRoutes();
 

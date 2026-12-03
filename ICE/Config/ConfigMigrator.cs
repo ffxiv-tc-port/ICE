@@ -441,6 +441,18 @@ namespace ICE.Config
             }
         }
 
+        /// <summary>「任務優先度」的類型清單補齊：舊設定沒有緊急任務＝補在最前面（維持原本的「緊急最先」）。有變才存檔。</summary>
+        public static void NormalizeMissionPrio()
+        {
+            var normalized = MissionTypeOrder.Normalize(C.MissionPrio, out var changed);
+            if (!changed)
+                return;
+            var before = C.MissionPrio == null ? "（沒有）" : string.Join(", ", C.MissionPrio);
+            Svc.Log.Information($"[Config Migrator] 任務優先度的類型清單補齊：{before} → {string.Join(", ", normalized)}");
+            C.MissionPrio = normalized;
+            C.Save();
+        }
+
         public static void UpdateConfigMissionList()
         {
             // 🔴 key 0 是既有使用者設定檔裡可能殘留的垃圾資料（MissionTimer.AbandonMission() 曾在 currentMission 歸零時寫入）。

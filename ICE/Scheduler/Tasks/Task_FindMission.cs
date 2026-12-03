@@ -75,14 +75,16 @@ namespace ICE.Scheduler.Tasks
             else if (C.XPRelicGrind)
             {
                 // 宇宙工具經驗模式：預設只掃「一般任務」分頁（上游行為）。
-                // 兩個開關可以額外把緊急／臨時（連續・時間・天氣）分頁也納入挑選，
-                // 順序刻意跟標準模式一致：緊急 -> 臨時 -> 一般。
-                // OpenTab 一開頭就會在「任務已接下」時直接返回，所以前面的分頁一旦選到，
-                // 後面的分頁就不會再動作。
-                if (C.XPRelicIncludeCritical)
+                // 兩個開關可以額外把緊急／臨時（連續・時間・天氣）分頁也納入挑選；臨時分頁整頁一起比經驗，
+                // 所以緊急只在「任務優先度」裡排在每一種限定類型前面時才先開（預設＝緊急 -> 臨時 -> 一般）。
+                // OpenTab 一開頭就會在「任務已接下」時直接返回，所以前面的分頁一旦選到，後面的分頁就不會再動作。
+                var criticalFirst = MissionTypeOrder.CriticalBeforeProvisional(MissionPrioOrder());
+                if (C.XPRelicIncludeCritical && criticalFirst)
                     P.TaskManager.Enqueue(() => OpenTab("ExpCheckCritical"), "Opening Critical tab for relic grind");
                 if (C.XPRelicIncludeProvisional)
                     P.TaskManager.Enqueue(() => OpenTab("ExpCheckProvisional"), "Opening Provisional tab for relic grind");
+                if (C.XPRelicIncludeCritical && !criticalFirst)
+                    P.TaskManager.Enqueue(() => OpenTab("ExpCheckCritical"), "Opening Critical tab for relic grind");
                 P.TaskManager.Enqueue(() => OpenTab("ExpCheck"), "Opening Standard tab for relic grind");
             }
             else if (C.GrindProvisionals)
@@ -329,10 +331,19 @@ namespace ICE.Scheduler.Tasks
                 SchedulerMain.DisablePlugin(StopReasons.NoMission);
             }
 
-            if (hasCritical)
-                P.TaskManager.Enqueue(() => OpenTab("Critical"), "Opening the critical tab for missions");
-            if (hasSpecial)
-                P.TaskManager.Enqueue(() => OpenTab("Provisional"), "Opening the provisional tab for missions");
+            // 緊急與限定分頁照「任務優先度」的類型順序開；緊急在最前面（預設）＝原本的「緊急 -> 限定」。
+            foreach (var visit in MissionTypeOrder.TabVisits(MissionPrioOrder()))
+            {
+                if (visit.Critical)
+                {
+                    if (hasCritical)
+                        P.TaskManager.Enqueue(() => OpenTab("Critical"), "Opening the critical tab for missions");
+                }
+                else if (visit.Types.Any(t => ProvisionalSet(t).Count > 0))
+                {
+                    P.TaskManager.Enqueue(() => OpenTab("Provisional", visit.Types), "Opening the provisional tab for missions");
+                }
+            }
             if (hasBasic)
             {
                 P.TaskManager.Enqueue(() => OpenTab("Standard"), "Opening the standard mission tab");
@@ -346,7 +357,8 @@ namespace ICE.Scheduler.Tasks
 
             return true;
         }
-        public static bool? OpenTab(string type)
+        /// <param name="provisionalTypes">"Provisional" 分頁要挑的類型與先後；null＝照「任務優先度」全部。</param>
+        public static bool? OpenTab(string type, IReadOnlyList<ProvisionalTypes>? provisionalTypes = null)
         {
             if (CosmicHelper.CurrentLunarMission != 0)
             {
@@ -374,7 +386,7 @@ namespace ICE.Scheduler.Tasks
                             P.TaskManager.InsertMulti
                             (
                                 new(() => FrameDelay(16), "Delaying 8 frames for tab"),
-                                new(CheckProvisional, "Checking to see if any provisional missions exist")
+                                new(() => CheckProvisional(provisionalTypes), "Checking to see if any provisional missions exist")
                             );
                             break;
                         }
@@ -474,7 +486,16 @@ namespace ICE.Scheduler.Tasks
 
             return false;
         }
-        private static bool? CheckProvisional()
+        /// <summary>標準模式這一輪建池時各限定類型的候選；緊急不在這裡（另開緊急分頁）。</summary>
+        private static HashSet<uint> ProvisionalSet(ProvisionalTypes type) => type switch
+        {
+            ProvisionalTypes.ProvisionalWeather => WeatherMissions,
+            ProvisionalTypes.ProvisionalSequential => SequenceMissions,
+            ProvisionalTypes.ProvisionalTimed => TimedMissions,
+            _ => [],
+        };
+
+        private static bool? CheckProvisional(IReadOnlyList<ProvisionalTypes>? types)
         {
             if (CosmicHelper.CurrentLunarMission != 0)
             {
@@ -483,15 +504,9 @@ namespace ICE.Scheduler.Tasks
             }
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
             {
-                foreach (var missionType in C.MissionPrio)
+                foreach (var missionType in types ?? MissionPrioOrder())
                 {
-                    HashSet<uint> missionIds = missionType switch
-                    {
-                        ProvisionalTypes.ProvisionalWeather => WeatherMissions,
-                        ProvisionalTypes.ProvisionalSequential => SequenceMissions,
-                        ProvisionalTypes.ProvisionalTimed => TimedMissions,
-                        _ => new HashSet<uint>()
-                    };
+                    var missionIds = ProvisionalSet(missionType);
 
                     if (missionIds.Count == 0)
                         continue;
@@ -525,6 +540,9 @@ namespace ICE.Scheduler.Tasks
         ///    少掉的那一階會永遠不被挑到 —— 而且是靜默的，看起來就像「沒有可接任務」。
         /// </summary>
         private static readonly string[] DefaultRankOrder = ["ExA", "A", "B", "C", "D"];
+
+        /// <summary>「任務優先度」的任務類型順序；缺的類型補回（舊設定沒有緊急任務＝補在最前面）。</summary>
+        private static List<ProvisionalTypes> MissionPrioOrder() => MissionTypeOrder.Normalize(C.MissionPrio, out _);
 
         private static IEnumerable<string> RankOrder()
         {
@@ -1199,7 +1217,7 @@ namespace ICE.Scheduler.Tasks
 
             // 攤平成單一序列：順序與原本「逐類型、類型內逐筆」的雙層迴圈逐筆相同。
             var ordered = new List<uint>();
-            foreach (var missionType in C.MissionPrio)
+            foreach (var missionType in MissionPrioOrder())
             {
                 ordered.AddRange(missionType switch
                 {

@@ -328,8 +328,10 @@ namespace ICE.Config
         public byte SequenceMissionPriority { get; set; } = 1;
         public byte WeatherMissionPriority { get; set; } = 2;
         public byte TimedMissionPriority { get; set; } = 3;
+        // 緊急在最前面＝原本寫死的「緊急最先」；舊設定沒有它，啟動時由 ConfigMigrator.NormalizeMissionPrio 補在最前面。
         public List<ProvisionalTypes> MissionPrio { get; set; } = new()
         {
+            ProvisionalTypes.Critical,
             ProvisionalTypes.ProvisionalWeather,
             ProvisionalTypes.ProvisionalSequential,
             ProvisionalTypes.ProvisionalTimed
@@ -352,7 +354,7 @@ namespace ICE.Config
         /// <summary>限定任務模式等開放時，下一個開放的只會是一個勾選的釣魚任務，就先騎到它的釣點等。新鍵，預設開。</summary>
         public bool ProvisionalPrepositionFishing { get; set; } = true;
 
-        /// <summary>限定任務模式等開放的空檔夠長時，先接一個勾選的一般任務填空（見 ProvisionalGapFillPlan）。新鍵，預設關。</summary>
+        /// <summary>限定任務模式等開放的空檔夠長時，先接任務板上其他的限定／緊急任務填空，都不行才接勾選的一般任務（見 ProvisionalGapFillPlan）。預設關。</summary>
         public bool ProvisionalGapFill { get; set; } = false;
 
         /// <summary>填空任務預估做完後，離開放至少還要留這麼多秒；讀取端夾在 30～600。</summary>
