@@ -177,9 +177,15 @@ namespace ICE.Ui.MainUi.ModeSelect
 
             var manager = WKSManager.Instance();
             uint? remove = null;
-            if (!ImGui.BeginTable("###ICEGoldListTable", 8, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingFixedFit))
+            var maxHeight = TableMaxHeight(list.Count, out var scroll);
+            var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingFixedFit;
+            if (scroll)
+                flags |= ImGuiTableFlags.ScrollY;
+            if (!ImGui.BeginTable("###ICEGoldListTable", 8, flags, scroll ? new Vector2(0, maxHeight) : Vector2.Zero))
                 return;
 
+            if (scroll)
+                ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("任務", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("職業");
             ImGui.TableSetupColumn("交件");
@@ -242,6 +248,30 @@ namespace ICE.Ui.MainUi.ModeSelect
                 list.Remove(r);
                 C.Save();
             }
+        }
+
+        private const int MaxVisibleRows = 12;
+        private const int MinVisibleRows = 3;
+        private const float MaxHeightFraction = 0.4f;
+
+        /// <summary>
+        /// 清單估高超過上限（12 列與所在視窗高的 40% 取小、至少 3 列）才回 <paramref name="scroll"/>=true，
+        /// 表格改用自己的捲動區、高度定在回傳值；沒超過就照內容高度畫，不留空白。
+        /// 不限高的話清單會把下面填滿剩餘高度的任務表擠到沒有高度。
+        /// </summary>
+        private static float TableMaxHeight(int rows, out bool scroll)
+        {
+            var cellPadY = ImGui.GetStyle().CellPadding.Y * 2;
+            float iconFrame;
+            using (ImRaii.PushFont(UiBuilder.IconFont))
+                iconFrame = ImGui.GetFrameHeight();
+            var rowHeight = Math.Max(iconFrame, ImGui.GetFrameHeight()) + cellPadY;
+            var headerHeight = ImGui.GetTextLineHeight() + cellPadY;
+
+            var cap = Math.Min(headerHeight + rowHeight * MaxVisibleRows, ImGui.GetWindowHeight() * MaxHeightFraction);
+            cap = Math.Max(cap, headerHeight + rowHeight * MinVisibleRows);
+            scroll = headerHeight + rowHeight * rows > cap;
+            return cap;
         }
 
         private static void CountCell(int? value)

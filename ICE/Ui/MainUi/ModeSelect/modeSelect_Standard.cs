@@ -346,7 +346,9 @@ namespace ICE.Ui.MainUi.ModeSelect
 
             DrawFilterRow(scale);
 
-            using (var bodyChild = ImRaii.Child("##modeSelect_Body", new Vector2(0, -1), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+            // 填滿剩餘高度，但上面的分節展開過高時不縮到 4 px（-1 的下限）：保底高度，超出的部分改由外層捲動。
+            float bodyHeight = Math.Max(ImGui.GetContentRegionAvail().Y - 1, UiScale.Px(200));
+            using (var bodyChild = ImRaii.Child("##modeSelect_Body", new Vector2(0, bodyHeight), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
             {
                 if (!bodyChild.Success) return;
 
