@@ -129,14 +129,24 @@ internal static class MissionChain
         }
 
         var pending = new List<uint>();
+        var locked = new List<uint>();
         foreach (var followUp in followUps)
         {
-            if (!manager->IsMissionGolded(followUp))
+            var golded = manager->IsMissionGolded(followUp);
+            var stageLocked = !golded && IsStageLocked(followUp);
+            if (FinishedChainPlan.FollowUpPending(golded, stageLocked))
                 pending.Add(followUp);
+            else if (stageLocked)
+                locked.Add(followUp);
         }
 
         if (pending.Count == 0)
+        {
+            if (locked.Count > 0)
+                IceLogging.Info($"不為 {DescribeMission(missionId)} 保留勾選：沒金星的後續 {string.Join("、", locked.Select(DescribeMission))} 建設階段還沒到，"
+                                + "做了它也接不到；開放之後會自動勾回。", "[Gold Check Task]");
             return false;
+        }
 
         reason = "後續任務 " + string.Join("、", pending.Select(DescribeMission)) + " 尚未拿到金星";
         return true;
@@ -224,7 +234,7 @@ internal static class MissionChain
                 if (!C.MissionConfig.TryGetValue(followUp, out var followUpConfig) || !followUpConfig.Enabled)
                     continue;
 
-                if (manager->IsMissionGolded(followUp))
+                if (manager->IsMissionGolded(followUp) || IsStageLocked(followUp))
                     continue;
 
                 blocked = followUp;
@@ -247,6 +257,46 @@ internal static class MissionChain
             + "這些前置先前因為「取得金星後自動停用」而被關掉，"
             + "但鏈上還有你啟用中、尚未金星的任務 —— 前置關著的話那些任務永遠不會出現。",
             handle);
+    }
+
+    private static bool IsStageLocked(uint missionId) => MissionStage.Check(missionId).State == MissionStage.State.Locked;
+
+    /// <summary>
+    /// 「取得金星後自動停用」開著時，把只為了建設階段還沒到的後段而勾著的已金星前段取消勾選
+    /// （否則限定任務模式會一直重做它們）。開放之後 <see cref="RepairSequentialPrerequisites"/> 會勾回。
+    /// </summary>
+    /// <remarks>讀不到 <c>WKSManager</c> 時什麼都不做；判不出建設階段（Unknown）＝不當成鎖住。</remarks>
+    internal static unsafe void ReleaseLockedChainPrerequisites(string handle)
+    {
+        if (!C.RemoveAfterGold)
+            return;
+
+        var manager = WKSManager.Instance();
+        if (manager == null)
+            return;
+
+        var released = new List<string>();
+        foreach (var prerequisiteId in FollowUps.Keys)
+        {
+            if (!C.MissionConfig.TryGetValue(prerequisiteId, out var config) || !config.Enabled)
+                continue;
+            if (!manager->IsMissionGolded(prerequisiteId) || ShouldKeepEnabledForEmergency(prerequisiteId, out _))
+                continue;
+
+            var followUps = GetFollowUpsRecursive(prerequisiteId);
+            if (!FinishedChainPlan.ReleasableForLockedFollowUps(followUps, id => manager->IsMissionGolded(id), IsStageLocked))
+                continue;
+
+            config.Enabled = false;
+            released.Add($"{DescribeMission(prerequisiteId)}（後續 {string.Join("、", followUps.Where(IsStageLocked).Select(id => $"[{id}]"))} 建設階段還沒到）");
+        }
+
+        if (released.Count == 0)
+            return;
+
+        C.Save();
+        IceLogging.Info($"取消勾選 {released.Count} 個已金星的連續任務前段：" + string.Join("、", released)
+                        + "。它們只為了還沒開放的後段而勾著，限定任務模式會一直重做；後段開放後會自動勾回（「取得金星後自動停用」）。", handle);
     }
 
     /// <summary>記錄檔用的「[ID]名稱」。查不到名字時只印 ID，不要讓查表失敗變成例外。</summary>

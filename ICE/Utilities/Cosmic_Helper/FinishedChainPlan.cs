@@ -51,6 +51,27 @@ internal static class FinishedChainPlan
         return result;
     }
 
+    /// <summary>後段還構成「保留／重做前段」的理由：沒金星，而且不是建設階段還沒到（鎖住的後段做了前段也接不到）。</summary>
+    internal static bool FollowUpPending(bool golded, bool stageLocked) => !golded && !stageLocked;
+
+    /// <summary>
+    /// 已金星、仍勾著的前段可以先取消勾選：往後沒金星的段落全都建設階段還沒到（至少一個）。
+    /// 開放之後由 <c>MissionChain.RepairSequentialPrerequisites</c> 勾回，兩邊條件互斥，不會來回切。
+    /// </summary>
+    internal static bool ReleasableForLockedFollowUps(IEnumerable<uint> followUps, Func<uint, bool> isGolded, Func<uint, bool> isLocked)
+    {
+        var anyLocked = false;
+        foreach (var f in followUps)
+        {
+            if (isGolded(f))
+                continue;
+            if (!isLocked(f))
+                return false;
+            anyLocked = true;
+        }
+        return anyLocked;
+    }
+
     /// <summary>整串（含自己），鏈首在前；有環或分岔也只走訪每個任務一次。</summary>
     internal static List<uint> ChainMembers(uint missionId, Func<uint, IEnumerable<uint>> previous, Func<uint, IEnumerable<uint>> next)
     {

@@ -367,6 +367,7 @@ namespace ICE.Scheduler.Tasks
             // 條件很緊（見 MissionChain.RepairSequentialPrerequisites 的說明），
             // 而且每一筆改動都會留一行 Information。
             MissionChain.RepairSequentialPrerequisites("[Gold Check Task]");
+            MissionChain.ReleaseLockedChainPrerequisites("[Gold Check Task]");
 
             IceLogging.Info("Gold Check is complete, and checking to see what state we need to be in post cleanup");
             if (Mission_Settings.StopAfterCurrent)

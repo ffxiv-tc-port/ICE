@@ -18,6 +18,14 @@ namespace ICE.Scheduler.Tasks
 
         private static bool IsGoldListRound => roundSource == GoldListRules.PoolSource.List;
 
+        /// <summary>這一輪清單上因為建設階段還沒到而沒進候選池的任務（只在框架執行緒讀寫）。</summary>
+        private static readonly List<uint> goldListStageLocked = new();
+        private static string lastGoldListLockedSignature = string.Empty;
+
+        private static string GoldListLockedNote()
+            => goldListStageLocked.Count == 0 ? string.Empty
+               : $"（清單上 {goldListStageLocked.Count} 個任務建設階段還沒到，不列入：{string.Join("、", goldListStageLocked.Select(id => $"[{id}]"))}）";
+
         /// <summary>按下開始時呼叫：上一次的退回與提示狀態不帶進這一次。</summary>
         internal static void ResetGoldList()
         {
@@ -50,6 +58,14 @@ namespace ICE.Scheduler.Tasks
         /// <summary>清單輪的候選池是空的（目前職業在這顆星球，清單上沒有跑得動的任務）。</summary>
         private static void HandleGoldListPoolEmpty()
         {
+            var signature = string.Join(",", goldListStageLocked);
+            if (signature != lastGoldListLockedSignature)
+            {
+                lastGoldListLockedSignature = signature;
+                if (goldListStageLocked.Count > 0)
+                    IceLogging.Info($"補金星清單：{GoldListLockedNote()}。", GoldListTag);
+            }
+
             if (TrySwitchToJobWithMissions())
                 return;
 
@@ -60,7 +76,7 @@ namespace ICE.Scheduler.Tasks
                 return;
             }
 
-            IceLogging.ChatInfo($"補金星清單上沒有{JobAndPlanet()}能接的任務，停止。換成清單上任務的職業、到那顆星球再開始，"
+            IceLogging.ChatInfo($"補金星清單上沒有{JobAndPlanet()}能接的任務{GoldListLockedNote()}，停止。換成清單上任務的職業、到那顆星球再開始，"
                                 + "或把「清單上的任務都接不到時」改成退回平常的選任務方式。", "[ICE]");
             SchedulerMain.StopWithNotice("補金星清單上沒有這個職業在這顆星球能接的任務", StopReasons.NoMission, needsHelp: true);
             SchedulerMain.DisablePlugin(StopReasons.NoMission);

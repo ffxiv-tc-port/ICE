@@ -164,6 +164,7 @@ namespace ICE.Scheduler.Tasks
             // 永遠不會被接，沒有訊息的話看起來就像外掛壞了。
             var skippedUnsupported = new List<(uint Id, MissionSupport.UnsupportedReason Reason)>();
             var goldList = GoldListSetForRound();
+            goldListStageLocked.Clear();
 
             foreach (var mission in C.MissionConfig)
             {
@@ -183,6 +184,13 @@ namespace ICE.Scheduler.Tasks
                     // Territory Check, cause people seem to also be forgetting this
                     if (missionInfo.TerritoryId != Player.Territory)
                         continue;
+
+                    // 補金星清單輪：建設階段還沒到的不進候選池，否則清單全是這種任務時會一直等下去（任務板永遠不會出現）。
+                    if (IsGoldListRound && MissionStage.Check(missionId).State == MissionStage.State.Locked)
+                    {
+                        goldListStageLocked.Add(missionId);
+                        continue;
+                    }
 
                     // ICE 跑不動的任務在這裡就排除掉，不要挑進候選池。
                     // 🔑 這是「自動選任務要跳過」的**唯一**攔截點：緊急／臨時／一般三個分頁挑的都是下面這幾個 HashSet，
@@ -1292,7 +1300,7 @@ namespace ICE.Scheduler.Tasks
 
                 if (plan.NothingLeft)
                 {
-                    if (TryVoucherFill(VoucherPriority.RoundOutcome.NothingChecked))
+                    if (TryVoucherFill(lockedIds.Count > 0 ? VoucherPriority.RoundOutcome.AllLocked : VoucherPriority.RoundOutcome.NothingChecked))
                         return true;
                     StopProvisionalGoldGrind(checkedHere, checkedOtherZone, checkedUnsupported.Count, goldState, lockedIds.Count);
                     return true;

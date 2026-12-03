@@ -21,7 +21,7 @@ namespace ICE.Scheduler.Tasks
             VoucherPriority.RoundOutcome.CriticalOnly => "只剩勾選的緊急任務要等緊急警報",
             VoucherPriority.RoundOutcome.UnlockOnly => "只剩要等連續任務前段的任務",
             VoucherPriority.RoundOutcome.NothingChecked => "勾選的都已金星（或這個星球沒有勾選可跑的）",
-            VoucherPriority.RoundOutcome.AllLocked => "勾選的都還沒開放（建設階段）",
+            VoucherPriority.RoundOutcome.AllLocked => "勾選的未金星任務都還沒開放（建設階段）",
             _ => reason.ToString(),
         };
 
