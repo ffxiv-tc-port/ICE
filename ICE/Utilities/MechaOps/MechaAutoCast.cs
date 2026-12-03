@@ -64,6 +64,10 @@ internal static unsafe class MechaAutoCast
 
     private readonly record struct PosSample(long Tick, float X, float Z);
     private static readonly List<PosSample> posSamples = [];
+
+    /// <summary>打中後要 2～5.5 秒才消失：期間不算個人目標，免得冷卻一好就原地空放（只自動施放與自動移動都適用）。</summary>
+    private static readonly MechaHitTracker hits = new();
+    private static bool manualCastPending;
     private static float lastSpeed = float.NaN;
 
     private readonly record struct PendingVerify(long Tick, uint ActionId, int Predicted, int PersBefore, int GainedAtCast, string Face);
@@ -155,7 +159,8 @@ internal static unsafe class MechaAutoCast
             $"停止：原因={reasonText}；evRow={armedEvRow}；技能={armedAction}；施放={casts}（手動另計 {manualCasts}）"
             + $"；預測命中={predictedHits}；實得={gained}；5 秒內沒加分的施放={emptyCasts}；施放被拒={rejected}"
             + $"；略過={(skipEpisodes.Count == 0 ? "-" : string.Join(",", skipEpisodes.Select(kv => $"{kv.Key}:{kv.Value}")))}"
-            + $"；自我檢查={(selfCheckTriggered ? "觸發" : "未觸發")}",
+            + $"；自我檢查={(selfCheckTriggered ? "觸發" : "未觸發")}"
+            + $"；逾時重算={hits.Recounts} 次",
             Prefix);
 
         if (chat)
@@ -185,6 +190,8 @@ internal static unsafe class MechaAutoCast
         pendingVerify.Clear();
         pendingVanish.Clear();
         instances.Clear();
+        hits.Clear();
+        manualCastPending = false;
     }
 
     /// <summary>
@@ -257,7 +264,7 @@ internal static unsafe class MechaAutoCast
         if (MechaAutoDecision.NeedsActionStatus(result, input))
         {
             var am = ActionManager.Instance();
-            input = WithStatus(input, am->GetActionStatus(ActionType.Action, input.ActionId));
+            input = Copy(input, am->GetActionStatus(ActionType.Action, input.ActionId), input.HitPending);
             result = MechaAutoDecision.Decide(input);
         }
 
@@ -286,8 +293,13 @@ internal static unsafe class MechaAutoCast
         var (narrow, wide) = ShapesFor(action);
         var self = Player.Object;
         var moving = UpdateMotion(self?.Position, now);
+        var objects = SnapshotObjects(self?.Position ?? Vector3.Zero, self?.GameObjectId ?? 0UL);
+        var axis = MechaObjectNames.PersonalAxisIds(d?.DataRowId ?? 0);
+        var recounted = hits.Update(objects, axis, now);
+        if (recounted > 0)
+            IceLogging.Info($"已打中待消失的目標逾時仍在，重新算回 {recounted} 個（可能沒打中）", Prefix);
 
-        return new MechaAutoInput
+        var input = new MechaAutoInput
         {
             MasterEnabled = C.MechaHelperAutoCast,
             ArmedEvRow = armedEvRow,
@@ -308,12 +320,21 @@ internal static unsafe class MechaAutoCast
             MovingMinTargets = MovingMinTargets(),
             Narrow = narrow,
             Wide = wide,
-            Objects = SnapshotObjects(self?.Position ?? Vector3.Zero, self?.GameObjectId ?? 0UL),
-            AxisPersonalIds = MechaObjectNames.PersonalAxisIds(d?.DataRowId ?? 0),
+            Objects = objects,
+            AxisPersonalIds = axis,
+            HitPending = hits.Pending.ToArray(),
         };
+        if (!manualCastPending)
+            return input;
+
+        manualCastPending = false;
+        var marked = hits.NoteCast(input, now);
+        if (marked > 0)
+            IceLogging.Info($"手動施放：窄形狀內 {marked} 個記成已打中待消失", Prefix);
+        return Copy(input, input.ActionStatus, hits.Pending.ToArray());
     }
 
-    private static MechaAutoInput WithStatus(MechaAutoInput i, uint status) => new()
+    private static MechaAutoInput Copy(MechaAutoInput i, uint status, IReadOnlyList<MechaHitPending> pending) => new()
     {
         MasterEnabled = i.MasterEnabled,
         ArmedEvRow = i.ArmedEvRow,
@@ -337,6 +358,7 @@ internal static unsafe class MechaAutoCast
         Wide = i.Wide,
         Objects = i.Objects,
         AxisPersonalIds = i.AxisPersonalIds,
+        HitPending = pending,
     };
 
     private static int MovingMinTargets()
@@ -451,6 +473,7 @@ internal static unsafe class MechaAutoCast
         lastOwnCastTick = now;
         lastAutoIssueTick = now;
         MechaEventRecorder.NoteAutoCast(r.ActionId);
+        var marked = hits.NoteCast(i, now);
         var face = MechaMoveController.FaceModeForCast;
         MechaMoveController.NoteCast(now);
         pendingVerify.Add(new PendingVerify(now, r.ActionId, r.NarrowPersonal, i.PersonalProgress, gained, face));
@@ -460,6 +483,7 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info(
             $"施放 {r.ActionId}：窄形狀內個人目標 {r.NarrowPersonal}；寬形狀內非個人目標 {r.WideBlockers}"
             + $"；施放前 pers={i.PersonalProgress}/{i.PersonalProgressMax}；水平速度 {SpeedText()} m/s（{(i.PlayerMoving ? "移動中" : "站著")}）；第 {casts} 次"
+            + $"；待消失 {marked} 個"
             + (face.Length > 0 ? $"；轉向={face}" : ""),
             Prefix);
     }
@@ -487,6 +511,7 @@ internal static unsafe class MechaAutoCast
             MechaAutoReason.Busy => $"（{i.BusyCondition}）",
             MechaAutoReason.BlockerInRange => $"（{r.WideBlockers} 個，第一個 DataId {r.FirstBlockerDataId}；窄形狀內個人目標 {r.NarrowPersonal}）",
             MechaAutoReason.OnlyUnverifiedTarget => $"（{r.NarrowUnverified} 個）",
+            MechaAutoReason.NoTarget when r.PendingHits > 0 => $"（另有 {r.PendingHits} 個已打中待消失）",
             MechaAutoReason.PersonalProgressFull or MechaAutoReason.PersonalProgressUnknown
                 => $"（pers={i.PersonalProgress}/{i.PersonalProgressMax}）",
             MechaAutoReason.ActionNotReady => $"（狀態碼 {i.ActionStatus}）",
@@ -560,7 +585,10 @@ internal static unsafe class MechaAutoCast
                 continue;
             lastOwnCastTick = Math.Max(lastOwnCastTick, now);
             if (now - lastAutoIssueTick > AutoAttributionMs)
+            {
                 manualCasts++;
+                manualCastPending = true;
+            }
         }
     }
 

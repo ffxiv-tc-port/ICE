@@ -274,7 +274,8 @@ internal static unsafe class MechaMoveController
         var list = new List<MechaMoveTarget>();
         foreach (var o in input.Objects)
         {
-            if (!o.Ignorable && MechaAutoDecision.IsVerifiedPersonal(o, input.AxisPersonalIds))
+            if (!o.Ignorable && MechaAutoDecision.IsVerifiedPersonal(o, input.AxisPersonalIds)
+                && !MechaAutoDecision.IsHitPending(o, input.HitPending))
                 list.Add(new MechaMoveTarget(o.Position, o.Hitbox));
         }
         return list;

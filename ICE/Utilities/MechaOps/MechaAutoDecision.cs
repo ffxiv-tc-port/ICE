@@ -9,6 +9,8 @@ namespace ICE.Utilities.MechaOps;
 //  - 不變式：放＝窄形狀內有已驗證個人目標且寬形狀內同類型未驗證為 0；物件列軸空＝永遠不放。
 //    移動門檻只會把「放」改成「不放」，永遠不會讓原本不放的變成放。
 //  - 刻意不用 MechaObjectiveTracker.OwnerOf：evRow 6 的身份分流永遠走後備，判不出歸屬。
+//  - 已打中待消失（HitPending）的目標不算個人目標數：打中後要 2～5.5 秒才消失，冷卻 3 秒就好會原地空放。
+//    只會讓「放」變「不放」；逾時還在由 MechaHitTracker 重新算回。
 
 /// <summary>決策結果的大類。</summary>
 internal enum MechaAutoVerdict
@@ -100,7 +102,16 @@ internal sealed class MechaAutoInput
 
     /// <summary>移動中窄形狀內至少要有幾個已驗證個人目標才放；≤1＝移動中也照樣 1 個就放。</summary>
     public int MovingMinTargets { get; init; } = MechaAutoDecision.DefaultMovingMinTargets;
+
+    /// <summary>自己施放打中、還沒消失的目標（純值快照）；這些不算進個人目標數。</summary>
+    public IReadOnlyList<MechaHitPending> HitPending { get; init; } = [];
 }
+
+/// <summary>
+/// 一個「已打中、待消失」的已驗證個人目標。個人目標的 EntityId 一律是 0xE0000000、生成點同一場不重複使用，
+/// 所以身分鍵＝DataId＋位置（容差 <see cref="MechaHitTracker.MatchTolerance"/>）。
+/// </summary>
+internal readonly record struct MechaHitPending(uint DataId, Vector3 Position, long CastTick, long ExpireTick);
 
 /// <summary>一輪決策的結果與它的依據（診斷要印的數字都在這裡）。</summary>
 internal sealed record MechaAutoResult(
@@ -110,7 +121,8 @@ internal sealed record MechaAutoResult(
     int NarrowPersonal,
     int NarrowUnverified,
     int WideBlockers,
-    uint FirstBlockerDataId);
+    uint FirstBlockerDataId,
+    int PendingHits = 0);
 
 /// <summary>自我檢查對一筆「已驗證個人目標消失」的判讀。</summary>
 internal enum MechaVanishVerdict
@@ -224,7 +236,7 @@ internal static class MechaAutoDecision
         if (i.PersonalProgress >= i.PersonalProgressMax)
             return Skip(MechaAutoReason.PersonalProgressFull, i.ActionId);
 
-        int personal = 0, unverified = 0, blockers = 0;
+        int personal = 0, unverified = 0, blockers = 0, pendingHits = 0;
         uint firstBlocker = 0;
         foreach (var o in i.Objects)
         {
@@ -234,7 +246,12 @@ internal static class MechaAutoDecision
             if (IsVerifiedPersonal(o, i.AxisPersonalIds))
             {
                 if (NarrowHit(i.Narrow, i.Origin, i.Rotation, o.Position, o.Hitbox))
-                    personal++;
+                {
+                    if (IsHitPending(o, i.HitPending))
+                        pendingHits++;
+                    else
+                        personal++;
+                }
                 continue;
             }
 
@@ -250,7 +267,7 @@ internal static class MechaAutoDecision
         }
 
         MechaAutoResult Counted(MechaAutoVerdict v, MechaAutoReason r)
-            => new(v, r, i.ActionId, personal, unverified, blockers, firstBlocker);
+            => new(v, r, i.ActionId, personal, unverified, blockers, firstBlocker, pendingHits);
 
         if (personal == 0)
             return Counted(MechaAutoVerdict.Skip, unverified > 0 ? MechaAutoReason.OnlyUnverifiedTarget : MechaAutoReason.NoTarget);
@@ -264,6 +281,17 @@ internal static class MechaAutoDecision
             return Counted(MechaAutoVerdict.Skip, MechaAutoReason.ActionNotReady);
 
         return Counted(MechaAutoVerdict.Cast, MechaAutoReason.None);
+    }
+
+    /// <summary>這個物件是不是已打中待消失（同 DataId、位置在容差內）。</summary>
+    public static bool IsHitPending(in MechaAutoObject o, IReadOnlyList<MechaHitPending> pending)
+    {
+        foreach (var p in pending)
+        {
+            if (MechaHitTracker.SameTarget(p, o))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -364,5 +392,102 @@ internal static class MechaAutoDecision
             return p.LengthSquared();
         var t = Math.Clamp(Vector2.Dot(p, b) / lenSq, 0f, 1f);
         return Vector2.DistanceSquared(p, b * t);
+    }
+}
+
+/// <summary>
+/// 「已打中、待消失」清單（純邏輯，只在框架執行緒用）。施放那一刻把窄形狀內的已驗證個人目標記進來；
+/// 之後每輪：消失的移除、逾時還在的移除並計一次重算（可能沒打中，重新算回個人目標）。
+/// 逾時＝研究量到的消失延遲上緣加約 1 秒：44925 3.5～5.5 秒→6.5 秒、44926 1.75～4.0 秒→5 秒。
+/// </summary>
+internal sealed class MechaHitTracker
+{
+    public const float MatchTolerance = 0.5f;
+    public const long DrillTimeoutMs = 6500;
+    public const long SuctionTimeoutMs = 5000;
+
+    private readonly List<MechaHitPending> pending = [];
+
+    public IReadOnlyList<MechaHitPending> Pending => pending;
+
+    /// <summary>這一場逾時重算的總個數。</summary>
+    public int Recounts { get; private set; }
+
+    public static long TimeoutMs(uint actionId) => actionId switch
+    {
+        MechaAutoDecision.CosmicDrillActionId => DrillTimeoutMs,
+        MechaAutoDecision.CosmicSuctionActionId => SuctionTimeoutMs,
+        _ => 0,
+    };
+
+    public void Clear()
+    {
+        pending.Clear();
+        Recounts = 0;
+    }
+
+    /// <summary>施放送出那一刻（以 <paramref name="i"/> 的位置、面向、技能為準）：窄形狀內的已驗證個人目標記成待消失。回傳記了幾個。</summary>
+    public int NoteCast(MechaAutoInput i, long now)
+    {
+        var timeout = TimeoutMs(i.ActionId);
+        if (timeout <= 0)
+            return 0;
+        var n = 0;
+        foreach (var o in i.Objects)
+        {
+            if (o.Ignorable || !MechaAutoDecision.IsVerifiedPersonal(o, i.AxisPersonalIds)
+                || !MechaAutoDecision.NarrowHit(i.Narrow, i.Origin, i.Rotation, o.Position, o.Hitbox))
+                continue;
+            Remove(o);
+            pending.Add(new MechaHitPending(o.DataId, o.Position, now, now + timeout));
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>每輪更新：消失的移除；逾時還在的移除並回傳個數（＝這輪重新算回幾個）。</summary>
+    public int Update(IReadOnlyList<MechaAutoObject> objects, IReadOnlySet<uint> axisPersonalIds, long now)
+    {
+        var recounted = 0;
+        for (var k = pending.Count - 1; k >= 0; k--)
+        {
+            var p = pending[k];
+            var present = false;
+            foreach (var o in objects)
+            {
+                if (o.DataId == p.DataId && MechaAutoDecision.IsVerifiedPersonal(o, axisPersonalIds)
+                    && SameTarget(p, o))
+                {
+                    present = true;
+                    break;
+                }
+            }
+            if (present && now < p.ExpireTick)
+                continue;
+            pending.RemoveAt(k);
+            if (present)
+                recounted++;
+        }
+        Recounts += recounted;
+        return recounted;
+    }
+
+    /// <summary>同 DataId、水平距離在 <see cref="MatchTolerance"/> 內＝同一個目標。</summary>
+    public static bool SameTarget(in MechaHitPending p, in MechaAutoObject o)
+    {
+        if (p.DataId != o.DataId)
+            return false;
+        var dx = p.Position.X - o.Position.X;
+        var dz = p.Position.Z - o.Position.Z;
+        return dx * dx + dz * dz <= MatchTolerance * MatchTolerance;
+    }
+
+    private void Remove(in MechaAutoObject o)
+    {
+        for (var k = pending.Count - 1; k >= 0; k--)
+        {
+            if (SameTarget(pending[k], o))
+                pending.RemoveAt(k);
+        }
     }
 }
