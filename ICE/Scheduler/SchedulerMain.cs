@@ -29,6 +29,7 @@ namespace ICE.Scheduler
             Task_FindMission.ResetProvisionalWait();
             // 重新開始＝使用者可能已經補齊領取條件，被拒絕過的任務再給一次機會。
             Task_FindMission.ResetRefusals();
+            Task_FindMission.ResetGoldList();
             // 「這個任務的內建 preset 已交給 AutoHook」只在這一輪重新匯入後才採信。
             Utilities.GatheringHelper.PresetBaitPlans.ClearImported();
             Utilities.GatheringHelper.ScoreStagedPresets.ClearImported();

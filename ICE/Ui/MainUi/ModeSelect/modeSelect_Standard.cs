@@ -185,6 +185,8 @@ namespace ICE.Ui.MainUi.ModeSelect
                         }
                     }
                 }
+
+                modeSelect_GoldList.DrawHeaderBadge();
             }
 
             // 「設好就不會再動」的設定整組收進這個分節，預設收合；常用的三個篩選
@@ -339,6 +341,8 @@ namespace ICE.Ui.MainUi.ModeSelect
 
                 ImGui.EndTable();
             }
+
+            modeSelect_GoldList.Draw();
 
             DrawFilterRow(scale);
 

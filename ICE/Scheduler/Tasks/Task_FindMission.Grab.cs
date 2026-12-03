@@ -328,6 +328,7 @@ namespace ICE.Scheduler.Tasks
             //    CheckStandard 直接 return true，根本不會再走到 CheckReroll。
             triedJobsThisSweep.Clear();
             grabTimeout.Reset();
+            NoteGoldListPick(missionId);
             P.TaskManager.InsertMulti(
                 new(() => Navmesh_MoveToMission(missionId), "Checking if movement is necessary", Utils.TaskConfig),
                 new(() => FrameDelay(8), "Waiting 8 frames before next action"),

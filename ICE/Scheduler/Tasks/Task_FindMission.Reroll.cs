@@ -123,13 +123,14 @@ namespace ICE.Scheduler.Tasks
 
                 // 使用者要的條件是「還沒全金星的職業」。讀不到 WKSManager 時退回「還有任務可接」——
                 // 那時每個任務的金星狀態都是不知道的，拿「不知道」去否決一個職業會更糟。
-                var wanted = goldKnown ? ungolded : viable;
+                // 清單輪只要清單上有這個職業的任務就換（清單可以放已金星的任務）。
+                var worth = GoldListRules.JobWorthSwitching(roundSource, viable, ungolded, goldKnown);
 
                 // 不管選不選它，這一輪都算試過了：否則下一次觸發重骰上限又會把同一批職業重新
                 // 評估一遍，同樣的訊息會一直重印。
                 triedJobsThisSweep.Add(jobId);
 
-                if (wanted <= 0)
+                if (!worth)
                 {
                     IceLogging.Debug(
                         $"職業 {(Job)jobId}：可接 {viable} 個、未金星 {ungoldedText} 個，跳過",
@@ -188,16 +189,11 @@ namespace ICE.Scheduler.Tasks
             var manager = WKSManager.Instance();
             var goldKnown = manager != null;
 
+            var goldList = GoldListSetForRound();
             foreach (var mission in C.MissionConfig)
             {
-                var enabled = mission.Value.Enabled;
-
-                if (C.XPRelicGrind)
-                {
-                    if (!enabled && C.XPRelicOnlyEnabled)
-                        continue;
-                }
-                else if (!enabled)
+                var inList = goldList?.Contains(mission.Key) == true;
+                if (!GoldListRules.PassesSelection(roundSource, inList, mission.Value.Enabled, C.XPRelicGrind, C.XPRelicOnlyEnabled))
                     continue;
 
                 if (!CosmicHelper.SheetMissionDict.TryGetValue(mission.Key, out var missionInfo))

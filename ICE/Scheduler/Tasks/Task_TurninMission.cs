@@ -305,6 +305,13 @@ namespace ICE.Scheduler.Tasks
 
             var isGold = managerPtr->IsMissionGolded(PreviousMissionId);
 
+            if (GoldListRules.ShouldRemoveOnGold(C.GoldListRemoveOnGold, C.GoldListMissions?.Contains(PreviousMissionId) == true, isGold))
+            {
+                C.GoldListMissions!.RemoveAll(id => id == PreviousMissionId);
+                C.Save();
+                IceLogging.ChatInfo($"任務 {MissionChain.DescribeMission(PreviousMissionId)} 拿到金星，已移出補金星清單（剩 {C.GoldListMissions.Count} 個）。", "[ICE]");
+            }
+
             // PreviousMissionId 的初始值是 0，GetOnlyPreviousMissionsRecursive 回來的前置任務也不保證在 MissionConfig 裡，
             // 所以一律用 TryGetValue。這一段跑在 GoldCheck 任務內，丟例外＝佇列卡住。
             if (C.RemoveAfterGold && isGold)

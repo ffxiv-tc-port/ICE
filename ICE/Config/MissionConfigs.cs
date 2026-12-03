@@ -577,6 +577,17 @@ namespace ICE.Config
         // 載入時只切各任務的 Enabled，不動優先順序或個別任務設定。
         public Dictionary<string, List<uint>> MissionPlaylists { get; set; } = new();
 
+        /// <summary>補金星清單：要重跑拿金星的任務 id。和任務表的勾選（<see cref="MissionSettings.Enabled"/>）互不影響。</summary>
+        public List<uint> GoldListMissions { get; set; } = new();
+
+        /// <summary>只接補金星清單上的任務（不看勾選、不看目前模式，走標準模式的挑法）。預設關。</summary>
+        public bool GoldListOnly { get; set; } = false;
+
+        public GoldListNoneAction GoldListWhenNone { get; set; } = GoldListNoneAction.Wait;
+
+        /// <summary>清單上的任務拿到金星後自動移出清單。預設不移：重跑幾場是常態。</summary>
+        public bool GoldListRemoveOnGold { get; set; } = false;
+
         public List<MissionCommand> PostMissionCommands { get; set; } = new();
 
         #region Tab Hider

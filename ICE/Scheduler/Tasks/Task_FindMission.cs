@@ -67,7 +67,12 @@ namespace ICE.Scheduler.Tasks
             P.TaskManager.Enqueue(RefreshMissionUi, "Refreshing Mission UI");
             P.TaskManager.Enqueue(OpenMissionUi, "Opening it on proper class");
             P.TaskManager.Enqueue(RefreshSelectedMissions, "Refreshing the list of viable missions");
-            if (C.XPRelicGrind)
+            BeginRoundSource();
+            if (IsGoldListRound)
+            {
+                P.TaskManager.Enqueue(TabTasksCheck, "Checking which tabs to check for gold list missions");
+            }
+            else if (C.XPRelicGrind)
             {
                 // 宇宙工具經驗模式：預設只掃「一般任務」分頁（上游行為）。
                 // 兩個開關可以額外把緊急／臨時（連續・時間・天氣）分頁也納入挑選，
@@ -147,23 +152,20 @@ namespace ICE.Scheduler.Tasks
             DRankMissions.Clear();
             SpecialMissionCount = 0;
             BasicMissionCount = 0;
+            goldListPickedThisRound = false;
 
             uint currentJobId = Player.JobId;
 
             // 這一輪因為「ICE 跑不動」而被排除的任務。⚠️ 不能靜默跳過 —— 使用者啟用了它卻
             // 永遠不會被接，沒有訊息的話看起來就像外掛壞了。
             var skippedUnsupported = new List<(uint Id, MissionSupport.UnsupportedReason Reason)>();
+            var goldList = GoldListSetForRound();
 
             foreach (var mission in C.MissionConfig)
             {
                 var enabled = mission.Value.Enabled;
-
-                if (C.XPRelicGrind)
-                {
-                    if (!enabled && C.XPRelicOnlyEnabled)
-                        continue;
-                }
-                else if (!enabled)
+                var inList = goldList?.Contains(mission.Key) == true;
+                if (!GoldListRules.PassesSelection(roundSource, inList, enabled, C.XPRelicGrind, C.XPRelicOnlyEnabled))
                     continue;
 
                 var missionId = mission.Key;
@@ -242,7 +244,8 @@ namespace ICE.Scheduler.Tasks
                 }
             }
 
-            IceLogging.Info($"Mission count has been updated to the following for JobId {currentJobId}: \n" +
+            IceLogging.Info($"Mission count has been updated to the following for JobId {currentJobId}" +
+                $"{(IsGoldListRound ? " (gold list only)" : string.Empty)}: \n" +
                 $"Critical Count: {CriticalMissions.Count}\n" +
                 $"Sequence Count: {SequenceMissions.Count}\n" +
                 $"Timed Count: {TimedMissions.Count}\n" +
@@ -306,6 +309,12 @@ namespace ICE.Scheduler.Tasks
             bool hasSpecial = SpecialMissionCount > 0;
             bool hasBasic = BasicMissionCount > 0;
 
+            if (!(hasCritical || hasSpecial || hasBasic) && IsGoldListRound)
+            {
+                HandleGoldListPoolEmpty();
+                return true;
+            }
+
             if (!(hasCritical || hasSpecial || hasBasic))
             {
                 // ⚠️ 這裡會直接把外掛停掉，所以用 Information + 聊天視窗（要使用者回報的診斷）：
@@ -329,6 +338,10 @@ namespace ICE.Scheduler.Tasks
                 P.TaskManager.Enqueue(() => OpenTab("Standard"), "Opening the standard mission tab");
                 P.TaskManager.Enqueue(() => FrameDelay(16), "Delaying 8 frames for tab");
                 P.TaskManager.Enqueue(CheckStandard, "Checking the standard missions for any potentional missions");
+            }
+            else if (IsGoldListRound)
+            {
+                P.TaskManager.Enqueue(GoldListAfterSpecialTabs, "Gold list: nothing taken from the special tabs");
             }
 
             return true;
@@ -647,6 +660,8 @@ namespace ICE.Scheduler.Tasks
 
                 // No mission was found, time to kick in Mr. Resetti
                 IceLogging.Debug("No mission was found in standard", "[FindMission: CheckStandard]");
+                if (GoldListStandardNotFound())
+                    return true;
                 P.TaskManager.Insert(() => CheckReroll(), "Checking Re-Roll Status");
                 IceLogging.Debug("Initating the check reroll", "[FindMission: CheckStandard]");
                 return true;
