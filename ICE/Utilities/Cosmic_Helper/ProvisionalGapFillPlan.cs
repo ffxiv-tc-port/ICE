@@ -204,7 +204,7 @@ internal static class ProvisionalGapFillPlan
     /// <param name="BoardOrder">任務板上的順序（同級時照它）。</param>
     /// <param name="Vouchers">法恩娜探索計畫票據數（多的先，排在所有其他鍵之前）；票據優先關著時呼叫端一律給 0。</param>
     internal readonly record struct SpecialCandidate(Candidate Timing, int TypeRank, bool Golded, bool SwitchJob, int JobRank, int BoardOrder,
-                                                     uint Vouchers = 0);
+                                                     double Vouchers = 0);
 
     /// <param name="Chosen">挑到的；沒挑到＝null，原因在 <paramref name="Skip"/>。</param>
     /// <param name="FromLimit">預估用的是任務時限（統計不足）。</param>

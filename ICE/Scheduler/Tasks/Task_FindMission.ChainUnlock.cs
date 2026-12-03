@@ -84,7 +84,7 @@ namespace ICE.Scheduler.Tasks
             foreach (var u in result.Unlocks)
             {
                 var basic = u.Added.Where(IsBasicMission).ToList();
-                IceLogging.Info($"限定任務：為了解鎖 {MissionChain.DescribeMission(u.FollowUp)}（{MissionVouchers(u.FollowUp)} 張票據）先做 "
+                IceLogging.Info($"限定任務：為了解鎖 {MissionChain.DescribeMission(u.FollowUp)}（票據 {VoucherText(u.FollowUp)}）先做 "
                                 + string.Join("、", u.Added.Select(MissionChain.DescribeMission))
                                 + "（前段沒勾選；已金星的也照做，後段要前段做完才會出現在任務板上）"
                                 + (basic.Count > 0 ? $"；其中 {string.Join("、", basic.Select(id => $"[{id}]"))} 是一般任務，只在目前職業的一般分頁上有時才接" : string.Empty)

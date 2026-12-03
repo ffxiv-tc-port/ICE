@@ -20,12 +20,41 @@ internal static class VoucherPriority
     internal static uint Vouchers(uint rewardItemId, uint rewardItemAmount)
         => rewardItemId == PhaennaVoucherItemId ? rewardItemAmount : 0;
 
+    /// <param name="Average">排序用的值：整串平均（單一任務＝自己的張數）。</param>
+    /// <param name="Sum">算進平均的各段票據加總。</param>
+    /// <param name="Segments">算進平均的段數（含自己）。</param>
+    internal readonly record struct ChainValue(double Average, uint Sum, int Segments);
+
+    /// <summary>
+    /// 連續任務的票據值＝從這一段到鏈尾、目前接得到的各段票據加總 ÷ 段數（使用者：「挑連續任務時 加總平均」）。
+    /// 往後走到第一個接不到的（建設階段還沒到）就停：再後面的要先過它，現在算進去只會高估。
+    /// </summary>
+    /// <param name="nextOf">直接後段；0＝鏈尾。</param>
+    /// <param name="reachable">後段目前接不接得到；自己一律算。</param>
+    internal static ChainValue ChainAverage(uint missionId, Func<uint, uint> vouchers, Func<uint, uint> nextOf, Func<uint, bool> reachable)
+    {
+        var sum = vouchers(missionId);
+        var count = 1;
+        var seen = new HashSet<uint> { missionId };
+        var cur = missionId;
+        for (var depth = 0; depth < 32; depth++)
+        {
+            var next = nextOf(cur);
+            if (next == 0 || !seen.Add(next) || !reachable(next))
+                break;
+            sum += vouchers(next);
+            count++;
+            cur = next;
+        }
+        return new((double)sum / count, sum, count);
+    }
+
     /// <param name="items">已照既有規則排好的候選。</param>
     /// <param name="tier">比票據更優先的層級（小＝先），給「降級」用：多次沒金星、金星率不足的不會被票據拉回前面。null＝全部同層。</param>
-    internal static List<T> Order<T>(IReadOnlyList<T> items, Func<T, uint> vouchers, Func<T, int>? tier = null)
+    internal static List<T> Order<T>(IReadOnlyList<T> items, Func<T, double> vouchers, Func<T, int>? tier = null)
     {
         var n = items.Count;
-        var keys = new (int Tier, uint Vouchers, int Index)[n];
+        var keys = new (int Tier, double Vouchers, int Index)[n];
         for (var i = 0; i < n; i++)
             keys[i] = (tier?.Invoke(items[i]) ?? 0, vouchers(items[i]), i);
 
@@ -74,7 +103,7 @@ internal static class VoucherPriority
     /// <param name="JobRank">要換的職業在職業優先度裡的位置；目前職業給 0。</param>
     /// <param name="Demoted">本場連續沒金星而降級（排在票據之前判，免得一直重挑做不好的）。</param>
     /// <param name="Skipped">手動模式、ICE 跑不動、被遊戲拒絕暫停中：一律不接。</param>
-    internal readonly record struct FillRow(uint Id, uint Vouchers, bool JobUsable, bool SameJob, int JobRank, bool Demoted, int BoardOrder,
+    internal readonly record struct FillRow(uint Id, double Vouchers, bool JobUsable, bool SameJob, int JobRank, bool Demoted, int BoardOrder,
                                             bool Skipped = false);
 
     /// <summary>限定任務模式這一輪的結局（沒接到勾選任務之後）。</summary>
@@ -97,7 +126,7 @@ internal static class VoucherPriority
         FillRow? best = null;
         foreach (var r in rows)
         {
-            if (r.Vouchers == 0 || !r.JobUsable || r.Skipped)
+            if (r.Vouchers <= 0 || !r.JobUsable || r.Skipped)
                 continue;
             if (best is not { } b || FillBefore(r, b))
                 best = r;
@@ -115,6 +144,6 @@ internal static class VoucherPriority
     }
 
     /// <summary>票據優先讓挑到的第一個變了（原本挑 <paramref name="before"/>，現在挑 <paramref name="after"/>）。</summary>
-    internal static bool ChangedPick(uint before, uint after, Func<uint, uint> vouchers)
+    internal static bool ChangedPick(uint before, uint after, Func<uint, double> vouchers)
         => before != 0 && after != 0 && before != after && vouchers(after) > vouchers(before);
 }

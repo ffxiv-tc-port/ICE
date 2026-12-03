@@ -211,7 +211,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         SortGoldPerHour => eff.GoldPerHour,
                         _ => eff.CreditsPerHour,
                     };
-                case SortVouchers: return VoucherPriority.Vouchers(i.RewardItem, i.RewardItemAmount);
+                case SortVouchers: return global::ICE.Scheduler.Tasks.Task_FindMission.MissionVoucherValue(id);
                 default: return 0;
             }
         }
@@ -962,8 +962,16 @@ namespace ICE.Ui.MainUi.ModeSelect
                     ImGui.TableNextColumn();
                     string itemAmount = missionInfo.RewardItemAmount > 0 ? NumberText(missionInfo.RewardItemAmount) : "-";
                     Table_FullCenterText(itemAmount);
-                    if (missionInfo.RewardItem == VoucherPriority.PhaennaVoucherItemId && missionInfo.RewardItemAmount > 0 && ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Phaenna Exploration Vouchers: ??".Loc(missionInfo.RewardItemAmount));
+                    if (ImGui.IsItemHovered())
+                    {
+                        var chain = global::ICE.Scheduler.Tasks.Task_FindMission.MissionVoucherChain(Id);
+                        if (chain.Sum > 0)
+                        {
+                            var own = VoucherPriority.Vouchers(missionInfo.RewardItem, missionInfo.RewardItemAmount);
+                            ImGui.SetTooltip("Phaenna Exploration Vouchers: ??".Loc(own)
+                                             + (chain.Segments > 1 ? "\n" + "Chain average ?? (total ?? / ?? steps)".Loc(chain.Average.ToString("0.#"), chain.Sum, chain.Segments) : string.Empty));
+                        }
+                    }
 
                     #endregion
 

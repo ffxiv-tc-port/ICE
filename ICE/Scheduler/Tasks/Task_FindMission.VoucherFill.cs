@@ -62,8 +62,8 @@ namespace ICE.Scheduler.Tasks
             for (var i = 0; i < board.Length; i++)
             {
                 var id = board[i].MissionId;
-                var vouchers = MissionVouchers(id);
-                if (vouchers == 0 || !CosmicHelper.SheetMissionDict.TryGetValue(id, out var info)
+                var vouchers = MissionVoucherValue(id);
+                if (vouchers <= 0 || !CosmicHelper.SheetMissionDict.TryGetValue(id, out var info)
                     || !BoardTabFilter.Belongs(BoardTab.Provisional, info.Attributes, info.Jobs, job)
                     || info.TerritoryId != territory || info.Jobs.Count == 0)
                     continue;
@@ -90,7 +90,7 @@ namespace ICE.Scheduler.Tasks
             var mission = board.First(m => m.MissionId == pick.Id);
             var golded = ReadGoldState([pick.Id])?.GetValueOrDefault(pick.Id);
             var why = FillReasonText(reason);
-            IceLogging.Info($"票據補位（{why}）：接任務板上票據最多的 {MissionChain.DescribeMission(pick.Id)}（{pick.Vouchers} 張"
+            IceLogging.Info($"票據補位（{why}）：接任務板上票據最多的 {MissionChain.DescribeMission(pick.Id)}（{VoucherText(pick.Id)}"
                             + (golded == true ? "，已金星" : golded == false ? "，沒金星" : string.Empty)
                             + (pick.SameJob ? string.Empty : $"，換到 {(Job)CosmicHelper.SheetMissionDict[pick.Id].Jobs.First()}")
                             + (pick.Demoted ? "，本場連續沒金星而降級，沒有其他票據任務可接" : string.Empty)

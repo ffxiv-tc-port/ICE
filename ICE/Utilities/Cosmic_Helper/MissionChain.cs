@@ -195,6 +195,10 @@ internal static class MissionChain
     private static IEnumerable<uint> PreviousOf(uint missionId)
         => CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var info) ? info.PreviousMissions : [];
 
+    /// <summary>直接後段的第一個；0＝鏈尾（目前資料一對一）。</summary>
+    internal static uint FirstFollowUp(uint missionId)
+        => FollowUps.TryGetValue(missionId, out var next) && next.Count > 0 ? next[0] : 0;
+
     private static IEnumerable<uint> NextOf(uint missionId)
         => FollowUps.TryGetValue(missionId, out var next) ? next : [];
 

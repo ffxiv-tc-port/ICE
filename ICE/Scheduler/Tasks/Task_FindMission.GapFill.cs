@@ -241,7 +241,7 @@ namespace ICE.Scheduler.Tasks
                 new Gap.Candidate(r.Id, r.Job, (r.Config.TurninRecords ?? []).Select(t => t.Time).ToList(),
                                   GapFillExtraSeconds(r.Id, r.Info, r.Config, sameJob: r.Job == job), r.Info.TimeLimitSeconds),
                 MissionTypeOrder.Rank(order, r.Type), gold?.GetValueOrDefault(r.Id) ?? false, r.Job != job, r.JobRank, r.Order,
-                C.PrioritizeVoucherMissions ? MissionVouchers(r.Id) : 0)).ToList();
+                C.PrioritizeVoucherMissions ? MissionVoucherValue(r.Id) : 0)).ToList();
 
             var parts = new List<string>();
             if (nWaiting > 0) parts.Add($"等待中的目標 {nWaiting}");
@@ -276,7 +276,7 @@ namespace ICE.Scheduler.Tasks
                 var est = Gap.Estimate(c.Timing, out var fromLimit) is { } e ? $"{e + Math.Max(0, c.Timing.ExtraSeconds):F0} 秒{(fromLimit ? "（時限）" : string.Empty)}" : "無預估";
                 sb.Append($"[{id}]{type}{(c.Golded ? "已金星" : "沒金星")} {est}");
                 if (c.Vouchers > 0)
-                    sb.Append($" 票據 {c.Vouchers}");
+                    sb.Append($" 票據 {VoucherText(id)}");
                 if (c.SwitchJob)
                     sb.Append($" 換 {(Job)c.Timing.JobId}");
             }
