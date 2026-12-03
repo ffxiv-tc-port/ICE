@@ -79,7 +79,8 @@ internal static class MechaAutoCastRow
             "It holds off while you are full (20) until you hand in.\n" +
             "It stops on its own when the event ends, you leave, your role changes, ICE is stopped, " +
             "or one of your own targets nearby vanishes while you had not cast.\n" +
-            "Press Start again for every event.").Loc();
+            "Press Start again for every event.").Loc()
+           + "\n" + "While you are moving it waits for at least ?? of your targets (each cast roots you for about 2 seconds).".Loc(C.MechaHelperMovingMinTargets);
 
     private static void Tooltip(string text)
     {

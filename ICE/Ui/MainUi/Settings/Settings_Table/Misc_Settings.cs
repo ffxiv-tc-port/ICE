@@ -884,6 +884,21 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                                       "nearby vanishes while you had not cast - and says so in chat.\n" +
                                       "Loading in, changing zone or logging in never starts it; press Start for every event.").Loc());
                 }
+
+                int movingMin = C.MechaHelperMovingMinTargets;
+                ImGui.SetNextItemWidth(UiScale.Px(150));
+                if (ImGui.SliderInt("Min Targets While Moving".Loc() + "###ICEMechaHelperMovingMin", ref movingMin,
+                        MechaAutoDecision.MinMovingMinTargets, MechaAutoDecision.MaxMovingMinTargets))
+                {
+                    C.MechaHelperMovingMinTargets = Math.Clamp(movingMin, MechaAutoDecision.MinMovingMinTargets, MechaAutoDecision.MaxMovingMinTargets);
+                    C.SaveDebounced();
+                }
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip("Each cast roots you for about 2 seconds, so while you are moving it holds off until this many of your targets are in range (1 = cast for a single target even while moving).".Loc());
+                }
             }
 
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────

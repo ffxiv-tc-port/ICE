@@ -7,6 +7,7 @@ namespace ICE.Utilities.MechaOps;
 //    CardStand 與 EntityId＝0xE0000000。只過物件列軸的不打，也算避讓對象。
 //  - 協助員一場只有一個技能、只對一種目標有效 ⇒ 只看 DataId 在物件列軸的物件，其餘一律不看。
 //  - 不變式：放＝窄形狀內有已驗證個人目標且寬形狀內同類型未驗證為 0；物件列軸空＝永遠不放。
+//    移動門檻只會把「放」改成「不放」，永遠不會讓原本不放的變成放。
 //  - 刻意不用 MechaObjectiveTracker.OwnerOf：evRow 6 的身份分流永遠走後備，判不出歸屬。
 
 /// <summary>決策結果的大類。</summary>
@@ -31,6 +32,7 @@ internal enum MechaAutoReason
     OnlyUnverifiedTarget = 7,
     BlockerInRange = 8,
     ActionNotReady = 9,
+    MovingFewTargets = 10,
 
     MasterOff = 100,
     LeftZone = 101,
@@ -89,6 +91,12 @@ internal sealed class MechaAutoInput
     public MechaAutoShape Wide { get; init; }
     public IReadOnlyList<MechaAutoObject> Objects { get; init; } = [];
     public IReadOnlySet<uint> AxisPersonalIds { get; init; } = new HashSet<uint>();
+
+    /// <summary>玩家正在移動；判不出來也當移動（只會少放）。</summary>
+    public bool PlayerMoving { get; init; } = true;
+
+    /// <summary>移動中窄形狀內至少要有幾個已驗證個人目標才放；≤1＝移動中也照樣 1 個就放。</summary>
+    public int MovingMinTargets { get; init; } = MechaAutoDecision.DefaultMovingMinTargets;
 }
 
 /// <summary>一輪決策的結果與它的依據（診斷要印的數字都在這裡）。</summary>
@@ -129,6 +137,11 @@ internal static class MechaAutoDecision
     private const float DrillTableRange = 4f;
     private const float SuctionTableRange = 8f;
     private const float SuctionPointAngleDeg = 90f;
+
+    /// <summary>放完會定身約 2.0～2.6 秒 ⇒ 移動中只為 1 個目標停下不划算。設定的預設與範圍。</summary>
+    public const int DefaultMovingMinTargets = 2;
+    public const int MinMovingMinTargets = 1;
+    public const int MaxMovingMinTargets = 3;
 
     /// <summary>避讓判定在目標 hitbox 之外再加的餘裕（公尺）。</summary>
     public const float WideMargin = 1f;
@@ -240,6 +253,10 @@ internal static class MechaAutoDecision
             return Counted(MechaAutoVerdict.Skip, unverified > 0 ? MechaAutoReason.OnlyUnverifiedTarget : MechaAutoReason.NoTarget);
         if (blockers > 0)
             return Counted(MechaAutoVerdict.Skip, MechaAutoReason.BlockerInRange);
+        // 排在阻擋之後：有阻擋時記的一律是 BlockerInRange（避讓才是要追的原因）；
+        // 排在技能狀態之前：移動中目標不夠時不必去問遊戲技能狀態。
+        if (i.PlayerMoving && personal < i.MovingMinTargets)
+            return Counted(MechaAutoVerdict.Skip, MechaAutoReason.MovingFewTargets);
         if (i.ActionStatus != 0)
             return Counted(MechaAutoVerdict.Skip, MechaAutoReason.ActionNotReady);
 

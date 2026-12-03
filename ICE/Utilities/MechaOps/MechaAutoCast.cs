@@ -28,6 +28,11 @@ internal static unsafe class MechaAutoCast
     private const long AutoAttributionMs = 1500;
     private const long AfterCastQuietMs = 3500;
 
+    /// <summary>水平平均速度超過這個值（m/s）算移動中；取樣跨度至少 SpeedWindowMs，樣本最多留 SpeedMaxAgeMs。</summary>
+    private const float MovingSpeed = 1.5f;
+    private const long SpeedWindowMs = 500;
+    private const long SpeedMaxAgeMs = 1500;
+
     public static bool Running { get; private set; }
 
     /// <summary>執行中這一輪略過的原因；<see cref="MechaAutoReason.None"/>＝上一輪有放或還沒判過。</summary>
@@ -55,6 +60,10 @@ internal static unsafe class MechaAutoCast
     private static long lastOwnCastTick;
     private static long lastAutoIssueTick;
     private static readonly Dictionary<uint, float> lastRecast = [];
+
+    private readonly record struct PosSample(long Tick, float X, float Z);
+    private static readonly List<PosSample> posSamples = [];
+    private static float lastSpeed = float.NaN;
 
     private readonly record struct PendingVerify(long Tick, uint ActionId, int Predicted, int PersBefore, int GainedAtCast);
     private static readonly List<PendingVerify> pendingVerify = [];
@@ -121,7 +130,8 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info(
             $"開始：evRow={armedEvRow}；技能={armedAction}；已驗證 DataId=[{string.Join(",", MechaAutoDecision.VerifiedPersonalIds.Order())}]"
             + $"；物件列軸=[{string.Join(",", MechaObjectNames.PersonalAxisIds(armedEvRow).Order())}]"
-            + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}",
+            + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}"
+            + $"；移動中門檻={MovingMinTargets()}（水平速度 >{MovingSpeed:F1} m/s 算移動）",
             Prefix);
     }
 
@@ -151,6 +161,7 @@ internal static unsafe class MechaAutoCast
         pendingVerify.Clear();
         pendingVanish.Clear();
         instances.Clear();
+        posSamples.Clear();
     }
 
     private static void ResetSession()
@@ -166,6 +177,8 @@ internal static unsafe class MechaAutoCast
         lastOwnCastTick = 0;
         lastAutoIssueTick = 0;
         lastRecast.Clear();
+        posSamples.Clear();
+        lastSpeed = float.NaN;
         pendingVerify.Clear();
         pendingVanish.Clear();
         instances.Clear();
@@ -228,7 +241,7 @@ internal static unsafe class MechaAutoCast
         TrackTransitions(d, now);
         TrackOwnCasts(now);
 
-        var input = BuildInput(d);
+        var input = BuildInput(d, now);
 
         // 自我檢查在決策之前：可疑消失一旦成立，這一輪就不再施放。
         TrackInstances(input, now);
@@ -259,11 +272,12 @@ internal static unsafe class MechaAutoCast
         }
     }
 
-    private static MechaAutoInput BuildInput(MechaEventDetail? d)
+    private static MechaAutoInput BuildInput(MechaEventDetail? d, long now)
     {
         var action = SupportedActionOnHotbar();
         var (narrow, wide) = ShapesFor(action);
         var self = Player.Object;
+        var moving = UpdateMotion(self?.Position, now);
 
         return new MechaAutoInput
         {
@@ -282,6 +296,8 @@ internal static unsafe class MechaAutoCast
             ActionId = action,
             Origin = self?.Position ?? Vector3.Zero,
             Rotation = self?.Rotation ?? 0f,
+            PlayerMoving = moving,
+            MovingMinTargets = MovingMinTargets(),
             Narrow = narrow,
             Wide = wide,
             Objects = SnapshotObjects(self?.Position ?? Vector3.Zero, self?.GameObjectId ?? 0UL),
@@ -307,11 +323,48 @@ internal static unsafe class MechaAutoCast
         ActionStatus = status,
         Origin = i.Origin,
         Rotation = i.Rotation,
+        PlayerMoving = i.PlayerMoving,
+        MovingMinTargets = i.MovingMinTargets,
         Narrow = i.Narrow,
         Wide = i.Wide,
         Objects = i.Objects,
         AxisPersonalIds = i.AxisPersonalIds,
     };
+
+    private static int MovingMinTargets()
+        => Math.Clamp(C.MechaHelperMovingMinTargets, MechaAutoDecision.MinMovingMinTargets, MechaAutoDecision.MaxMovingMinTargets);
+
+    /// <summary>
+    /// 記下這一輪的水平位置（只存數值），回傳是否在移動：最近一筆跨度 ≥ SpeedWindowMs 的樣本到現在的平均水平速度。
+    /// 取不到位置或樣本還不夠＝判不出來，當移動（只會少放）。放完定身期間速度自然是 0。
+    /// </summary>
+    private static bool UpdateMotion(Vector3? pos, long now)
+    {
+        posSamples.RemoveAll(s => now - s.Tick > SpeedMaxAgeMs);
+        if (pos is not { } p)
+        {
+            posSamples.Clear();
+            lastSpeed = float.NaN;
+            return true;
+        }
+        posSamples.Add(new PosSample(now, p.X, p.Z));
+
+        lastSpeed = float.NaN;
+        for (var k = posSamples.Count - 1; k >= 0; k--)
+        {
+            var s = posSamples[k];
+            var dt = now - s.Tick;
+            if (dt < SpeedWindowMs)
+                continue;
+            var dx = p.X - s.X;
+            var dz = p.Z - s.Z;
+            lastSpeed = MathF.Sqrt(dx * dx + dz * dz) * 1000f / dt;
+            break;
+        }
+        return float.IsNaN(lastSpeed) || lastSpeed > MovingSpeed;
+    }
+
+    private static string SpeedText() => float.IsNaN(lastSpeed) ? "?" : lastSpeed.ToString("F1");
 
     /// <summary>附近物件抄成純值。只有這幾種可能是技能目標，其餘（玩家、坐騎等）標成可略過。</summary>
     private static List<MechaAutoObject> SnapshotObjects(Vector3 origin, ulong selfId)
@@ -396,7 +449,7 @@ internal static unsafe class MechaAutoCast
 
         IceLogging.Info(
             $"施放 {r.ActionId}：窄形狀內個人目標 {r.NarrowPersonal}；寬形狀內非個人目標 {r.WideBlockers}"
-            + $"；施放前 pers={i.PersonalProgress}/{i.PersonalProgressMax}；第 {casts} 次",
+            + $"；施放前 pers={i.PersonalProgress}/{i.PersonalProgressMax}；水平速度 {SpeedText()} m/s（{(i.PlayerMoving ? "移動中" : "站著")}）；第 {casts} 次",
             Prefix);
     }
 
@@ -422,6 +475,8 @@ internal static unsafe class MechaAutoCast
             MechaAutoReason.PersonalProgressFull or MechaAutoReason.PersonalProgressUnknown
                 => $"（pers={i.PersonalProgress}/{i.PersonalProgressMax}）",
             MechaAutoReason.ActionNotReady => $"（狀態碼 {i.ActionStatus}）",
+            MechaAutoReason.MovingFewTargets
+                => $"（移動中，水平速度 {SpeedText()} m/s；窄形狀內個人目標 {r.NarrowPersonal}，門檻 {i.MovingMinTargets}）",
             _ => "",
         };
         IceLogging.Info($"略過原因改變：{r.Reason}{detail}", Prefix);
@@ -583,6 +638,7 @@ internal static unsafe class MechaAutoCast
         MechaAutoReason.OnlyUnverifiedTarget => "Unverified personal target (not auto-cast)".Loc(),
         MechaAutoReason.BlockerInRange => "Non-personal target in range - holding".Loc(),
         MechaAutoReason.ActionNotReady => "Skill not ready".Loc(),
+        MechaAutoReason.MovingFewTargets => "Moving - waiting for more targets".Loc(),
         MechaAutoReason.MasterOff => "Turned off in settings".Loc(),
         MechaAutoReason.LeftZone => "Left the zone".Loc(),
         MechaAutoReason.PlayerUnavailable => "Logged out or loading".Loc(),

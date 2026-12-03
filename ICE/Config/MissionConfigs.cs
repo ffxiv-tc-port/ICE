@@ -316,6 +316,8 @@ namespace ICE.Config
         // ---- 協助員自動施放（Utilities/MechaOps/MechaAutoCast.cs）----
         // 🔴 紅線例外的總開關，預設關。開著也只是讓「開始」鈕出現：每場仍要手動按開始。
         public bool MechaHelperAutoCast { get; set; } = false;
+        // 移動中窄形狀內至少幾個目標才放（1～3；1＝移動中也 1 個就放）。
+        public int MechaHelperMovingMinTargets { get; set; } = 2;
 
         #endregion
 
