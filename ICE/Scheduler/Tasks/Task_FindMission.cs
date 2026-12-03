@@ -68,6 +68,8 @@ namespace ICE.Scheduler.Tasks
             P.TaskManager.Enqueue(OpenMissionUi, "Opening it on proper class");
             P.TaskManager.Enqueue(RefreshSelectedMissions, "Refreshing the list of viable missions");
             BeginRoundSource();
+            if (ShouldScanCritical(out var criticalCheckedOnly))
+                EnqueueCriticalAlertCheck(criticalCheckedOnly);
             if (IsGoldListRound)
             {
                 P.TaskManager.Enqueue(TabTasksCheck, "Checking which tabs to check for gold list missions");
@@ -1152,6 +1154,7 @@ namespace ICE.Scheduler.Tasks
             List<uint> WeatherMissions = new();
             List<uint> SequenceMissions = new();
             List<uint> TimedMissions = new();
+            List<uint> CriticalChecked = new();
             var checkedOtherZone = new HashSet<uint>();
             var checkedUnsupported = new HashSet<uint>();
 
@@ -1163,9 +1166,11 @@ namespace ICE.Scheduler.Tasks
             {
                 foreach (var m in CosmicHelper.SheetMissionDict.Where(x => x.Value.Jobs.Contains(jobId)))
                 {
+                    // 勾選的緊急任務也算這個模式的目標（金星過濾、全金星停止）；接取由每輪開頭的緊急分頁檢查負責。
                     bool provisional = m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalSequential)
                                     || m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalTimed)
-                                    || m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalWeather);
+                                    || m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalWeather)
+                                    || m.Value.Attributes.HasFlag(MissionAttributes.Critical);
 
                     if (!provisional)
                     {
@@ -1193,7 +1198,12 @@ namespace ICE.Scheduler.Tasks
                         }
 
                         IceLogging.Debug($"Found the provisional mission: [{m.Key}] [{m.Value.Name}].");
-                        if (m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalSequential) && !SequenceMissions.Contains(m.Key))
+                        if (m.Value.Attributes.HasFlag(MissionAttributes.Critical))
+                        {
+                            if (!CriticalChecked.Contains(m.Key))
+                                CriticalChecked.Add(m.Key);
+                        }
+                        else if (m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalSequential) && !SequenceMissions.Contains(m.Key))
                             SequenceMissions.Add(m.Key);
                         else if (m.Value.Attributes.HasFlag(MissionAttributes.ProvisionalTimed) && !TimedMissions.Contains(m.Key))
                             TimedMissions.Add(m.Key);
@@ -1224,6 +1234,7 @@ namespace ICE.Scheduler.Tasks
                     ProvisionalTypes.ProvisionalWeather => WeatherMissions,
                     ProvisionalTypes.ProvisionalSequential => SequenceMissions,
                     ProvisionalTypes.ProvisionalTimed => TimedMissions,
+                    ProvisionalTypes.Critical => CriticalChecked,
                     _ => new List<uint>()
                 });
             }
@@ -1269,6 +1280,9 @@ namespace ICE.Scheduler.Tasks
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
             {
                 ordered = ordered.Where(id => !IsRefusalSkipped(id)).ToList();
+                // 緊急任務不在限定分頁上（剛切分頁時讀到的殘留列也不能選）；沒有開放時段，也不拿來排等待。
+                var criticalPending = ordered.Count(IsCriticalMission);
+                ordered = ordered.Where(id => !IsCriticalMission(id)).ToList();
                 foreach (var id in ordered)
                 {
                     var mission = x.StellerMissions.Where(x => x.MissionId == id).FirstOrDefault();
@@ -1292,11 +1306,31 @@ namespace ICE.Scheduler.Tasks
                     }
                 }
 
+                if (ordered.Count == 0 && criticalPending > 0)
+                {
+                    WaitForCriticalAlertOnly(criticalPending);
+                    return true;
+                }
                 HandleNoProvisionalMission(ordered);
                 return true;
             }
 
             return true;
+        }
+
+        private static bool IsCriticalMission(uint id)
+            => CosmicHelper.SheetMissionDict.TryGetValue(id, out var info) && info.Attributes.HasFlag(MissionAttributes.Critical);
+
+        /// <summary>限定任務模式只剩勾選的緊急任務待做：沒有開放時段可等，每 30 秒重新找一次（警報一來每輪開頭就會接）。</summary>
+        private static void WaitForCriticalAlertOnly(int pending)
+        {
+            if (provisionalAnnouncedKind != "critical")
+            {
+                provisionalAnnouncedKind = "critical";
+                IceLogging.Info($"限定任務：勾選的限定任務都不在任務板上，剩下 {pending} 個勾選的緊急任務要等緊急警報才會出現；每 30 秒重新找一次。", ProvisionalHandle);
+                IceLogging.ChatInfo($"限定任務：只剩勾選的緊急任務（{pending} 個），等緊急警報。", ProvisionalHandle);
+            }
+            P.TaskManager.EnqueueDelay(30000);
         }
 
         /// <summary>讀這些任務的金星旗標；讀不到 <c>WKSManager</c> 時回 null（＝不知道，不是「都沒金星」）。</summary>

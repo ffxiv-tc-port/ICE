@@ -260,6 +260,10 @@ namespace ICE.Scheduler.Tasks
                     reason = "任務板上出現勾選的任務";
                     keepMoving = true;
                 }
+                else if (CriticalAlertPlan.ShouldEndWait(C.CriticalFirstDuringAlert, WeatherForecastHandler.CurrentAndScheduledWeather(), alertExhaustedWeather))
+                {
+                    reason = "緊急警報中（目前天氣不是這一期排定的），先去看緊急任務";
+                }
             }
 
             if (reason == null)

@@ -69,6 +69,19 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
             }
 
+            var criticalFirstLabel = "Take critical missions first during a red alert".Loc();
+            var criticalFirstHelp = ("While a red alert is on (the Critical tab of the mission board lists critical missions), every mode first takes a critical mission, before its own picks: this overrides the mission type order and Provisional Grind's waiting, gap filling and regular missions.\nOrder: missions checked in the mission table first, then un-golded, then the current job, then job priority. A mission of another job switches job once (gearset needed) and switches back after the turn-in as usual (Provisional Grind does not switch back).\nSkipped: missions set to manual, missions ICE cannot run, and missions the game refused. Mecha operations are never automated. Return to base and the turn-in work as for any critical mission; if the alert ends first, the usual time-out handling applies.\nWhile Provisional Grind is waiting, it stops waiting when the weather turns into a red alert weather.\nOff: unchanged - only the existing rules pick critical missions (checked ones in Provisional Grind are still taken).").Loc();
+            if (SettingsSearch.Row(criticalFirstLabel, criticalFirstHelp))
+            {
+                bool criticalFirst = C.CriticalFirstDuringAlert;
+                if (ImGui.Checkbox(criticalFirstLabel + "###ICECriticalFirstDuringAlert", ref criticalFirst))
+                {
+                    C.CriticalFirstDuringAlert = criticalFirst;
+                    C.Save();
+                }
+                ImGuiEx.HelpMarker(criticalFirstHelp);
+            }
+
             var returnAfterCriticalLabel = "Return to base after a Critical Mission".Loc();
             var returnAfterCriticalHelp = ("When a Critical Mission ends (turned in, abandoned or timed out), ICE uses Duty Action I to return to base once, then picks up the next mission as usual.\n" +
                                 "If it cannot get back within 30 seconds (action unavailable, mecha event, not in a known zone), it gives up and carries on; the reason is written to the log.\n" +

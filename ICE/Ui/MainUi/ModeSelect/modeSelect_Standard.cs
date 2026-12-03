@@ -389,9 +389,12 @@ namespace ICE.Ui.MainUi.ModeSelect
                     {
                         bool provisional = mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalWeather)
                                         || mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalTimed)
-                                        || mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalSequential);
+                                        || mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalSequential)
+                                        || mission.Value.Attributes.HasFlag(MissionAttributes.Critical);
 
-                        if (mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalWeather))
+                        if (mission.Value.Attributes.HasFlag(MissionAttributes.Critical))
+                            modeSelect_TableInfo.missionList["Critical"].Add(modeSelect_TableInfo.RowFor(mission.Key, C.MissionConfig[mission.Key].Enabled));
+                        else if (mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalWeather))
                             modeSelect_TableInfo.missionList["Weather"].Add(modeSelect_TableInfo.RowFor(mission.Key, C.MissionConfig[mission.Key].Enabled));
                         else if (mission.Value.Attributes.HasFlag(MissionAttributes.ProvisionalTimed))
                             modeSelect_TableInfo.missionList["Timed"].Add(modeSelect_TableInfo.RowFor(mission.Key, C.MissionConfig[mission.Key].Enabled));
@@ -459,6 +462,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                     if (C.GrindProvisionals)
                     {
                         ImGui_Tools.DrawCategoryButton(CountLabel("All Enabled [??]", allEnabled), "main_AllEnabled");
+                        ImGui_Tools.DrawCategoryButton(CountLabel("Critical [??]", criticalEnabled), "main_Critical");
                         ImGui_Tools.DrawCategoryButton(CountLabel("Sequence [??]", sequenceEnabled), "main_Sequence");
                         ImGui_Tools.DrawCategoryButton(CountLabel("Weather [??]", weatherEnabled), "main_Weather");
                         ImGui_Tools.DrawCategoryButton(CountLabel("Timed [??]", timedEnabled), "main_Timed");
@@ -773,12 +777,15 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (C.GrindProvisionals)
                 {
                     modeSelect_TableInfo.SortByJobPriority(modeSelect_TableInfo.missionList["All Enabled"]);
+                    modeSelect_TableInfo.SortByJobPriority(modeSelect_TableInfo.missionList["Critical"]);
                     modeSelect_TableInfo.SortByJobPriority(modeSelect_TableInfo.missionList["Sequence"]);
                     modeSelect_TableInfo.SortByJobPriority(modeSelect_TableInfo.missionList["Weather"]);
                     modeSelect_TableInfo.SortByJobPriority(modeSelect_TableInfo.missionList["Timed"]);
 
                     if (enabledTabs["main_AllEnabled"])
                         modeSelect_TableInfo.DrawMissionTablev2("All Enabled", "All_Enabled", modeSelect_TableInfo.missionList["All Enabled"]);
+                    if (enabledTabs["main_Critical"])
+                        modeSelect_TableInfo.DrawMissionTablev2("Critical", "Critical_Missions", modeSelect_TableInfo.missionList["Critical"]);
                     if (enabledTabs["main_Sequence"])
                         modeSelect_TableInfo.DrawMissionTablev2("Sequence", "Sequence_Missions", modeSelect_TableInfo.missionList["Sequence"]);
                     if (enabledTabs["main_Weather"])
