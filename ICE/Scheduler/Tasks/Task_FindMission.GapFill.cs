@@ -28,6 +28,9 @@ namespace ICE.Scheduler.Tasks
             /// <summary>限定／緊急沒接到的原因與候選說明；一般任務備案的那一行一起寫出來。</summary>
             public string? SpecialSkip { get; set; }
             public string SpecialPool { get; set; } = string.Empty;
+
+            /// <summary>用了天氣預報估截止時的說明（接在每一行決定後面）；沒用＝空字串。</summary>
+            public string DeadlineNote { get; init; } = string.Empty;
         }
 
         private static readonly BoardTab[] GapFillSpecialTabs = [BoardTab.Provisional, BoardTab.Critical];
@@ -77,16 +80,20 @@ namespace ICE.Scheduler.Tasks
         private static bool TryBeginGapFill(Plan.Decision decision, IReadOnlyList<uint> candidates, DateTime decidedUtc)
         {
             var next = decision.Next!.Value;
-            var opensUtc = decidedUtc.AddSeconds(next.SecondsUntil);
-            NoteGap(next.SourceId, opensUtc);
+            NoteGap(next.SourceId, decidedUtc.AddSeconds(next.SecondsUntil));
 
-            var ctx = new GapFillContext(decision, candidates.ToList(), decidedUtc, opensUtc);
-            var blocker = C.OnlyGrabMission ? "開了「只接任務」，接了也要自己做" : Gap.GapBlocker(decision);
-            if (blocker == null && Gap.Budget(next.SecondsUntil, C.ProvisionalGapFillMarginSeconds, PrepositionAfterGap(ctx), switchJob: false) <= 0)
+            var blocker = C.OnlyGrabMission ? "開了「只接任務」，接了也要自己做"
+                : Gap.GapBlocker(decision, C.ProvisionalGapFillUseWeatherForecast, WeatherOverrideText(decision));
+            var deadline = blocker == null ? Gap.GapDeadline(decision) : new Gap.Deadline(next.SecondsUntil, next, 0);
+            var ctx = new GapFillContext(decision, candidates.ToList(), decidedUtc, decidedUtc.AddSeconds(deadline.SecondsUntil))
+            {
+                DeadlineNote = DescribeForecastDeadline(decision, deadline, decidedUtc),
+            };
+            if (blocker == null && Gap.Budget(deadline.SecondsUntil, C.ProvisionalGapFillMarginSeconds, PrepositionAfterGap(ctx), switchJob: false) <= 0)
                 blocker = "空檔扣掉安全餘裕與固定成本後沒有剩";
             if (blocker != null)
             {
-                GapFillSkip(blocker, next.SecondsUntil);
+                GapFillSkip(blocker + ctx.DeadlineNote, deadline.SecondsUntil, blocker);
                 return false;
             }
 
@@ -98,6 +105,37 @@ namespace ICE.Scheduler.Tasks
             }
             P.TaskManager.Enqueue(() => CheckSpecialGapFiller(ctx), "Looking for a provisional or critical mission to fill the wait");
             return true;
+        }
+
+        /// <summary>候選裡有天氣限定、目前天氣卻不是這一期排定的天氣（緊急警報中）＝說明文字；否則 null。</summary>
+        private static string? WeatherOverrideText(Plan.Decision decision)
+        {
+            if (!C.ProvisionalGapFillUseWeatherForecast || !decision.Openings.Any(o => o.Kind == Plan.OpeningKind.Weather))
+                return null;
+            if (WeatherForecastHandler.CurrentAndScheduledWeather() is not { } wx || wx.Current == wx.Scheduled)
+                return null;
+            static string Name(uint id) => ExcelHelper.WeatherSheet?.GetRowOrDefault(id)?.Name.ExtractText() ?? $"#{id}";
+            return $"目前天氣「{Name(wx.Current)}」不是這一期排定的「{Name(wx.Scheduled)}」（緊急警報中）";
+        }
+
+        /// <summary>候選裡有天氣限定（用預報估開放）時的說明：最早的天氣預報時間、截止時間與由誰決定；沒有天氣候選＝空字串。</summary>
+        private static string DescribeForecastDeadline(Plan.Decision decision, Gap.Deadline deadline, DateTime decidedUtc)
+        {
+            if (deadline.WeatherCount == 0)
+                return string.Empty;
+            Plan.Opening? firstWeather = null;
+            foreach (var o in decision.Openings)
+            {
+                if (o.Kind == Plan.OpeningKind.Weather && (firstWeather == null || o.SecondsUntil < firstWeather.Value.SecondsUntil))
+                    firstWeather = o;
+            }
+            var w = firstWeather!.Value;
+            var src = deadline.Source;
+            var by = src.Kind == Plan.OpeningKind.Weather
+                ? $"天氣預報開始扣 {Gap.WeatherForecastSlackSeconds:F0} 秒寬限"
+                : $"[{src.SourceId}] {DescribeOpening(src)}開放";
+            return $"；天氣預報：{deadline.WeatherCount} 個天氣限定候選，最早 [{w.SourceId}]「{WeatherName(w.WeatherId)}」預報本機 "
+                   + $"{decidedUtc.AddSeconds(w.SecondsUntil).ToLocalTime():HH:mm:ss} 開始；填空截止＝本機 {decidedUtc.AddSeconds(deadline.SecondsUntil).ToLocalTime():HH:mm:ss}（{by}）";
         }
 
         /// <summary>空檔結束後會先騎到釣點＝要多留騎過去的時間；用不截斷的等待判（這輪被單次上限截斷，之後那輪照樣會去）。</summary>
@@ -276,7 +314,7 @@ namespace ICE.Scheduler.Tasks
                 if (chosen.SwitchJob)
                 {
                     IceLogging.Info($"限定任務空檔：空檔 {secondsUntil:F0} 秒，要接{type}任務 [{id}]{info.Name}（{why}），先換到 {(Job)chosen.Timing.JobId}；"
-                                    + $"換過去重新找任務時再接。{ctx.SpecialPool}。", GapFillHandle);
+                                    + $"換過去重新找任務時再接。{ctx.SpecialPool}{ctx.DeadlineNote}。", GapFillHandle);
                     SwitchJobForGapFill(chosen.Timing.JobId);
                     return true;
                 }
@@ -315,7 +353,7 @@ namespace ICE.Scheduler.Tasks
             }
 
             var name = CosmicHelper.SheetMissionDict[id].Name;
-            IceLogging.Info($"限定任務空檔：空檔 {secondsAtDecision:F0} 秒，接{type}任務 [{id}]{name} 填空（{why}）。{ctx.SpecialPool}。", GapFillHandle);
+            IceLogging.Info($"限定任務空檔：空檔 {secondsAtDecision:F0} 秒，接{type}任務 [{id}]{name} 填空（{why}）。{ctx.SpecialPool}{ctx.DeadlineNote}。", GapFillHandle);
             if (!gapFillChatted)
             {
                 gapFillChatted = true;
@@ -436,7 +474,7 @@ namespace ICE.Scheduler.Tasks
             {
                 var name = CosmicHelper.SheetMissionDict[pick.MissionId].Name;
                 IceLogging.Info($"限定任務空檔：空檔 {secondsUntil:F0} 秒，接勾選的一般任務 [{pick.MissionId}]{name} 填空（預估 {pick.NeedSeconds:F0} 秒、餘裕 {secondsUntil - pick.NeedSeconds:F0} 秒；"
-                                + $"可用 {pick.BudgetSeconds:F0} 秒＝空檔扣掉{costs} 秒）。{special}。", GapFillHandle);
+                                + $"可用 {pick.BudgetSeconds:F0} 秒＝空檔扣掉{costs} 秒）。{special}{ctx.DeadlineNote}。", GapFillHandle);
                 if (!gapFillChatted)
                 {
                     gapFillChatted = true;
@@ -457,7 +495,7 @@ namespace ICE.Scheduler.Tasks
                 {
                     IceLogging.Info($"限定任務空檔：{special}；目前職業 {(Job)job} 也沒有可接的勾選一般任務（{reason}）；換到 {(Job)switchTo} 找填空任務"
                                     + $"（例：[{jobPick.MissionId}] 預估 {jobPick.NeedSeconds:F0} 秒、可用 {jobPick.BudgetSeconds:F0} 秒＝空檔扣掉{GapFillCosts(margin, preposition, switchJob: true)}）。"
-                                    + "換過去任務板上沒有來得及的就照舊等。", GapFillHandle);
+                                    + $"換過去任務板上沒有來得及的就照舊等{ctx.DeadlineNote}。", GapFillHandle);
                     SwitchJobForGapFill(switchTo);
                     return true;
                 }
@@ -468,7 +506,7 @@ namespace ICE.Scheduler.Tasks
                 reason += "；這個空檔已經換過一次職業";
             }
 
-            GapFillSkip($"{special}；{reason}", secondsUntil, "任務板上其他的限定／緊急任務與勾選的一般任務都來不及做完或沒有耗時預估，細節在 log");
+            GapFillSkip($"{special}；{reason}{ctx.DeadlineNote}", secondsUntil, "任務板上其他的限定／緊急任務與勾選的一般任務都來不及做完或沒有耗時預估，細節在 log");
             x.ProvisionalMissions();
             StartProvisionalWait(ctx.Decision, ctx.Candidates, ctx.DecidedUtc);
             return true;

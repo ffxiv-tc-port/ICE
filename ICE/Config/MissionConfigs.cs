@@ -360,6 +360,9 @@ namespace ICE.Config
         /// <summary>填空任務預估做完後，離開放至少還要留這麼多秒；讀取端夾在 30～600。</summary>
         public int ProvisionalGapFillMarginSeconds { get; set; } = 60;
 
+        /// <summary>空檔填補：等待的候選有天氣限定任務時，用天氣預報的開始時間（扣寬限）當截止；false＝有天氣限定就不填空（原本的守門）。預設開。</summary>
+        public bool ProvisionalGapFillUseWeatherForecast { get; set; } = true;
+
         // 標準任務的階級挑選順序（使用者可以拖曳調整，例如想先刷低階把任務數衝上去）。
         // ⚠️ 讀取端一定要補上這裡缺少的階級，否則舊設定檔或手動編輯少了某一階，
         //    那一階的任務會永遠不被挑到 —— 靜默失效。見 Task_FindMission.RankOrder。

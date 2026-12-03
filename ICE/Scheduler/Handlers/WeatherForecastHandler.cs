@@ -51,6 +51,14 @@ namespace ICE.Scheduler.Handlers
             return currWeather.RowId;
         }
 
+        /// <summary>目前的實際天氣與這一期排定的天氣；緊急警報中兩者不同。不在宇宙區域或天氣函式沒解出＝null。只在框架執行緒呼叫。</summary>
+        internal static unsafe (uint Current, uint Scheduled)? CurrentAndScheduledWeather()
+        {
+            if (!PlayerHelper.IsInCosmicZone() || WeatherFunctionsMissing()) return null;
+            WeatherManager* wm = WeatherManager.Instance();
+            return (wm->GetCurrentWeather(), wm->GetWeatherForDaytime(Svc.ClientState.TerritoryType, 0));
+        }
+
         internal static unsafe (string, uint, string, uint, string) GetNextWeather()
         {
             if (!PlayerHelper.IsInCosmicZone()) return default;

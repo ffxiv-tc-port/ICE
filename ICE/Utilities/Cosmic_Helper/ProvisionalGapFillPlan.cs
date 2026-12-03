@@ -81,8 +81,14 @@ internal static class ProvisionalGapFillPlan
 
     internal static double? Estimate(Candidate c) => Estimate(c, out _);
 
-    /// <summary>這次等待能不能拿來填空；能＝null。只接受全部候選都由艾奧傑亞時間決定開放的等待。</summary>
-    internal static string? GapBlocker(ProvisionalWindowPlan.Decision decision)
+    /// <summary>天氣候選的截止＝預報開始 − 這麼多秒（本機時鐘與伺服器的差、任務板刷新的時間差）。</summary>
+    internal const double WeatherForecastSlackSeconds = 60;
+
+    /// <summary>這次等待能不能拿來填空；能＝null。</summary>
+    /// <param name="useWeatherForecast">false＝只接受全部候選都由艾奧傑亞時間決定開放的等待（有天氣限定就不填空）。</param>
+    /// <param name="weatherOverride">目前天氣被緊急警報蓋過的說明；非 null 時天氣候選照舊擋（警報一結束排定的天氣就回來，任務可能比預報早出現）。</param>
+    /// <remarks>預報算不出來的天氣候選不會走到這裡：<see cref="ProvisionalWindowPlan.Plan"/> 已把整個決策判成定期重查。</remarks>
+    internal static string? GapBlocker(ProvisionalWindowPlan.Decision decision, bool useWeatherForecast = false, string? weatherOverride = null)
     {
         if (decision.Kind != ProvisionalWindowPlan.DecisionKind.Wait || decision.Next is not { } next)
             return "沒有預測到開放時間";
@@ -90,10 +96,40 @@ internal static class ProvisionalGapFillPlan
             return "剛開放";
         foreach (var o in decision.Openings)
         {
-            if (o.Kind != ProvisionalWindowPlan.OpeningKind.Time)
+            if (o.Kind == ProvisionalWindowPlan.OpeningKind.Time)
+                continue;
+            if (!useWeatherForecast)
                 return $"候選裡有天氣限定的 [{o.CandidateId}]，天氣預報不拿來當截止時間";
+            if (weatherOverride != null)
+                return $"候選裡有天氣限定的 [{o.CandidateId}]，但{weatherOverride}，預報的開始時間不可靠";
         }
         return null;
+    }
+
+    /// <param name="SecondsUntil">離截止的秒數（已扣天氣預報寬限，不小於 0）。</param>
+    /// <param name="Source">決定截止的那個開放。</param>
+    /// <param name="WeatherCount">候選裡用天氣預報估開放的個數。</param>
+    internal readonly record struct Deadline(double SecondsUntil, ProvisionalWindowPlan.Opening Source, int WeatherCount);
+
+    /// <summary>填空的截止＝所有候選最早的開放；天氣候選用預報開始時間再扣 <see cref="WeatherForecastSlackSeconds"/>。</summary>
+    /// <remarks>呼叫前 <see cref="GapBlocker"/> 要已經放行（決策是 Wait、有 Next）。</remarks>
+    internal static Deadline GapDeadline(ProvisionalWindowPlan.Decision decision)
+    {
+        static double Cut(ProvisionalWindowPlan.Opening o)
+            => o.Kind == ProvisionalWindowPlan.OpeningKind.Weather ? o.SecondsUntil - WeatherForecastSlackSeconds : o.SecondsUntil;
+
+        var best = decision.Next!.Value;
+        var bestCut = Cut(best);
+        var weather = 0;
+        foreach (var o in decision.Openings)
+        {
+            if (o.Kind == ProvisionalWindowPlan.OpeningKind.Weather)
+                weather++;
+            var c = Cut(o);
+            if (c < bestCut)
+                (best, bestCut) = (o, c);
+        }
+        return new(Math.Max(0, bestCut), best, weather);
     }
 
     internal static double Budget(double secondsUntilOpening, int marginSeconds, bool prepositionAfter, bool switchJob)

@@ -713,7 +713,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 "Estimate = the longest of that mission's last 10 turn-ins (needs at least 3); with fewer turn-ins, the mission's own time limit. Gathering/fishing adds travel. " +
                                 "It must fit in the time left minus the safety margin, 30 s of fixed overhead, and 150 s to ride to the fishing spot when that option applies.\n" +
                                 "It may switch job once per wait (job priority order), counting 15 s for the switch.\n" +
-                                "A mission once taken is always finished. No filling when a checked mission is weather-limited or its opening can't be predicted.\n" +
+                                "A mission once taken is always finished. No filling when a checked mission's opening can't be predicted, or when it is weather-limited and the weather forecast option below is off.\n" +
                                 "Off: just wait.").Loc());
             if (!gapFill)
                 return;
@@ -726,6 +726,17 @@ namespace ICE.Ui.MainUi.ModeSelect
                 C.ProvisionalGapFillMarginSeconds = ProvisionalGapFillPlan.ClampMargin(margin);
                 C.Save();
             }
+
+            bool useForecast = C.ProvisionalGapFillUseWeatherForecast;
+            if (ImGui.Checkbox("Use the weather forecast for weather-limited missions".Loc() + "###ICEProvisionalGapFillWeather", ref useForecast))
+            {
+                C.ProvisionalGapFillUseWeatherForecast = useForecast;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(("When a mission being waited for is weather-limited, the wait can still be filled: the deadline is when the forecast says that weather starts, " +
+                                "minus 60 s of slack, and the filler must finish before it (safety margin included). No filling if that weather is not in the forecast, or while a red alert is overriding the weather.\n" +
+                                "Risk: if the forecast or the mission board is off, the weather-limited mission may be taken a little late.\n" +
+                                "Off: no filling while a weather-limited mission is being waited for.").Loc());
         }
 
         /// <summary>「只刷未金星」的子選項：連續沒金星就排到最後。</summary>
