@@ -28,6 +28,9 @@ internal static class ProvisionalGoldPlan
     /// 拿掉「建設階段還沒到、遊戲不會派」的任務，原順序不變；被拿掉的依序加進 <paramref name="locked"/>。
     /// 要在 <see cref="Build"/> 之前做：拿掉的任務不算待做，也不會讓它的已金星前置被保留。
     /// </summary>
+    /// <summary>建設階段推論說還沒到、而且任務板上沒列出才排除：任務板是真值，推論只決定板上沒有的要不要等。</summary>
+    internal static bool ExcludeForStage(bool inferredLocked, bool listedOnBoard) => inferredLocked && !listedOnBoard;
+
     /// <param name="isLocked">只對「確定還沒開放」回 true；判不出來要回 false。</param>
     internal static List<uint> WithoutLocked(IReadOnlyList<uint> candidates, Func<uint, bool> isLocked, List<uint> locked)
     {

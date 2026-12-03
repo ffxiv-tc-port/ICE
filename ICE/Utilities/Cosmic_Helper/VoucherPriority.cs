@@ -57,6 +57,18 @@ internal static class VoucherPriority
         return result;
     }
 
+    /// <summary>給票據的任務這一輪為什麼不在候選裡（候選裡一個給票據的都沒有時，說明給使用者看）。</summary>
+    internal enum Absence : byte { InPool, StageLocked, Unchecked, Golded, Other }
+
+    /// <param name="stageLocked">建設階段推論還沒到、而且任務板上沒列出。</param>
+    /// <param name="golded">只在 <paramref name="onlyUngolded"/> 時才算原因；沒勾選的優先算成沒勾選。</param>
+    internal static Absence Classify(bool inPool, bool stageLocked, bool isChecked, bool golded, bool onlyUngolded)
+        => inPool ? Absence.InPool
+         : stageLocked ? Absence.StageLocked
+         : !isChecked ? Absence.Unchecked
+         : onlyUngolded && golded ? Absence.Golded
+         : Absence.Other;
+
     /// <summary>票據優先讓挑到的第一個變了（原本挑 <paramref name="before"/>，現在挑 <paramref name="after"/>）。</summary>
     internal static bool ChangedPick(uint before, uint after, Func<uint, uint> vouchers)
         => before != 0 && after != 0 && before != after && vouchers(after) > vouchers(before);

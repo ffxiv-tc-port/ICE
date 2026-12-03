@@ -1264,8 +1264,7 @@ namespace ICE.Scheduler.Tasks
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var listAddon) && listAddon.IsAddonReady)
                 listedNow = listAddon.StellerMissions.Select(m => m.MissionId).ToHashSet();
             var lockedIds = new List<uint>();
-            ordered = ProvisionalGoldPlan.WithoutLocked(ordered,
-                id => listedNow?.Contains(id) != true && MissionStage.Check(id).State == MissionStage.State.Locked, lockedIds);
+            ordered = ProvisionalGoldPlan.WithoutLocked(ordered, id => IsStageLockedOffBoard(id, listedNow), lockedIds);
             ReportLockedProvisional(lockedIds);
 
             if (ordered.Count == 0 && lockedIds.Count > 0 && !C.ProvisionalOnlyUngolded)
@@ -1304,6 +1303,7 @@ namespace ICE.Scheduler.Tasks
                 if (plan.DemotedFrom < plan.Order.Count)
                     demotedTail = plan.Order.Skip(plan.DemotedFrom).ToHashSet();
             }
+            ReportVoucherAbsence(ordered, listedNow, C.ProvisionalOnlyUngolded);
 
             if (GenericHelpers.TryGetAddonMaster<WKSMission>("WKSMission", out var x) && x.IsAddonReady)
             {

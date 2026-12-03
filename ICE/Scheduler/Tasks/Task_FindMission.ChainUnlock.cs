@@ -55,7 +55,7 @@ namespace ICE.Scheduler.Tasks
                 return "ICE 跑不動";
             if (C.MissionConfig.TryGetValue(missionId, out var config) && config.ManualMode)
                 return "設成手動模式";
-            if (listedNow?.Contains(missionId) != true && MissionStage.Check(missionId).State == MissionStage.State.Locked)
+            if (IsStageLockedOffBoard(missionId, listedNow))
                 return "建設階段還沒到";
             return null;
         }

@@ -101,6 +101,20 @@ internal static class MissionStage
         }
     }
 
+    /// <summary>log 用：「法恩娜第 18 階「…」（DevGrade 123）」；0＝讀不到。</summary>
+    internal static string DescribeRow(uint row)
+    {
+        if (row == 0)
+            return "（讀不到）";
+        var g = Grade(row);
+        var planet = g.Planet switch { 2 => "渴望灣", 3 => "法恩娜", 0 => "?", _ => $"星球 {g.Planet}" };
+        return $"{planet}第 {g.Stage} 階「{g.Name}」（DevGrade {row}）";
+    }
+
+    /// <summary><c>WKSMissionUnit.WKSFunction</c> 欄（不是這裡推論用的 Unknown0 那條）；只給診斷 log 對照。</summary>
+    internal static uint UnitFunctionColumn(uint missionId)
+        => Svc.Data.GetExcelSheet<WKSMissionUnit>().TryGetRow(missionId, out var unit) ? unit.WKSFunction.RowId : 0;
+
     private static unsafe uint LiveRow()
     {
         // 位址解不出來時 Instance() 會擲例外；槽位在宇宙探索區外是 null。
