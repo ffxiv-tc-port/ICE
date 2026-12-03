@@ -640,6 +640,8 @@ namespace ICE.Config
         public bool DisablePathfindingToRedAlert { get; set; } = false;
         /// <summary>緊急任務結束後先回基地再接下一個任務。舊設定檔缺這個鍵時讀回預設值 true。</summary>
         public bool ReturnToBaseAfterCritical { get; set; } = true;
+        /// <summary>前往下一個採集／釣魚任務前，預測先用宇宙返回回基地比直飛快才先回基地（Task_HubShortcut）。預設關。</summary>
+        public bool TravelViaHubWhenFaster { get; set; } = false;
         public bool ShowDebugGatherInfo { get; set; } = false;
 
         /// <summary>

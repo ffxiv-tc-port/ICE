@@ -147,11 +147,15 @@ namespace ICE.Scheduler.Tasks
                         if (Player.DistanceTo(node.Position) < 5)
                         {
                             IceLogging.Debug("We're close to a gathering node. So continuing on.");
+                            Task_HubShortcut.NoteArrived(missionId);
                             return true;
                         }
                     }
                 }
-                
+
+                if (Task_HubShortcut.Hold(missionId, closestNode))
+                    return false;
+
                 if (!Task_NavmeshMove.NavToDestination(closestNode))
                 {
                     return false;
@@ -259,6 +263,7 @@ namespace ICE.Scheduler.Tasks
                             IceLogging.Info("We're currently at a fishing spot! Continuing onto facing position -> grabbing the mission");
                             if (prepositionedMission == missionId)
                                 IceLogging.Info($"限定任務：開放時已在任務 {missionId} 的釣點，直接接任務。", "[FindMission: 釣點]");
+                            Task_HubShortcut.NoteArrived(missionId);
                             ResetNavigationSelection();
                             return true;
                         }
@@ -269,6 +274,10 @@ namespace ICE.Scheduler.Tasks
                 {
                     if (EzThrottler.Throttle("Setting destination"))
                         SelectFishingHole(missionId, fishingHole);
+                }
+                else if (Task_HubShortcut.Hold(missionId, fishingHoleLoc))
+                {
+                    return false;
                 }
                 else if (!Task_NavmeshMove.NavToDestination(fishingHoleLoc))
                 {
@@ -284,6 +293,7 @@ namespace ICE.Scheduler.Tasks
                     IceLogging.Info($"任務 {missionId}：已抵達選定的釣點 {fishingHoleLoc}，接著領任務。", "[FindMission: 釣點]");
                     if (prepositionedMission == missionId)
                         IceLogging.Info($"限定任務：開放時已在前往任務 {missionId} 的釣點（等待中先選好的同一點），沒有重騎。", "[FindMission: 釣點]");
+                    Task_HubShortcut.NoteArrived(missionId);
                     ResetNavigationSelection();
                     return true;
                 }

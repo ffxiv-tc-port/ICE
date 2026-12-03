@@ -26,6 +26,7 @@ namespace ICE.Scheduler
             Task_CriticalReturn.Reset();
             // 上一輪選的釣點（可能屬於中途停掉的那個任務）不帶進這一輪。
             Task_FindMission.ResetNavigationSelection();
+            Task_HubShortcut.Reset();
             Task_FindMission.ResetProvisionalWait();
             // 重新開始＝使用者可能已經補齊領取條件，被拒絕過的任務再給一次機會。
             Task_FindMission.ResetRefusals();

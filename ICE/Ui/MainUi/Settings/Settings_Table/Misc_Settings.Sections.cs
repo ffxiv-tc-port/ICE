@@ -83,6 +83,21 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 ImGuiEx.HelpMarker(returnAfterCriticalHelp);
             }
+
+            var viaHubLabel = "Return to base first when it is faster".Loc();
+            var viaHubHelp = ("Before flying to the next gathering or fishing mission, ICE compares flying there directly with using Duty Action I to return to base and flying from there. It returns first only when the direct flight is predicted to take more than 1.2 times as long.\n" +
+                              "Always flies directly when already mounted or moving, already at base, during a mecha event, or in a zone without a known base. Each return adds one teleport screen.\n" +
+                              "If the return fails or does not reach base within 30 seconds, ICE flies directly and says so in chat. Each choice and the arrival time are written to the log.").Loc();
+            if (SettingsSearch.Row(viaHubLabel, viaHubHelp))
+            {
+                bool viaHub = C.TravelViaHubWhenFaster;
+                if (ImGui.Checkbox(viaHubLabel + "###ICETravelViaHubWhenFaster", ref viaHub))
+                {
+                    C.TravelViaHubWhenFaster = viaHub;
+                    C.Save();
+                }
+                ImGuiEx.HelpMarker(viaHubHelp);
+            }
         }
 
         private static void RepairSettings()
