@@ -453,6 +453,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 {
                     DrawProvisionalGoldRow();
                     global::ICE.Ui.SettingTabs.Priority_Settings.DrawVoucherPriority("Provisional");
+                    global::ICE.Ui.SettingTabs.Priority_Settings.DrawVoucherFill();
                     DrawProvisionalPrepositionRow();
                     DrawProvisionalGapFillRow();
                 }

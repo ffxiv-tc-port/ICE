@@ -54,6 +54,26 @@ namespace ICE.Ui.SettingTabs
                 "Off: unchanged.").Loc());
         }
 
+        /// <summary>限定任務模式的「票據補位」子選項；票據優先關著時不畫（補位跟著它停用）。</summary>
+        internal static void DrawVoucherFill()
+        {
+            if (!C.PrioritizeVoucherMissions)
+                return;
+            using var indent = ImRaii.PushIndent();
+            var fill = C.ProvisionalVoucherFill;
+            if (ImGui.Checkbox("When no checked un-golded mission can be taken, take open voucher missions".Loc() + "###ICEProvisionalVoucherFill", ref fill))
+            {
+                C.ProvisionalVoucherFill = fill;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(
+                ("Checked missions without a gold star always come first. When none of them can be taken this round, Provisional Grind takes the open mission on the board that gives the most Phaenna Exploration Vouchers, checked or not, gold or not.\n" +
+                "When the next checked mission's opening can be predicted, only gap filling does this, and only with a mission that finishes before the opening (gap filling must be on).\n" +
+                "When nothing can be predicted, when only critical missions or sequential missions waiting for an earlier step are left, or when every checked mission is gold or not offered yet, it takes one right away instead of waiting or stopping.\n" +
+                "Skipped: missions set to manual, missions ICE cannot run, missions the game refused, and other jobs without a usable gearset. Same vouchers: the current job first.\n" +
+                "Off: unchanged - wait, or stop when every checked mission is gold.").Loc());
+        }
+
         /// <summary>「距離優先」開關與宇宙工具經驗模式的分數容差；挑選規則分節與宇宙工具經驗設定欄共用（控制項 id 各自帶後綴）。</summary>
         internal static void DrawPickNearbyMission(string idSuffix)
         {

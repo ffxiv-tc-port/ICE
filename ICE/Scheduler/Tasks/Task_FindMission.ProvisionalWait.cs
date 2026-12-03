@@ -150,6 +150,8 @@ namespace ICE.Scheduler.Tasks
             switch (decision.Kind)
             {
                 case Plan.DecisionKind.Periodic:
+                    if (TryVoucherFill(VoucherPriority.RoundOutcome.Unpredictable))
+                        return;
                     provisionalPeriodicAt = Environment.TickCount64;
                     provisionalPeriodicUnknown = decision.Unknown;
                     if (provisionalAnnouncedKind != "periodic")

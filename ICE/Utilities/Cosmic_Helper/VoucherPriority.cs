@@ -69,6 +69,51 @@ internal static class VoucherPriority
          : onlyUngolded && golded ? Absence.Golded
          : Absence.Other;
 
+    /// <param name="JobUsable">目前職業做得了，或有可直接換過去的套裝。</param>
+    /// <param name="SameJob">不用換職業。</param>
+    /// <param name="JobRank">要換的職業在職業優先度裡的位置；目前職業給 0。</param>
+    /// <param name="Demoted">本場連續沒金星而降級（排在票據之前判，免得一直重挑做不好的）。</param>
+    /// <param name="Skipped">手動模式、ICE 跑不動、被遊戲拒絕暫停中：一律不接。</param>
+    internal readonly record struct FillRow(uint Id, uint Vouchers, bool JobUsable, bool SameJob, int JobRank, bool Demoted, int BoardOrder,
+                                            bool Skipped = false);
+
+    /// <summary>限定任務模式這一輪的結局（沒接到勾選任務之後）。</summary>
+    internal enum RoundOutcome { Picked, Wait, Retry, Unpredictable, CriticalOnly, UnlockOnly, NothingChecked, AllLocked }
+
+    /// <summary>
+    /// 要不要直接票據補位：接到勾選任務、預測得到開放（交給空檔填補在時限內挑）、剛開放等任務板刷新，都不補；
+    /// 其餘（預測不到、只剩緊急／前段、勾選的全金星或都沒開放）才補。
+    /// </summary>
+    internal static bool FillNow(RoundOutcome outcome, bool voucherPriority, bool fillOn)
+        => voucherPriority && fillOn && outcome is RoundOutcome.Unpredictable or RoundOutcome.CriticalOnly or RoundOutcome.UnlockOnly
+                                                   or RoundOutcome.NothingChecked or RoundOutcome.AllLocked;
+
+    /// <summary>
+    /// 限定任務模式的票據補位：任務板上給票據、職業做得了的，照 (沒降級, 票據多, 不用換職業, 職業優先度, 任務板順序) 挑第一個；沒有＝null。
+    /// 不看勾選與金星（補位本來就是勾選的都沒得做時才用）。
+    /// </summary>
+    internal static FillRow? ChooseFill(IEnumerable<FillRow> rows)
+    {
+        FillRow? best = null;
+        foreach (var r in rows)
+        {
+            if (r.Vouchers == 0 || !r.JobUsable || r.Skipped)
+                continue;
+            if (best is not { } b || FillBefore(r, b))
+                best = r;
+        }
+        return best;
+    }
+
+    private static bool FillBefore(FillRow a, FillRow b)
+    {
+        if (a.Demoted != b.Demoted) return !a.Demoted;
+        if (a.Vouchers != b.Vouchers) return a.Vouchers > b.Vouchers;
+        if (a.SameJob != b.SameJob) return a.SameJob;
+        if (a.JobRank != b.JobRank) return a.JobRank < b.JobRank;
+        return a.BoardOrder < b.BoardOrder;
+    }
+
     /// <summary>票據優先讓挑到的第一個變了（原本挑 <paramref name="before"/>，現在挑 <paramref name="after"/>）。</summary>
     internal static bool ChangedPick(uint before, uint after, Func<uint, uint> vouchers)
         => before != 0 && after != 0 && before != after && vouchers(after) > vouchers(before);

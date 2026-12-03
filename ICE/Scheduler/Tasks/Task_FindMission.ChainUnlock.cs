@@ -151,8 +151,11 @@ namespace ICE.Scheduler.Tasks
             }
 
             IceLogging.Debug($"限定任務：一般分頁上沒有要做的鏈首（{string.Join("、", heads.Select(id => $"[{id}]"))}），照常決定等待。", UnlockTag);
+            // 切回限定分頁要等幾幀，之後的票據補位才讀得到限定分頁的列。
             x.ProvisionalMissions();
-            DecideProvisionalWait(waitable, notWaitable, criticalPending, tierOf);
+            P.TaskManager.InsertMulti(
+                new(() => FrameDelay(16), "Delaying 16 frames for the provisional tab"),
+                new(() => { DecideProvisionalWait(waitable, notWaitable, criticalPending, tierOf); return true; }, "Deciding the provisional wait"));
             return true;
         }
 
@@ -161,11 +164,15 @@ namespace ICE.Scheduler.Tasks
         {
             if (waitable.Count == 0 && criticalPending > 0)
             {
+                if (TryVoucherFill(VoucherPriority.RoundOutcome.CriticalOnly))
+                    return;
                 WaitForCriticalAlertOnly(criticalPending);
                 return;
             }
             if (waitable.Count == 0 && notWaitable > 0)
             {
+                if (TryVoucherFill(VoucherPriority.RoundOutcome.UnlockOnly))
+                    return;
                 WaitForUnlockOnly(notWaitable);
                 return;
             }

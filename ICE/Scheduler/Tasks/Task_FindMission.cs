@@ -1269,6 +1269,8 @@ namespace ICE.Scheduler.Tasks
 
             if (ordered.Count == 0 && lockedIds.Count > 0 && !C.ProvisionalOnlyUngolded)
             {
+                if (TryVoucherFill(VoucherPriority.RoundOutcome.AllLocked))
+                    return true;
                 StopProvisionalAllLocked(lockedIds.Count);
                 return true;
             }
@@ -1290,6 +1292,8 @@ namespace ICE.Scheduler.Tasks
 
                 if (plan.NothingLeft)
                 {
+                    if (TryVoucherFill(VoucherPriority.RoundOutcome.NothingChecked))
+                        return true;
                     StopProvisionalGoldGrind(checkedHere, checkedOtherZone, checkedUnsupported.Count, goldState, lockedIds.Count);
                     return true;
                 }
@@ -1324,20 +1328,8 @@ namespace ICE.Scheduler.Tasks
                     if (mission != null)
                     {
                         NoteVoucherPick("限定任務模式", onBoard[0], id);
-                        mission.Select();
-                        // 這條路徑沒走 InsertGrabMission，所以要自己標記目標任務。
-                        TargetMissionId = id;
-                        grabTimeout.Reset();
-                        ProvisionalMissionTaken();
-                        CollectableUnlock.WarnIfMissing(id);
-                        P.TaskManager.InsertMulti
-                        (
-                            new(() => ChangeJob(id), "Changing job if necessary"),
-                            new(() => Navmesh_MoveToMission(id), "Checking if movement is necessary", Utils.TaskConfig),
-                            new(() => FrameDelay(8), "Waiting 8 frames before next action"),
-                            new(() => GrabMission(id), "Selecting mission for grabbing"),
-                            new(() => FrameDelay(16), "Giving time before you kick in the mission")
-                        );
+                        lastFillChatKey = string.Empty;
+                        TakeProvisional(mission);
                         return true;
                     }
                 }

@@ -50,6 +50,10 @@ namespace ICE.Config
         // 不跨分頁（緊急分頁、一般分頁的階級順序照舊），也不把降級的（多次沒金星、金星率不足）拉回前面。
         public bool PrioritizeVoucherMissions { get; set; } = true;
 
+        // 限定任務模式：勾選、沒金星的都沒得做時（含勾選的全金星），改接任務板上已開放的票據任務（不限勾選與金星）。
+        // 使用者裁「金星優先、票據補位」並要求預設開；只在 PrioritizeVoucherMissions 開著時生效。
+        public bool ProvisionalVoucherFill { get; set; } = true;
+
         // 同一階級之內改用「表格設定 → 排序方式」的順序來挑任務（預設關閉＝維持遊戲清單順序）。
         // 與 PrioritizeUngoldedMissions 可以並用：先套表格排序，再把未金星的穩定排到前面。
         public bool UseTableSortForMissionOrder { get; set; } = false;
