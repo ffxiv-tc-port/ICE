@@ -29,7 +29,7 @@ internal static class MechaObjectNames
     /// 這是 <see cref="WKSMechaEventObjectGroup"/> 的解參考表：群組表的值是**這張表的列號**，
     /// 不是 DataId，所以要先有這一份才查得動群組。
     /// </summary>
-    private static Dictionary<uint, (uint BaseId, uint Type)>? objectRows;
+    private static Dictionary<uint, (uint BaseId, uint Type, uint Layout, uint Kind2)>? objectRows;
 
     /// <summary>共用的空集合。資料表還沒準備好時回這一份，**不快取**，下一幀會再試。</summary>
     private static readonly HashSet<uint> EmptyIds = [];
@@ -428,6 +428,109 @@ internal static class MechaObjectNames
         }
     }
 
+    private static uint axisRowId;
+    private static HashSet<uint>? axisPersonalIds;
+    private static string axisDescription = "";
+
+    /// <summary>
+    /// 這一場事件裡「物件列軸」判為協助員個人目標的 <c>DataId</c>：只出現在協助員群組，
+    /// 且每一筆物件列都是 layout=0、Unknown2=3、種類欄 4。資料表讀不到回空集合（＝不打）。
+    /// </summary>
+    public static IReadOnlySet<uint> PersonalAxisIds(uint dataRowId)
+    {
+        EnsureAxis(dataRowId);
+        return axisRowId == dataRowId ? axisPersonalIds ?? EmptyIds : EmptyIds;
+    }
+
+    /// <summary>診斷用：這一場每個 <c>DataId</c> 的物件列摘要（群組、layout、Unknown2、種類欄、物件列軸結論）。</summary>
+    public static string DescribeObjectRows(uint dataRowId)
+    {
+        EnsureAxis(dataRowId);
+        return axisRowId == dataRowId && axisPersonalIds != null ? axisDescription : "?";
+    }
+
+    private static void EnsureAxis(uint dataRowId)
+    {
+        if (axisPersonalIds != null && axisRowId == dataRowId)
+            return;
+        if (dataRowId == 0)
+            return;
+
+        EnsureBuilt();
+        if (objectRows == null)
+            return;   // 資料表還沒好：不快取，下次再試
+
+        var agg = new SortedDictionary<uint, AxisAgg>();
+        try
+        {
+            var eventRow = Svc.Data.GetExcelSheet<WKSMechaEventData>()?.GetRowOrDefault(dataRowId);
+            var groupSheet = Svc.Data.GetSubrowExcelSheet<WKSMechaEventObjectGroup>();
+            if (eventRow == null || groupSheet == null)
+                return;
+
+            Collect((uint)eventRow.Value.Unknown18, support: true);
+            Collect((uint)eventRow.Value.Unknown19, support: false);
+            Collect((uint)eventRow.Value.Unknown20, support: false);
+
+            void Collect(uint groupId, bool support)
+            {
+                if (groupId == 0 || groupSheet.GetRowOrDefault(groupId) is not { } subrows)
+                    return;
+                foreach (var sub in subrows)
+                {
+                    if (!objectRows.TryGetValue((uint)sub.Unknown0, out var e))
+                        continue;
+                    if (!agg.TryGetValue(e.BaseId, out var a))
+                        agg[e.BaseId] = a = new AxisAgg();
+                    a.Support |= support;
+                    a.Pilot |= !support;
+                    a.Rows++;
+                    if (e.Layout != 0)
+                        a.NonZeroLayouts++;
+                    a.Kind2.Add(e.Kind2);
+                    a.Types.Add(e.Type);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (EzThrottler.Throttle("MechaPersonalAxisFailed", 60_000))
+                IceLogging.Info($"讀機甲事件物件列失敗，自動施放這一場判不出個人目標（不會施放）：{ex.Message}", "[MechaOps]");
+            return;
+        }
+
+        var ids = new HashSet<uint>();
+        var parts = new List<string>();
+        foreach (var (baseId, a) in agg)
+        {
+            var personal = a.Support && !a.Pilot && a.NonZeroLayouts == 0
+                && a.Kind2.Count == 1 && a.Kind2.Contains(PersonalKind2)
+                && a.Types.Count == 1 && a.Types.Contains(GroundSupportObjectType);
+            if (personal)
+                ids.Add(baseId);
+            parts.Add($"{baseId}[grp={(a.Support ? a.Pilot ? "both" : "support" : "pilot")},rows={a.Rows}"
+                + $",layoutNonZero={a.NonZeroLayouts},u2={string.Join("/", a.Kind2.Order())}"
+                + $",type={string.Join("/", a.Types.Order())},axis={(personal ? "personal" : "-")}]");
+        }
+
+        axisRowId = dataRowId;
+        axisPersonalIds = ids;
+        axisDescription = parts.Count == 0 ? "（這一場的群組表沒有物件列）" : string.Join(",", parts);
+    }
+
+    /// <summary><c>WKSMechaEventObject.Unknown2</c>：協助員個人目標列的值（7.2／7.3 四個個人目標都是 3）。</summary>
+    private const uint PersonalKind2 = 3;
+
+    private sealed class AxisAgg
+    {
+        public bool Support;
+        public bool Pilot;
+        public int Rows;
+        public int NonZeroLayouts;
+        public readonly HashSet<uint> Kind2 = [];
+        public readonly HashSet<uint> Types = [];
+    }
+
     /// <summary>
     /// 佈局實例 id → 物件 <c>DataId</c>。
     /// ⚠️ <b>只給診斷用，不參與任何顯示判斷</b>：這裡假設
@@ -461,7 +564,7 @@ internal static class MechaObjectNames
 
         HashSet<uint> ids;
         Dictionary<uint, uint> map;
-        Dictionary<uint, (uint BaseId, uint Type)> rowsById;
+        Dictionary<uint, (uint BaseId, uint Type, uint Layout, uint Kind2)> rowsById;
 
         try
         {
@@ -493,7 +596,7 @@ internal static class MechaObjectNames
                 //    被排除在白名單外的話它拿不到 <c>Likely</c> 分級，會掉進 <c>MechaOpsMonitor.IsKnownNoise</c>（無名＋不可選取）被靜默濾掉。
                 //    所以那一欄只能拿來建佈局對照，<b>不能拿來當「這個 DataId 算不算目標」的判準</b>。
                 ids.Add(baseId);
-                rowsById[row.RowId] = (baseId, (uint)row.Unknown3);
+                rowsById[row.RowId] = (baseId, (uint)row.Unknown3, row.Unknown0, (uint)row.Unknown2);
 
                 // 佈局對照仍然只收得到實例 id 的那些（純診斷用，見 LayoutToBaseId）。
                 var layoutId = row.Unknown0;

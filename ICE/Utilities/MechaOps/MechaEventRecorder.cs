@@ -137,6 +137,7 @@ internal static class MechaEventRecorder
     {
         public ulong ObjectId;
         public uint BaseId;
+        public uint EntityId;
         public ObjectKind Kind;
         public string Name = "";
         public Vector3 FirstPos;
@@ -197,7 +198,10 @@ internal static class MechaEventRecorder
         bool Targetable,
         float Distance,
         int Hp,
-        int MaxHp);
+        int MaxHp,
+        uint EntityId,
+        byte IdType,
+        bool Mounted);
 
     // ────────────────────────────────────────────────────────────────────
     //  進入點
@@ -324,6 +328,11 @@ internal static class MechaEventRecorder
         sessionMaxReach = 0f;
         sessionMaxReachAction = 0;
         tracks.Clear();
+        instances.Clear();
+        instanceVanishCount = 0;
+        instanceLeftRangeCount = 0;
+        lastCastTick = 0;
+        lastObjRowsEvRow = 0;
         interactions.Clear();
         lastRecast.Clear();
         iceInitiated.Clear();
@@ -363,7 +372,18 @@ internal static class MechaEventRecorder
             //    下一輪拿 log 訂參數時，這一欄是唯一能分出
             //    「我們預測的形狀不準」與「使用者自己把滑桿拉過」的東西。
             + $";shapeOverrides={DescribeShapeOverrides()}");
+
+        if (rowId != 0)
+        {
+            lastObjRowsEvRow = rowId;
+            EmitObjectRows(rowId);
+        }
     }
+
+    /// <summary>這一場每個 DataId 的物件列（layout／Unknown2／種類欄）。evRow 換了會再印一次。</summary>
+    private static void EmitObjectRows(uint rowId)
+        => EmitRing($"START-OBJROWS;evRow={rowId};axisPersonal=[{string.Join(",", MechaObjectNames.PersonalAxisIds(rowId).Order())}]"
+            + $";rows={MechaObjectNames.DescribeObjectRows(rowId)}");
 
     /// <summary>
     /// 一個技能<b>這一刻真的會拿去畫</b>的主要維度（矩形長度／扇形距離／圓半徑）。
@@ -419,7 +439,8 @@ internal static class MechaEventRecorder
         EmitRing(
             $"END;t={DateTime.Now:yyyy-MM-dd HH:mm:ss};reason={reason};duration={seconds:F1}s"
             + $";snapshots={snapshotSeq};casts={castCount};vanished={vanishCount}"
-            + $";tracked={tracks.Count};interactions={interactionCount}");
+            + $";tracked={tracks.Count};interactions={interactionCount}"
+            + $";instVanished={instanceVanishCount};instLeftRange={instanceLeftRangeCount};instLive={instances.Count}");
 
         EmitSummary();
     }
@@ -646,6 +667,23 @@ internal static class MechaEventRecorder
         }
     }
 
+    /// <summary>ActionId → ICE 自動施放最後一次送出的時刻。只給 CAST 的 <c>src</c> 欄用。</summary>
+    private static readonly Dictionary<uint, long> autoCastIssued = [];
+
+    /// <summary>冷卻跳起來之前這段時間內 ICE 送過同一招＝<c>src=auto</c>（施放偵測的解析度是 250ms）。</summary>
+    private const long AutoCastAttributionMs = 1500;
+
+    /// <summary>
+    /// ICE 自動施放成功送出一招時呼叫，讓錄製把那一次 CAST 標成 <c>src=auto</c>。
+    /// 只在 Framework 執行緒呼叫；錄製沒開也照記（成本是一次字典寫入）。
+    /// </summary>
+    public static void NoteAutoCast(uint actionId) => autoCastIssued[actionId] = Environment.TickCount64;
+
+    private static string CastSource(uint actionId)
+        => autoCastIssued.TryGetValue(actionId, out var tick) && Environment.TickCount64 - tick <= AutoCastAttributionMs
+            ? "auto"
+            : "manual";
+
     /// <summary>這個 id 是不是 ICE 剛剛（3 秒內）指定的。</summary>
     private static string ConsumeIceSource(ulong id)
     {
@@ -698,6 +736,7 @@ internal static class MechaEventRecorder
                 continue;
 
             castCount++;
+            lastCastTick = Environment.TickCount64;
             EmitCast(c, prev);
         }
     }
@@ -717,7 +756,7 @@ internal static class MechaEventRecorder
         var d = MechaOpsMonitor.EventDetail;
 
         EmitRing(
-            $"CAST;{TimeFields()};action={c.ActionId};name={Sanitize(c.Name)}"
+            $"CAST;{TimeFields()};action={c.ActionId};src={CastSource(c.ActionId)};name={Sanitize(c.Name)}"
             + $";recastPrev={prevRemaining:F1};recastNow={c.RecastRemaining:F1};recastTotal={c.RecastTotal:F1}"
             + $";origin={Fmt(origin)};rot={rotation:F3};casterHitbox={casterHitbox:F2}"
             + $";{ShapeFields(c)}"
@@ -816,6 +855,14 @@ internal static class MechaEventRecorder
 
         // ---- 追蹤更新 ＋ 消失偵測 ----
         UpdateTracks(sweep, iceTargets, progDelta, persDelta);
+        UpdateInstances(sweep, origin, progDelta, persDelta);
+
+        var evRowNow = d?.DataRowId ?? 0u;
+        if (evRowNow != 0 && evRowNow != lastObjRowsEvRow)
+        {
+            lastObjRowsEvRow = evRowNow;
+            EmitObjectRows(evRowNow);
+        }
 
         // ---- 預測側：ICE 的判定 vs 純幾何 ----
         var predictedNow = new HashSet<ulong>();
@@ -941,6 +988,8 @@ internal static class MechaEventRecorder
                 maxHp = (int)bc.MaxHp;
             }
 
+            var mounted = kind == ObjectKind.Player && obj is ICharacter ch && ch.CurrentMount != null;
+
             result.Add(new SweepEntry(
                 id,
                 // 📌 身分比對一律用 BaseId：Dalamud 已把 DataId 標成 [Obsolete]，兩者同值。
@@ -952,7 +1001,10 @@ internal static class MechaEventRecorder
                 obj.IsTargetable,
                 MathF.Sqrt(distSq),
                 hp,
-                maxHp));
+                maxHp,
+                obj.EntityId,
+                IdTypeOf(id),
+                mounted));
         }
 
         return result;
@@ -986,15 +1038,23 @@ internal static class MechaEventRecorder
             .ThenBy(x => x.Entry.Distance)
             .ToList();
 
+        // 事件家族物件一律全印（消失判定靠它們的完整清單）；截斷只套在其餘物件上。
         var shown = 0;
+        var otherShown = 0;
+        var otherTotal = 0;
         foreach (var (e, tier) in ordered)
         {
-            if (shown >= MaxObjectDump)
-                break;
+            if (!MechaObjectNames.IsKnownEventObjectId(e.BaseId))
+            {
+                otherTotal++;
+                if (otherShown >= MaxObjectDump)
+                    continue;
+                otherShown++;
+            }
             shown++;
 
             EmitBulk(
-                $"OBJ #{seq};oid=0x{e.ObjectId:X};did={e.BaseId};kind={e.Kind};name={e.Name}"
+                $"OBJ #{seq};oid=0x{e.ObjectId:X};did={e.BaseId};{IdFields(e.EntityId, e.ObjectId)};kind={e.Kind};name={e.Name}"
                 + $";pos={Fmt(e.Position)};dist={e.Distance:F2};hitbox={e.HitboxRadius:F2}"
                 + $";targetable={e.Targetable};hp={(e.Hp < 0 ? "-" : e.Hp + "/" + e.MaxHp)}"
                 + $";tier={tier};tierWhy={TierWhy(e.ObjectId, e.BaseId, e.Kind)}"
@@ -1003,13 +1063,15 @@ internal static class MechaEventRecorder
                 //    一筆可以 iceListed=True（仍然在 ActiveTargets 裡、錄製看得到）
                 //    卻 roleGate=hidden-other-role（畫面上沒有）。下一場 log 就是靠這兩欄
                 //    的組合驗證分流有沒有真的生效。
-                + $";roleGate={RoleGateText(e.BaseId, e.Kind)}");
+                + $";roleGate={RoleGateText(e.BaseId, e.Kind)}"
+                + (e.Kind == ObjectKind.Player ? $";mounted={e.Mounted}" : string.Empty));
         }
 
         if (ordered.Count > shown)
         {
             // ⚠️ 被截掉這件事一定要看得見，否則事後會把「沒印出來」讀成「不存在」。
-            EmitBulk($"OBJ #{seq};truncated={ordered.Count - shown};total={ordered.Count};shown={shown};sweepRadius={SweepRadius:F0}");
+            EmitBulk($"OBJ #{seq};truncated={ordered.Count - shown};total={ordered.Count};shown={shown};sweepRadius={SweepRadius:F0}"
+                + $";familyComplete=True;otherTotal={otherTotal}");
         }
     }
 
@@ -1026,7 +1088,7 @@ internal static class MechaEventRecorder
         {
             result.Add(new SweepEntry(
                 t.GameObjectId, t.DataId, t.Kind, t.Label, t.Position, t.HitboxRadius,
-                true, FlatDistance(origin, t.Position), -1, -1));
+                true, FlatDistance(origin, t.Position), -1, -1, 0, IdTypeOf(t.GameObjectId), false));
         }
         return result;
     }
@@ -1145,6 +1207,7 @@ internal static class MechaEventRecorder
                 {
                     ObjectId = e.ObjectId,
                     BaseId = e.BaseId,
+                    EntityId = e.EntityId,
                     Kind = e.Kind,
                     Name = e.Name,
                     FirstPos = e.Position,
@@ -1154,7 +1217,7 @@ internal static class MechaEventRecorder
 
                 var tier0 = TierOf(e.ObjectId, e.BaseId, e.Kind);
                 EmitBulk(
-                    $"SPAWN;{TimeFields()};oid=0x{e.ObjectId:X};did={e.BaseId};kind={e.Kind};name={e.Name}"
+                    $"SPAWN;{TimeFields()};oid=0x{e.ObjectId:X};did={e.BaseId};{IdFields(e.EntityId, e.ObjectId)};kind={e.Kind};name={e.Name}"
                     + $";pos={Fmt(e.Position)};dist={e.Distance:F2};tier={tier0};tierWhy={TierWhy(e.ObjectId, e.BaseId, e.Kind)}");
             }
 
@@ -1196,7 +1259,7 @@ internal static class MechaEventRecorder
             vanishCount++;
 
             EmitRing(
-                $"VANISH;{TimeFields()};oid=0x{track.ObjectId:X};did={track.BaseId};kind={track.Kind}"
+                $"VANISH;{TimeFields()};oid=0x{track.ObjectId:X};did={track.BaseId};{IdFields(track.EntityId, track.ObjectId)};kind={track.Kind}"
                 + $";name={track.Name};lastPos={Fmt(track.LastPos)};lastDist={track.LastDistance:F2}"
                 // minDist／outOfReach 在這裡就給，不必等總結：追一筆可疑的消失時，
                 // 第一個要問的就是「我到底靠近過它沒有」。
@@ -1207,9 +1270,144 @@ internal static class MechaEventRecorder
                 + $";tier={track.BestTier};iceListed={track.EverIceListed};dupId={track.DuplicateId}"
                 + $";progDelta={progDelta:+#;-#;0};persDelta={persDelta:+#;-#;0}"
                 // 距離遠的「消失」很可能只是離開串流範圍，不是被打掉。
-                + $";streamRisk={(track.LastDistance > Math.Clamp(SweepRadius, 10f, 300f) * 0.8f)}");
+                + $";streamRisk={(track.LastDistance > Math.Clamp(SweepRadius, 10f, 300f) * 0.8f)}"
+                + $";{NearestPlayersText(sweep, track.LastPos)}");
         }
     }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  實例層的消失判定（事件家族物件）
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>實例鍵＝(oid, DataId, 座標取 0.1m)：協助員個人目標好幾個共用同一個 ObjectId。</summary>
+    private readonly record struct InstanceKey(ulong ObjectId, uint BaseId, int Qx, int Qz);
+
+    private sealed class InstanceTrack
+    {
+        public uint EntityId;
+        public ObjectKind Kind;
+        public Vector3 Pos;
+        public float LastDistance;
+        public int SeenSnapshots;
+        public double FirstDt;
+    }
+
+    private const int MaxInstances = 2048;
+
+    /// <summary>同一實例兩次取樣的座標容許差（公尺）；超過就當成不同實例。</summary>
+    private const float InstanceMatchTolerance = 0.5f;
+
+    private static readonly Dictionary<InstanceKey, InstanceTrack> instances = [];
+    private static int instanceVanishCount;
+    private static int instanceLeftRangeCount;
+    private static long lastCastTick;
+    private static uint lastObjRowsEvRow;
+
+    private static InstanceKey KeyOf(in SweepEntry e)
+        => new(e.ObjectId, e.BaseId, (int)MathF.Round(e.Position.X * 10f), (int)MathF.Round(e.Position.Z * 10f));
+
+    /// <summary>
+    /// 以實例為鍵判定事件家族物件的消失：上一輪有、這一輪沒有，而且它的位置仍在掃描範圍內
+    /// （走出範圍的只計數不判消失）。結果印成 <c>VANISH-I</c>。
+    /// </summary>
+    private static void UpdateInstances(List<SweepEntry> sweep, Vector3 origin, int progDelta, int persDelta)
+    {
+        var current = new Dictionary<InstanceKey, SweepEntry>();
+        foreach (var e in sweep)
+        {
+            if (MechaObjectNames.IsKnownEventObjectId(e.BaseId))
+                current[KeyOf(e)] = e;
+        }
+
+        var gone = new List<(InstanceKey Key, InstanceTrack Track)>();
+        foreach (var (key, track) in instances)
+        {
+            if (current.ContainsKey(key))
+                continue;
+            if (MatchesNearby(key, track.Pos, current))
+                continue;
+            gone.Add((key, track));
+        }
+
+        var coverage = Math.Clamp(SweepRadius, 10f, 300f) * 0.95f;
+        var vanishedNow = new List<(InstanceKey Key, InstanceTrack Track)>();
+        foreach (var g in gone)
+        {
+            instances.Remove(g.Key);
+            if (FlatDistance(origin, g.Track.Pos) > coverage)
+                instanceLeftRangeCount++;
+            else
+                vanishedNow.Add(g);
+        }
+
+        foreach (var (key, track) in vanishedNow)
+        {
+            instanceVanishCount++;
+            var sameTick = vanishedNow.Count(x => x.Key.BaseId == key.BaseId);
+            EmitBulk(
+                $"VANISH-I;{TimeFields()};oid=0x{key.ObjectId:X};did={key.BaseId};{IdFields(track.EntityId, key.ObjectId)};kind={track.Kind}"
+                + $";pos={Fmt(track.Pos)};lastDist={track.LastDistance:F2};distNow={FlatDistance(origin, track.Pos):F2}"
+                + $";seenSnaps={track.SeenSnapshots};firstDt={track.FirstDt:F1};sameTick={sameTick}"
+                + $";sinceCastMs={(lastCastTick == 0 ? "-" : (Environment.TickCount64 - lastCastTick).ToString())}"
+                + $";persDelta={persDelta:+#;-#;0};progDelta={progDelta:+#;-#;0}"
+                + $";{NearestPlayersText(sweep, track.Pos)}");
+        }
+
+        foreach (var (key, e) in current)
+        {
+            if (!instances.TryGetValue(key, out var t))
+            {
+                if (instances.Count >= MaxInstances)
+                    continue;
+                instances[key] = t = new InstanceTrack
+                {
+                    EntityId = e.EntityId,
+                    Kind = e.Kind,
+                    FirstDt = (Environment.TickCount64 - sessionStartTick) / 1000.0,
+                };
+            }
+            t.Pos = e.Position;
+            t.LastDistance = e.Distance;
+            t.SeenSnapshots++;
+        }
+    }
+
+    /// <summary>座標在 0.1m 量化邊界上抖動時，鍵會換但其實是同一個實例。</summary>
+    private static bool MatchesNearby(InstanceKey key, Vector3 pos, Dictionary<InstanceKey, SweepEntry> current)
+    {
+        foreach (var (k, e) in current)
+        {
+            if (k.ObjectId == key.ObjectId && k.BaseId == key.BaseId
+                && FlatDistance(e.Position, pos) <= InstanceMatchTolerance)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>最近的步行／騎乘玩家（不含自己）到 <paramref name="pos"/> 的距離；沒有就印 -。</summary>
+    private static string NearestPlayersText(List<SweepEntry> sweep, Vector3 pos)
+    {
+        var selfId = Player.Object?.GameObjectId ?? 0UL;
+        float walk = float.MaxValue, mount = float.MaxValue;
+        foreach (var e in sweep)
+        {
+            if (e.Kind != ObjectKind.Player || e.ObjectId == selfId)
+                continue;
+            var d = FlatDistance(e.Position, pos);
+            if (e.Mounted)
+                mount = MathF.Min(mount, d);
+            else
+                walk = MathF.Min(walk, d);
+        }
+        return $"nearestWalk={(walk == float.MaxValue ? "-" : walk.ToString("F1"))}"
+             + $";nearestMount={(mount == float.MaxValue ? "-" : mount.ToString("F1"))}";
+    }
+
+    /// <summary>EntityId 原值與 GameObjectId 的型別位元組（高 32 位）。</summary>
+    private static string IdFields(uint entityId, ulong gameObjectId)
+        => $"eid=0x{entityId:X};idType={IdTypeOf(gameObjectId)}";
+
+    private static byte IdTypeOf(ulong gameObjectId) => (byte)(gameObjectId >> 32);
 
     // ────────────────────────────────────────────────────────────────────
     //  ICE 現行判定的重算（只寫進 log，不影響任何顯示）
