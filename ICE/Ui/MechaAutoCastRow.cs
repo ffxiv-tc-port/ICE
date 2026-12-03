@@ -39,6 +39,7 @@ internal static class MechaAutoCastRow
                 ImGui.TextColored(color, MechaAutoCast.ReasonText(reason));
             }
             Tooltip(RunningDetail());
+            DrawMoveStatus();
             return;
         }
 
@@ -66,7 +67,56 @@ internal static class MechaAutoCastRow
             Tooltip("Last stop: ??".Loc(MechaAutoCast.LastStopText) + "\n\n" + About());
         else
             Tooltip(About());
+
+        if (C.MechaHelperAutoMove)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(ImGuiColors.DalamudGrey, "+ Auto-Move".Loc());
+            Tooltip(AutoMoveAbout());
+        }
     }
+
+    /// <summary>自動移動那一行：這一場有接手移動（含已退回）時才畫。</summary>
+    private static void DrawMoveStatus()
+    {
+        if (!MechaMoveController.SessionArmed)
+            return;
+        ImGui.TextUnformatted("Auto-Move".Loc());
+        ImGui.SameLine();
+        var (text, color) = MoveStatus();
+        ImGui.TextColored(color, text);
+
+        var detail = "Hand-ins ?? (?? items) / stepped aside for you ?? times".Loc(
+            MechaMoveController.Deliveries, MechaMoveController.Delivered, MechaMoveController.Yields);
+        if (MechaMoveController.Phase == MechaMovePhase.Fallback)
+            detail = MechaMoveController.FallbackChat(MechaMoveController.FallbackReason) + "\n" + detail;
+        Tooltip(detail + "\n\n" + AutoMoveAbout());
+    }
+
+    private static (string Text, Vector4 Color) MoveStatus() => MechaMoveController.Phase switch
+    {
+        MechaMovePhase.Plan => ("Looking for targets".Loc(), ImGuiColors.DalamudGrey),
+        MechaMovePhase.Travel when MechaMoveController.PatrollingZone => ("Patrolling areas".Loc(), ImGuiColors.HealerGreen),
+        MechaMovePhase.Travel => ("Heading to a stand".Loc(), ImGuiColors.HealerGreen),
+        MechaMovePhase.AtStand => ("At the stand".Loc(), ImGuiColors.HealerGreen),
+        MechaMovePhase.Rooted => ("Rooted after the cast".Loc(), ImGuiColors.DalamudGrey),
+        MechaMovePhase.Deliver => ("Handing in".Loc(), ImGuiColors.TankBlue),
+        MechaMovePhase.Yield => ("Stepping aside for you".Loc(), ImGuiColors.DalamudYellow),
+        MechaMovePhase.Fallback => ("Fell back to auto-cast only".Loc(), ImGuiColors.DalamudOrange),
+        _ => ("Off - auto-cast only".Loc(), ImGuiColors.DalamudGrey3),
+    };
+
+    public static string AutoMoveAbout()
+        => ("Off by default. Only takes effect after you press Start Auto-Cast, and only for that event.\n" +
+            "ICE walks you between your spawn areas (read from the map), casts only once you stand still with at least " +
+            "the minimum number of your targets in range (Min Targets While Moving), walks the last 1.2 m so you face them, " +
+            "and hands in at the nearest field probe when you carry 17 or more (8 or more with a probe within 15 m; " +
+            "near the end of the event 3 or more, then anything).\n" +
+            "It never mounts or dismounts, never turns you in place, and never touches pilot actions.\n" +
+            "Press a movement key, push the stick or hold both mouse buttons and it steps aside; " +
+            "1.5 seconds after you stop it carries on from where you are.\n" +
+            "If vnavmesh is missing, another plugin takes over movement, it gets stuck 3 times in a row, " +
+            "or a hand-in does not register, it falls back to auto-cast only and says so in chat.").Loc();
 
     private static string RunningDetail()
         => "Casts ?? / predicted hits ?? / gained ?? / casts that gained nothing within 5 s ??".Loc(

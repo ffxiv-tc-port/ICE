@@ -1,0 +1,661 @@
+using ICE.IPC;
+using System.Collections.Generic;
+
+namespace ICE.Utilities.MechaOps;
+
+// 本檔契約：協助員自動移動的狀態機，純邏輯（不碰 Svc、遊戲結構、IPC）；離線探針反射驅動。
+//  - 每一輪吃一份 MechaMoveObs（純值），吐一個指令；真正送移動、停移動、印聊天欄的是 MechaMoveController。
+//  - 判不出來一律往「不動、不放」倒：導航狀態問不到、速度不明、標記讀不到都不送移動；施放只在到站停妥時放行。
+//  - 只會擋施放、不會製造施放：AllowCast 為 true 也還要 MechaAutoDecision 判「放」。
+//  - 退回（Fallback）後本場不再移動，施放回到原本的自動施放規則。
+
+internal enum MechaMovePhase
+{
+    Off = 0,
+    Plan = 1,
+    Travel = 2,
+    AtStand = 3,
+    Rooted = 4,
+    Deliver = 5,
+    Yield = 6,
+    Fallback = 7,
+}
+
+internal enum MechaMoveFallback
+{
+    None = 0,
+    NavUnavailable = 1,
+    TakenOver = 2,
+    Stuck = 3,
+    DeliverFailed = 4,
+    NoMarkers = 5,
+}
+
+internal enum MechaMoveCmdKind
+{
+    None = 0,
+    Stop = 1,
+    PathTo = 2,
+    WalkTo = 3,
+    Fallback = 4,
+}
+
+/// <summary>移動指令。WalkTo 帶 <paramref name="HasVia"/> 時先直走到 <paramref name="Via"/> 再直走到 <paramref name="Dest"/>（最後一段決定面向）。</summary>
+internal readonly record struct MechaMoveCommand(MechaMoveCmdKind Kind, Vector3 Dest, float Range, bool HasVia = false, Vector3 Via = default)
+{
+    public static readonly MechaMoveCommand Nothing = new(MechaMoveCmdKind.None, default, 0f);
+    public static readonly MechaMoveCommand StopOwn = new(MechaMoveCmdKind.Stop, default, 0f);
+}
+
+/// <summary>一輪的全部輸入。全部是純值；未設定的欄位維持預設＝最保守的一邊。</summary>
+internal sealed class MechaMoveObs
+{
+    public long Now { get; init; }
+    public Vector3 Position { get; init; }
+    public float Rotation { get; init; }
+
+    /// <summary>讀取、過場、對話、詠唱中。</summary>
+    public bool Busy { get; init; } = true;
+    public bool Mounted { get; init; }
+
+    /// <summary>這一輪讀到使用者按著移動鍵／搖桿／滑鼠左右鍵（含放開後的短暫記憶）。</summary>
+    public bool ManualInput { get; init; }
+
+    /// <summary>水平速度（m/s）；NaN＝不知道。</summary>
+    public float Speed { get; init; } = float.NaN;
+
+    /// <summary>上一次自己施放（自動或手動）的時刻；0＝沒有。</summary>
+    public long LastOwnCastTick { get; init; }
+
+    public int Pers { get; init; } = -1;
+    public int PersMax { get; init; } = -1;
+
+    /// <summary>事件進度比例；NaN＝不知道。</summary>
+    public float Progress { get; init; } = float.NaN;
+
+    /// <summary>技能冷卻剩餘（秒）；NaN＝不知道。</summary>
+    public float CooldownRemaining { get; init; } = float.NaN;
+
+    public MechaAutoShape Shape { get; init; }
+    public IReadOnlyList<MechaMoveTarget> Targets { get; init; } = [];
+    public IReadOnlyList<MechaMoveZone> Zones { get; init; } = [];
+    public IReadOnlyList<Vector3> Probes { get; init; } = [];
+    public int MinTargets { get; init; } = MechaAutoDecision.DefaultMovingMinTargets;
+    public MechaNavState Nav { get; init; }
+}
+
+internal sealed class MechaMoveMachine(Action<string> log)
+{
+    public const long RootMs = 2600;
+    public const long ResumeQuietMs = 1500;
+    public const float ManualSpeed = 1.5f;
+    public const float StillSpeed = 1.0f;
+    public const long ManualSpeedConfirmMs = 500;
+
+    /// <summary>自己的路線停下後這麼久內的速度還是慣性，不算使用者在動。</summary>
+    public const long OwnMotionSettleMs = 800;
+
+    public const float DeliverReach = 3f;
+    public const float DeliverPathRange = 2f;
+    public const long DeliverWaitMs = 3000;
+
+    public const float ApproachRange = 0.3f;
+    public const float ApproachReach = 1.0f;
+    public const float StandRange = 0.5f;
+    public const float StandReach = 1.0f;
+    public const float ZoneRange = 2f;
+    public const float ZoneReach = 4f;
+
+    public const long SendGraceMs = 300;
+    public const long ComputeTimeoutMs = 8000;
+    public const long StallMs = 3000;
+    public const float StallProgress = 0.5f;
+    public const int StuckLimit = 3;
+    public const long NavGraceMs = 3000;
+    public const long TakeoverConfirmMs = 300;
+    public const long MarkersGraceMs = 5000;
+    public const long ReplanMs = 500;
+    public const long StandSlackMs = 1500;
+
+    /// <summary>到站沒放之後，這麼久內不再選離那個站位這麼近的站位（免得原地來回）。</summary>
+    public const long AvoidStandMs = 8000;
+    public const float AvoidStandRadius = 1.5f;
+
+    private enum GoalKind { None, Stand, Zone }
+
+    public MechaMovePhase Phase { get; private set; }
+    public MechaMoveFallback FallbackReason { get; private set; }
+
+    /// <summary>行進中的目標是區域（巡區域）而不是站位。</summary>
+    public bool PatrollingZone => goal == GoalKind.Zone;
+
+    public int Deliveries { get; private set; }
+    public int Delivered { get; private set; }
+    public int Yields { get; private set; }
+    public int Fallbacks { get; private set; }
+    public int StuckTotal { get; private set; }
+    public int Arrivals { get; private set; }
+    public float WalkMeters { get; private set; }
+    public int CurrentThreshold { get; private set; } = 1;
+
+    private GoalKind goal;
+    private MechaMoveStand stand;
+
+    /// <summary>選這個站位時的門檻：門檻之後回升（剛找到合格站位）也照這個放，免得一到站就放棄。</summary>
+    private int standK = 1;
+    private int zoneIndex = -1;
+    private int leg;
+    private Vector3 legTarget;
+    private float legStraightSec;
+    private long legStartAt;
+    private long lastSendAt;
+    private float bestLegDist;
+    private long stallAt;
+    private long lastPlanAt;
+    private long lastSwitchAt;
+    private long lastGoodAt;
+    private long atStandAt;
+    private long rootedAt;
+    private int stuck;
+
+    private long navBadSince;
+    private long takeoverSince;
+    private long noMarkersSince;
+    private long lastOwnMotionAt;
+    private long movingSince;
+    private long quietSince;
+    private long yieldStartAt;
+
+    private int deliverPersBefore;
+    private long deliverStartAt;
+    private long deliverArrivedAt;
+
+    private Vector3 avoidStand;
+    private long avoidUntil;
+    private long[] zoneVisited = [];
+    private Vector3? lastPos;
+
+    public void Begin(long now)
+    {
+        Phase = MechaMovePhase.Plan;
+        FallbackReason = MechaMoveFallback.None;
+        Deliveries = Delivered = Yields = Fallbacks = StuckTotal = Arrivals = 0;
+        WalkMeters = 0f;
+        goal = GoalKind.None;
+        zoneIndex = -1;
+        stuck = 0;
+        navBadSince = takeoverSince = noMarkersSince = movingSince = quietSince = 0;
+        lastOwnMotionAt = now;
+        lastGoodAt = now;
+        lastPlanAt = lastSwitchAt = avoidUntil = 0;
+        zoneVisited = [];
+        lastPos = null;
+    }
+
+    public void End() => Phase = MechaMovePhase.Off;
+
+    /// <summary>移動模式下的施放閘門：只在到站停妥、窄形狀內 ≥ 目前門檻時放行。關閉或退回後不擋。</summary>
+    public bool AllowCast(int narrowPersonal)
+        => Phase switch
+        {
+            MechaMovePhase.Off or MechaMovePhase.Fallback => true,
+            MechaMovePhase.AtStand => narrowPersonal >= standK,
+            _ => false,
+        };
+
+    /// <summary>MechaAutoCast 真的送出施放之後呼叫。</summary>
+    public void NoteCast(long now)
+    {
+        if (Phase == MechaMovePhase.AtStand)
+        {
+            Phase = MechaMovePhase.Rooted;
+            rootedAt = now;
+        }
+    }
+
+    /// <summary>送移動的結果（Controller 執行 PathTo／WalkTo 之後回報）。</summary>
+    public MechaMoveCommand NoteSendResult(bool ok, string error, long now)
+    {
+        if (ok || Phase is MechaMovePhase.Off or MechaMovePhase.Fallback)
+            return MechaMoveCommand.Nothing;
+        return Failure($"送出移動失敗：{error}", now);
+    }
+
+    public MechaMoveCommand Step(MechaMoveObs o)
+    {
+        if (Phase is MechaMovePhase.Off or MechaMovePhase.Fallback)
+            return MechaMoveCommand.Nothing;
+
+        var now = o.Now;
+        var ownActive = o.Nav.Ok && (o.Nav.OwnedRunning || o.Nav.OwnedComputing);
+        TrackWalk(o, ownActive);
+        if (ownActive)
+            lastOwnMotionAt = now;
+
+        // ---- 導航可用性 ----
+        if (!o.Nav.Ok || !o.Nav.Ready)
+        {
+            navBadSince = navBadSince == 0 ? now : navBadSince;
+            if (now - navBadSince >= NavGraceMs)
+                return EnterFallback(MechaMoveFallback.NavUnavailable,
+                    o.Nav.Ok ? "導航網格沒好" : $"問不到 vnavmesh（{o.Nav.Error}）");
+            return MechaMoveCommand.Nothing;
+        }
+        navBadSince = 0;
+
+        if ((o.Nav.AnyRunning && !o.Nav.OwnedRunning) || (o.Nav.AnyComputing && !o.Nav.OwnedComputing))
+        {
+            takeoverSince = takeoverSince == 0 ? now : takeoverSince;
+            if (now - takeoverSince >= TakeoverConfirmMs)
+                return EnterFallback(MechaMoveFallback.TakenOver,
+                    o.Nav.AnyRunning && !o.Nav.OwnedRunning ? "vnavmesh 正在走別人送的路線" : "vnavmesh 正在替別人算路");
+            return MechaMoveCommand.Nothing;
+        }
+        takeoverSince = 0;
+
+        if (o.Zones.Count == 0 || o.Probes.Count == 0)
+        {
+            noMarkersSince = noMarkersSince == 0 ? now : noMarkersSince;
+            if (now - noMarkersSince >= MarkersGraceMs)
+                return EnterFallback(MechaMoveFallback.NoMarkers, $"區域 {o.Zones.Count} 個、探測器 {o.Probes.Count} 個");
+            return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
+        }
+        noMarkersSince = 0;
+        TrackZones(o);
+
+        // ---- 讓位 ----
+        var cause = ManualCause(o, ownActive);
+        if (Phase != MechaMovePhase.Yield && cause != null)
+        {
+            log($"讓位開始：原因={cause}；讓位前狀態={Phase}；pers={o.Pers}/{o.PersMax}");
+            Phase = MechaMovePhase.Yield;
+            Yields++;
+            yieldStartAt = now;
+            quietSince = 0;
+            ClearGoal();
+            return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
+        }
+        if (Phase == MechaMovePhase.Yield)
+        {
+            if (cause != null || !(o.Speed < StillSpeed))
+            {
+                quietSince = 0;
+                return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
+            }
+            quietSince = quietSince == 0 ? now : quietSince;
+            if (now - quietSince < ResumeQuietMs)
+                return MechaMoveCommand.Nothing;
+            log($"接續：讓位 {(now - yieldStartAt) / 1000f:F1} 秒；停手 {ResumeQuietMs / 1000f:F1} 秒，從目前位置重新規劃");
+            Phase = MechaMovePhase.Plan;
+            lastPlanAt = 0;
+        }
+
+        // ---- 定身（自動或手動施放後）----
+        if (o.LastOwnCastTick != 0 && now - o.LastOwnCastTick < RootMs)
+        {
+            if (Phase == MechaMovePhase.AtStand)
+            {
+                Phase = MechaMovePhase.Rooted;
+                rootedAt = o.LastOwnCastTick;
+            }
+            return MechaMoveCommand.Nothing;
+        }
+        if (Phase == MechaMovePhase.Rooted)
+        {
+            if (now - rootedAt < RootMs)
+                return MechaMoveCommand.Nothing;
+            Phase = MechaMovePhase.Plan;
+            ClearGoal();
+            lastPlanAt = 0;
+        }
+
+        // ---- 繳交 ----
+        var probe = MechaMovePlanner.NearestProbe(o.Position, o.Probes, out var probeDist);
+        if (Phase == MechaMovePhase.Deliver)
+            return StepDeliver(o, probe, probeDist, ownActive);
+        var why = MechaMovePlanner.ShouldDeliver(o.Pers, o.PersMax, probeDist, o.Progress);
+        if (why != MechaDeliverWhy.None && probe >= 0)
+            return BeginDeliver(o, o.Probes[probe], probeDist, why, ownActive);
+
+        return StepHunt(o, ownActive);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  巡區域／站位
+    // ────────────────────────────────────────────────────────────────────
+
+    private MechaMoveCommand StepHunt(MechaMoveObs o, bool ownActive)
+    {
+        var now = o.Now;
+        var targets = MechaMovePlanner.FinalFilter(o.Targets, o.Probes, o.Progress);
+        CurrentThreshold = MechaMovePlanner.Threshold(o.MinTargets, o.Progress, now - lastGoodAt);
+        var cd = float.IsFinite(o.CooldownRemaining) ? MathF.Max(0f, o.CooldownRemaining) : 0f;
+
+        switch (Phase)
+        {
+            case MechaMovePhase.AtStand:
+            {
+                var stillThere = MechaMovePlanner.HitCount(MechaMovePlanner.PlanningShape(o.Shape), stand.Position, stand.Heading, targets);
+                if (stillThere >= standK && now - atStandAt < (long)(cd * 1000f) + StandSlackMs)
+                    return MechaMoveCommand.Nothing;
+                var facing = MechaMovePlanner.HitCount(o.Shape, o.Position, o.Rotation, targets);
+                log($"到站沒放，重新規劃：計畫面向內剩 {stillThere} 個、實際面向內 {facing} 個（門檻 {standK}）；等了 {now - atStandAt} ms");
+                avoidStand = stand.Position;
+                avoidUntil = now + AvoidStandMs;
+                Phase = MechaMovePhase.Plan;
+                ClearGoal();
+                lastPlanAt = 0;
+                return PlanNow(o, targets, cd);
+            }
+
+            case MechaMovePhase.Travel:
+            {
+                if (StepLeg(o, ownActive) is { } legCmd)
+                    return legCmd;
+                if (Phase != MechaMovePhase.Travel)
+                    return Phase == MechaMovePhase.Plan ? PlanNow(o, targets, cd) : MechaMoveCommand.Nothing;
+                if (now - lastPlanAt < ReplanMs)
+                    return MechaMoveCommand.Nothing;
+                lastPlanAt = now;
+
+                var best = Best(o, targets, cd);
+                var current = 0f;
+                if (goal == GoalKind.Stand)
+                {
+                    var hits = MechaMovePlanner.HitCount(MechaMovePlanner.PlanningShape(o.Shape), stand.Position, stand.Heading, targets);
+                    if (hits >= standK)
+                        current = MechaMovePlanner.Score(hits, MechaMovePlanner.Flat(o.Position, stand.Position) / MechaMovePlanner.WalkSpeed, cd);
+                }
+                if (best is { } b && MechaMovePlanner.ShouldSwitch(current, b.Score, now - lastSwitchAt))
+                {
+                    lastGoodAt = now;
+                    return SetStand(o, b, current > 0f ? "換更好的站位" : (goal == GoalKind.Zone ? "巡區域途中找到" : "原站位已不合格"));
+                }
+                if (goal == GoalKind.Stand && current <= 0f)
+                {
+                    Phase = MechaMovePhase.Plan;
+                    ClearGoal();
+                    return PlanNow(o, targets, cd);
+                }
+                return MechaMoveCommand.Nothing;
+            }
+
+            default:
+                if (now - lastPlanAt < ReplanMs)
+                    return MechaMoveCommand.Nothing;
+                return PlanNow(o, targets, cd);
+        }
+    }
+
+    private MechaMoveCommand PlanNow(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, float cd)
+    {
+        var now = o.Now;
+        lastPlanAt = now;
+        var best = Best(o, targets, cd);
+        if (best is { } b)
+        {
+            lastGoodAt = now;
+            return SetStand(o, b, "規劃");
+        }
+
+        var zone = MechaMovePlanner.ChooseZone(o.Position, o.Zones, zoneVisited);
+        if (zone < 0)
+        {
+            Phase = MechaMovePhase.Plan;
+            return MechaMoveCommand.Nothing;
+        }
+        goal = GoalKind.Zone;
+        zoneIndex = zone;
+        var z = o.Zones[zone];
+        log($"計畫：巡區域 #{zone}（半徑 {z.Radius:F0}m）；距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；門檻 {CurrentThreshold}；"
+            + $"可見目標 {targets.Count}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+        return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
+    }
+
+    private MechaMoveStand? Best(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, float cd)
+        => MechaMovePlanner.BestStand(o.Shape, o.Position, targets, CurrentThreshold, cd,
+            avoidStand, o.Now < avoidUntil ? AvoidStandRadius : 0f);
+
+    private MechaMoveCommand SetStand(MechaMoveObs o, MechaMoveStand b, string why)
+    {
+        goal = GoalKind.Stand;
+        stand = b;
+        standK = CurrentThreshold;
+        lastSwitchAt = o.Now;
+        log($"計畫（{why}）：站位；距離 {MechaMovePlanner.Flat(o.Position, b.Position):F1}m；預期命中 {b.Hits}；門檻 {CurrentThreshold}；"
+            + $"分數 {b.Score:F2}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+
+        if (!o.Shape.IsCone)
+        {
+            leg = 1;
+            return Send(o, MechaMoveCmdKind.PathTo, b.Position, StandRange, true);
+        }
+        var approach = MechaMovePlanner.ApproachPoint(b.Position, b.Heading);
+        if (MechaMovePlanner.Flat(o.Position, approach) <= ApproachReach)
+            return FinalWalk(o, true);
+        leg = 0;
+        return Send(o, MechaMoveCmdKind.PathTo, approach, ApproachRange, true);
+    }
+
+    /// <summary>扇形站位的最後一段：離起步點還有一點距離就先直走回起步點，最後一段一定是「起步點→站位」的方向。</summary>
+    private MechaMoveCommand FinalWalk(MechaMoveObs o, bool newTrip)
+    {
+        leg = 1;
+        var approach = MechaMovePlanner.ApproachPoint(stand.Position, stand.Heading);
+        Vector3? via = MechaMovePlanner.Flat(o.Position, approach) > ApproachRange ? approach : null;
+        return Send(o, MechaMoveCmdKind.WalkTo, stand.Position, 0f, newTrip, via);
+    }
+
+    /// <param name="newTrip">新的一趟（不是扇形站位的最後一小段）：重設到站用時的起點。</param>
+    private MechaMoveCommand Send(MechaMoveObs o, MechaMoveCmdKind kind, Vector3 dest, float range, bool newTrip, Vector3? via = null)
+    {
+        var now = o.Now;
+        if (Phase != MechaMovePhase.Deliver)
+            Phase = MechaMovePhase.Travel;
+        if (newTrip)
+        {
+            legStartAt = now;
+            legStraightSec = MechaMovePlanner.Flat(o.Position, goal == GoalKind.Stand ? stand.Position : dest) / MechaMovePlanner.WalkSpeed;
+        }
+        legTarget = dest;
+        lastSendAt = now;
+        bestLegDist = MechaMovePlanner.Flat(o.Position, dest);
+        stallAt = now;
+        lastOwnMotionAt = now;
+        return new MechaMoveCommand(kind, dest, range, via.HasValue, via ?? default);
+    }
+
+    /// <summary>行進中的一段：到了、沒進展、算路逾時。回 null＝照走。</summary>
+    private MechaMoveCommand? StepLeg(MechaMoveObs o, bool ownActive)
+    {
+        var now = o.Now;
+        var d = MechaMovePlanner.Flat(o.Position, legTarget);
+        if (ownActive)
+        {
+            if (!o.Nav.OwnedRunning && now - lastSendAt > ComputeTimeoutMs)
+                return Failure($"算路超過 {ComputeTimeoutMs / 1000} 秒", now);
+            if (d < bestLegDist - StallProgress)
+            {
+                bestLegDist = d;
+                stallAt = now;
+            }
+            else if (o.Nav.OwnedRunning && now - stallAt > StallMs)
+            {
+                return Failure($"{StallMs / 1000} 秒沒有進展（離點 {d:F1}m）", now);
+            }
+            return null;
+        }
+        if (now - lastSendAt < SendGraceMs)
+            return null;
+
+        if (goal == GoalKind.Zone)
+        {
+            if (d > ZoneReach)
+                return Failure($"路線結束但離區域中心還有 {d:F1}m", now);
+            if (zoneIndex >= 0 && zoneIndex < zoneVisited.Length)
+                zoneVisited[zoneIndex] = now;
+            stuck = 0;
+            Phase = MechaMovePhase.Plan;
+            ClearGoal();
+            lastPlanAt = 0;
+            return null;
+        }
+
+        if (goal == GoalKind.Stand && leg == 0)
+        {
+            if (d > ApproachReach)
+                return Failure($"路線結束但離起步點還有 {d:F1}m", now);
+            return FinalWalk(o, false);
+        }
+
+        if (goal == GoalKind.Stand)
+        {
+            if (d > StandReach)
+                return Failure($"路線結束但離站位還有 {d:F1}m", now);
+            stuck = 0;
+            Arrivals++;
+            Phase = MechaMovePhase.AtStand;
+            atStandAt = now;
+            var used = now - legStartAt;
+            var ratio = legStraightSec > 0.05f ? used / 1000f / legStraightSec : float.NaN;
+            log($"到站：用時 {used} ms；對直線估計比值 {(float.IsFinite(ratio) ? ratio.ToString("F2") : "-")}；"
+                + $"面向差 {(o.Shape.IsCone ? MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading).ToString("F0") + "°" : "-（圓形）")}；"
+                + $"離站位 {d:F2}m；實際面向內 {MechaMovePlanner.HitCount(o.Shape, o.Position, o.Rotation, o.Targets)} 個");
+            return null;
+        }
+
+        Phase = MechaMovePhase.Plan;
+        return null;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  繳交
+    // ────────────────────────────────────────────────────────────────────
+
+    private MechaMoveCommand BeginDeliver(MechaMoveObs o, Vector3 probe, float dist, MechaDeliverWhy why, bool ownActive)
+    {
+        Phase = MechaMovePhase.Deliver;
+        ClearGoal();
+        deliverPersBefore = o.Pers;
+        deliverStartAt = o.Now;
+        deliverArrivedAt = 0;
+        log($"繳交開始：觸發={why}；pers={o.Pers}/{o.PersMax}；離探測器 {dist:F1}m；進度={ProgressText(o.Progress)}");
+        if (dist <= DeliverReach)
+        {
+            deliverArrivedAt = o.Now;
+            return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
+        }
+        return Send(o, MechaMoveCmdKind.PathTo, probe, DeliverPathRange, true);
+    }
+
+    private MechaMoveCommand StepDeliver(MechaMoveObs o, int probe, float dist, bool ownActive)
+    {
+        var now = o.Now;
+        if (o.Pers >= 0 && o.Pers < deliverPersBefore)
+        {
+            Deliveries++;
+            Delivered += deliverPersBefore - o.Pers;
+            stuck = 0;
+            log($"繳交：pers {deliverPersBefore}→{o.Pers}；離探測器 {dist:F1}m；用時 {now - deliverStartAt} ms");
+            Phase = MechaMovePhase.Plan;
+            lastPlanAt = 0;
+            return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
+        }
+
+        if (dist <= DeliverReach)
+        {
+            deliverArrivedAt = deliverArrivedAt == 0 ? now : deliverArrivedAt;
+            if (now - deliverArrivedAt >= DeliverWaitMs)
+                return EnterFallback(MechaMoveFallback.DeliverFailed,
+                    $"離探測器 {dist:F1}m 等了 {DeliverWaitMs / 1000} 秒 pers 仍是 {o.Pers}");
+            return MechaMoveCommand.Nothing;
+        }
+        deliverArrivedAt = 0;
+
+        if (probe >= 0 && MechaMovePlanner.Flat(legTarget, o.Probes[probe]) > 1f)
+            return Send(o, MechaMoveCmdKind.PathTo, o.Probes[probe], DeliverPathRange, true);
+        if (!ownActive && now - lastSendAt >= SendGraceMs)
+            return Failure($"路線結束但離探測器還有 {dist:F1}m", now);
+        return StepLeg(o, ownActive) ?? MechaMoveCommand.Nothing;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  讓位、卡住、退回
+    // ────────────────────────────────────────────────────────────────────
+
+    private string? ManualCause(MechaMoveObs o, bool ownActive)
+    {
+        if (o.Busy)
+            return "遊戲忙碌（讀取、過場、對話或詠唱）";
+        if (o.Mounted)
+            return "騎乘中";
+        if (o.ManualInput)
+            return "移動鍵／搖桿／滑鼠左右鍵";
+        if (o.Nav.Yielding && o.Nav.OwnedRunning)
+            return "vnavmesh 偵測到手動移動";
+
+        var now = o.Now;
+        var rooted = o.LastOwnCastTick != 0 && now - o.LastOwnCastTick < RootMs;
+        if (ownActive || rooted || now - lastOwnMotionAt < OwnMotionSettleMs || !(o.Speed > ManualSpeed))
+        {
+            movingSince = 0;
+            return null;
+        }
+        movingSince = movingSince == 0 ? now : movingSince;
+        return now - movingSince >= ManualSpeedConfirmMs ? $"角色自己在移動（{o.Speed:F1} m/s）" : null;
+    }
+
+    private MechaMoveCommand Failure(string why, long now)
+    {
+        stuck++;
+        StuckTotal++;
+        log($"卡住（連續第 {stuck} 次）：{why}");
+        if (stuck >= StuckLimit)
+            return EnterFallback(MechaMoveFallback.Stuck, $"連續 {stuck} 次導航失敗或卡住");
+        Phase = MechaMovePhase.Plan;
+        ClearGoal();
+        lastPlanAt = now;
+        return MechaMoveCommand.StopOwn;
+    }
+
+    private MechaMoveCommand EnterFallback(MechaMoveFallback kind, string detail)
+    {
+        Phase = MechaMovePhase.Fallback;
+        FallbackReason = kind;
+        Fallbacks++;
+        ClearGoal();
+        log($"退回：主路徑=自動移動；改用=只自動施放；原因={kind}（{detail}）");
+        return new MechaMoveCommand(MechaMoveCmdKind.Fallback, default, 0f);
+    }
+
+    private void ClearGoal()
+    {
+        goal = GoalKind.None;
+        zoneIndex = -1;
+        leg = 0;
+    }
+
+    private void TrackZones(MechaMoveObs o)
+    {
+        if (zoneVisited.Length != o.Zones.Count)
+            zoneVisited = new long[o.Zones.Count];
+        for (var i = 0; i < o.Zones.Count; i++)
+        {
+            if (MechaMovePlanner.Flat(o.Position, o.Zones[i].Center) <= o.Zones[i].Radius)
+                zoneVisited[i] = o.Now;
+        }
+    }
+
+    private void TrackWalk(MechaMoveObs o, bool ownActive)
+    {
+        if (lastPos is { } p && ownActive)
+        {
+            var d = MechaMovePlanner.Flat(p, o.Position);
+            if (d < 20f)
+                WalkMeters += d;
+        }
+        lastPos = o.Position;
+    }
+
+    private static string ProgressText(float p) => float.IsFinite(p) ? $"{p * 100f:F0}%" : "?";
+}

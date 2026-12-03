@@ -899,6 +899,22 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 {
                     ImGui.SetTooltip("Each cast roots you for about 2 seconds, so while you are moving it holds off until this many of your targets are in range (1 = cast for a single target even while moving).".Loc());
                 }
+
+                bool autoMove = C.MechaHelperAutoMove;
+                using (ImRaii.Disabled(!C.MechaHelperAutoCast))
+                {
+                    if (ImGui.Checkbox("Auto-Move (patrol areas + auto hand-in)".Loc() + "###ICEMechaHelperAutoMove", ref autoMove))
+                    {
+                        C.MechaHelperAutoMove = autoMove;
+                        C.Save();
+                    }
+                }
+                if (!C.MechaHelperAutoCast && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Ground Support Auto-Cast first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(MechaAutoCastRow.AutoMoveAbout());
             }
 
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────

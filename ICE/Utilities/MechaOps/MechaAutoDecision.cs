@@ -34,6 +34,9 @@ internal enum MechaAutoReason
     ActionNotReady = 9,
     MovingFewTargets = 10,
 
+    /// <summary>自動移動接手中、還沒到站停妥或站位內目標不到門檻（決策本身判「放」，由 MechaMoveController 擋下）。</summary>
+    MoveHolding = 11,
+
     MasterOff = 100,
     LeftZone = 101,
     PlayerUnavailable = 102,

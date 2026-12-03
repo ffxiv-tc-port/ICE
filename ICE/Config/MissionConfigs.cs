@@ -318,6 +318,9 @@ namespace ICE.Config
         public bool MechaHelperAutoCast { get; set; } = false;
         // 移動中窄形狀內至少幾個目標才放（1～3；1＝移動中也 1 個就放）。
         public int MechaHelperMovingMinTargets { get; set; } = 2;
+        // 自動移動（巡區域、湊到門檻才放、自動繳交；Utilities/MechaOps/MechaMoveController.cs）。預設關；
+        // 只在自動施放按開始那一刻開著時才接手移動，每場仍要手動按開始。
+        public bool MechaHelperAutoMove { get; set; } = false;
 
         #endregion
 

@@ -291,7 +291,9 @@ internal static unsafe class MechaObjectiveTracker
         // 🔑 錄製模式開著時強制取樣，理由與 MechaOpsMonitor.SampleTargets 同一條：
         //    不強制的話（顯示開關預設關）錄出來的 log 缺掉目的指示這一整塊。
         //    ⚠️ 只影響取樣，不影響繪製。
-        if (!MechaEventRecorder.ForceSampling && (!C.ShowMechaAoeOverlay || !C.ShowMechaObjectives))
+        // 協助員自動移動要讀區域圈與探測器：走下面同一套取樣（預設是掃描、不解任何指標）。
+        if (!MechaEventRecorder.ForceSampling && !MechaMoveController.WantsMarkers
+            && (!C.ShowMechaAoeOverlay || !C.ShowMechaObjectives))
         {
             ResetMarkers();
             return;

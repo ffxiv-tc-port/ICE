@@ -8,7 +8,8 @@ using System.Collections.Generic;
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：只限協助員、只打不會跟其他玩家搶的目標）：
-//  - 只自動按宇宙鑽頭／宇宙吸取器：不移動、不轉向、不繳交、不報名、不碰駕駛員。
+//  - 只自動按宇宙鑽頭／宇宙吸取器：本檔不移動、不轉向、不繳交、不報名、不碰駕駛員；
+//    「自動移動」開著時移動與繳交由 MechaMoveController 做，它只能擋施放、不能多放。
 //  - 每場手動開始；總開關預設關；載入、進區、登入都不會自己開始（Running 不持久化）。
 //  - SchedulerMain.DisablePlugin（ICE.Disable／TCToolbox 急停）一律停；決策在 MechaAutoDecision（純函式）。
 //  - 不跨幀保存原生指標：ObjectTable 每輪抄成純值；ActionManager 每次現取。
@@ -133,6 +134,7 @@ internal static unsafe class MechaAutoCast
             + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}"
             + $"；移動中門檻={MovingMinTargets()}（水平速度 >{MovingSpeed:F1} m/s 算移動）",
             Prefix);
+        MechaMoveController.Begin(narrow, d.PersonalProgress, d.PersonalProgressMax, Environment.TickCount64);
     }
 
     /// <summary>
@@ -141,6 +143,7 @@ internal static unsafe class MechaAutoCast
     /// </summary>
     public static void Stop(string reasonText, bool chat = false)
     {
+        MechaMoveController.Stop(reasonText, casts, gained, lastPers);
         if (!Running)
             return;
 
@@ -265,11 +268,16 @@ internal static unsafe class MechaAutoCast
                 return;
             case MechaAutoVerdict.Skip:
                 NoteSkip(result, input, now);
-                return;
+                break;
             case MechaAutoVerdict.Cast:
-                Cast(result, input, now);
-                return;
+                if (MechaMoveController.AllowCast(result.NarrowPersonal))
+                    Cast(result, input, now);
+                else
+                    NoteSkip(result with { Verdict = MechaAutoVerdict.Skip, Reason = MechaAutoReason.MoveHolding }, input, now);
+                break;
         }
+
+        MechaMoveController.Tick(input, d, lastOwnCastTick, lastSpeed, now);
     }
 
     private static MechaAutoInput BuildInput(MechaEventDetail? d, long now)
@@ -443,6 +451,7 @@ internal static unsafe class MechaAutoCast
         lastOwnCastTick = now;
         lastAutoIssueTick = now;
         MechaEventRecorder.NoteAutoCast(r.ActionId);
+        MechaMoveController.NoteCast(now);
         pendingVerify.Add(new PendingVerify(now, r.ActionId, r.NarrowPersonal, i.PersonalProgress, gained));
         LastReason = MechaAutoReason.None;
         lastLoggedReason = null;
@@ -458,6 +467,10 @@ internal static unsafe class MechaAutoCast
     private static void NoteSkip(MechaAutoResult r, MechaAutoInput i, long now)
     {
         LastReason = r.Reason;
+        // 自動移動接手時這幾種每幾百毫秒就換一次；走到哪、為什麼由 [MechaMove] 記。
+        if (MechaMoveController.Active && r.Reason is MechaAutoReason.NoTarget or MechaAutoReason.MovingFewTargets
+                or MechaAutoReason.MoveHolding or MechaAutoReason.ActionNotReady)
+            return;
         if (lastLoggedReason == r.Reason)
             return;
         lastLoggedReason = r.Reason;
@@ -639,6 +652,7 @@ internal static unsafe class MechaAutoCast
         MechaAutoReason.BlockerInRange => "Non-personal target in range - holding".Loc(),
         MechaAutoReason.ActionNotReady => "Skill not ready".Loc(),
         MechaAutoReason.MovingFewTargets => "Moving - waiting for more targets".Loc(),
+        MechaAutoReason.MoveHolding => "Auto-move: casts only once at a stand".Loc(),
         MechaAutoReason.MasterOff => "Turned off in settings".Loc(),
         MechaAutoReason.LeftZone => "Left the zone".Loc(),
         MechaAutoReason.PlayerUnavailable => "Logged out or loading".Loc(),
