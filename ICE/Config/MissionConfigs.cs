@@ -484,6 +484,13 @@ namespace ICE.Config
         public bool GambaBetweenRuns = false;
         public int GambaAtAmount { get; set; } = 1000;
 
+        /// <summary>轉盤權重來源改用市價（經 TCToolbox 查價）：每轉一次的期望 Gil 高的那一邊。手動權重保留不覆寫。</summary>
+        /// <remarks>沒市價的道具（不能交易、沒資料、還在查）照手動權重 × <see cref="GambaGilPerWeight"/> 折算；TCToolbox 不在就整個退回手動。</remarks>
+        public bool GambaUseMarketPrice { get; set; } = true;
+
+        /// <summary>市價模式下，沒市價的道具手動權重 1 點折合多少 Gil。</summary>
+        public int GambaGilPerWeight { get; set; } = 1000;
+
         #endregion
 
         #region Misc
@@ -562,6 +569,10 @@ namespace ICE.Config
         public List<uint> CosmoShoppingOrder { get; set; } = new();
         public bool BuyItems { get; set; } = false;
         public int CosmoBuyAtAmount { get; set; } = 10000;
+
+        /// <summary>點數購物依「每點信用點換到的市價」排序（經 TCToolbox 查價）；清單、數量與手動順序都保留。</summary>
+        /// <remarks>沒市價的道具留在手動排的原位；TCToolbox 不在就照手動順序。</remarks>
+        public bool CosmoShoppingSortByMarket { get; set; } = true;
 
         /// <summary>
         /// 遇到遊戲自己的「目前已經學會了該道具對應的內容」確認框時要不要放棄該件。

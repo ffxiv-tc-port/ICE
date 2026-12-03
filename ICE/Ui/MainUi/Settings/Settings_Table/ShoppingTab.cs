@@ -4,6 +4,8 @@ using Dalamud.Interface.Utility.Raii;
 using Dalamud.Utility;
 using ECommons;
 using ICE.Config;
+using ICE.IPC;
+using ICE.Ui;
 using ICE.Utilities.Cosmic_Helper;
 using Lumina.Excel.Sheets;
 using System.Collections.Generic;
@@ -109,13 +111,16 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
             ImGui.Text("Order Count ??".Loc(C.CosmoShoppingOrder.Count));
 
-            if (ImGui.BeginTable("Current Shopping List", 11, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders))
+            var marketRank = DrawMarketSortOption();
+
+            if (ImGui.BeginTable("Current Shopping List", 12, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders))
             {
                 ImGui.TableSetupColumn("Up".Loc());
                 ImGui.TableSetupColumn("Down".Loc());
                 ImGui.TableSetupColumn("Name".Loc());
                 ImGui.TableSetupColumn("Have".Loc());
                 ImGui.TableSetupColumn("Cost".Loc());
+                ImGui.TableSetupColumn("Market".Loc());
                 ImGui.TableSetupColumn("Kind".Loc());
                 ImGui.TableSetupColumn("Keep".Loc());
                 ImGui.TableSetupColumn("Buy".Loc());
@@ -181,6 +186,20 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     if (Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var shopInfo))
                     {
                         ImGui.Text($"{shopInfo.Cost}");
+                    }
+
+                    // Market：只在市價排序開著時畫，關著的人表格內容與原本相同（多一欄空白）。
+                    ImGui.TableNextColumn();
+                    if (C.CosmoShoppingSortByMarket)
+                    {
+                        if (marketRank != null && marketRank.TryGetValue(itemId, out var rank))
+                        {
+                            ImGui.TextUnformatted($"#{rank}");
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip("Actual buying order when sorted by market value per credit.".Loc());
+                            ImGui.SameLine();
+                        }
+                        MarketPriceCell.Draw(itemId, Task_BuyCosmoItems.ValuePerCredit(itemId));
                     }
 
                     // Kind (you can add logic for this)
@@ -252,6 +271,36 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.EndTable();
             }
         }
+        /// <summary>市價排序開關；開著且連得上時回「道具 → 實際購買順位（1 起算）」，否則 null。</summary>
+        /// <remarks>上下箭頭仍然編輯手動順序（存檔的是手動順序）；沒市價的道具在實際順序裡留在手動原位。</remarks>
+        private static Dictionary<uint, int>? DrawMarketSortOption()
+        {
+            var sortByMarket = C.CosmoShoppingSortByMarket;
+            if (ImGui.Checkbox("Sort by market value per credit".Loc() + "###ICECosmoSortByMarket", ref sortByMarket))
+            {
+                C.CosmoShoppingSortByMarket = sortByMarket;
+                C.SaveUrgent();
+            }
+            ImGuiEx.HelpMarker(("Buys first the items that are worth the most Gil per credit on your home world (prices come from TCToolbox, which looks them up on Universalis).\n" +
+                                "Your list, amounts and manual order are kept; the arrows still edit the manual order.\n" +
+                                "Items without a market price stay at their manual position. If TCToolbox is not available, the manual order is used and a chat message tells you once.").Loc());
+
+            if (!sortByMarket)
+                return null;
+
+            var order = Task_BuyCosmoItems.EffectiveShoppingOrder(out var byMarket);
+            if (!byMarket)
+            {
+                ImGuiEx.Text(ImGuiColors.DalamudOrange, "Market prices unavailable (??); the manual order is used.".Loc(TCToolboxMarketIPC.UnavailableReason));
+                return null;
+            }
+
+            var rank = new Dictionary<uint, int>();
+            for (var i = 0; i < order.Count; i++)
+                rank.TryAdd(order[i], i + 1);
+            return rank;
+        }
+
         /// <summary>
         /// 全域開關：遇到遊戲自己的「你已經學會這個了」確認框要不要放棄該件。
         /// </summary>

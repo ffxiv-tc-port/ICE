@@ -1,6 +1,7 @@
 using Dalamud.Memory;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using ICE.IPC;
 using ICE.Utilities.AddonMasters;
 using ICE.Config;
 using ICE.Utilities.Cosmic_Helper;
@@ -22,6 +23,13 @@ namespace ICE.Scheduler.Tasks
         {
             ResetStepWait();
             ResetVisitState();
+            // 先問一次市價：走到 NPC 的這段時間 TCToolbox 就能在背景查完。
+            if (C.CosmoShoppingSortByMarket)
+            {
+                TCToolboxMarketIPC.Request(C.CosmoShoppingOrder);
+                if (!TCToolboxMarketIPC.Available)
+                    TCToolboxMarketIPC.NotifyFallbackOnce("Credit shopping order".Loc(), "your manual list order".Loc());
+            }
             P.TaskManager.EnqueueMulti
                 (
                     new(PathToCreditVendor, "Pathing to the credit vendor"),
@@ -463,6 +471,28 @@ namespace ICE.Scheduler.Tasks
                 return true;
         }
 
+        /// <summary>這一輪實際照什麼順序買：市價排序開著且 TCToolbox 連得上就依每點信用點的市價，否則照手動順序。</summary>
+        /// <remarks>只重排順序，不改 <c>C.CosmoShoppingOrder</c>；沒市價的道具留在手動排的原位。</remarks>
+        internal static IReadOnlyList<uint> EffectiveShoppingOrder(out bool byMarket)
+        {
+            byMarket = false;
+            if (!C.CosmoShoppingSortByMarket)
+                return C.CosmoShoppingOrder;
+
+            TCToolboxMarketIPC.Request(C.CosmoShoppingOrder);
+            if (!TCToolboxMarketIPC.Available)
+                return C.CosmoShoppingOrder;
+
+            byMarket = true;
+            return MarketValueMath.RankShopping(C.CosmoShoppingOrder, ValuePerCredit);
+        }
+
+        /// <summary>每 1 點信用點換到的淨市價；沒市價或不在商店裡回 null。</summary>
+        internal static double? ValuePerCredit(uint itemId) =>
+            Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var shop)
+                ? MarketValueMath.ValuePerCredit(TCToolboxMarketIPC.Quote(itemId), shop.ReceiveCount, shop.Cost)
+                : null;
+
         private static int BuyAmount = 0;
         private static uint ItemId = 0;
         private static int KeepAmount = 0;
@@ -594,7 +624,8 @@ namespace ICE.Scheduler.Tasks
 
             var items = shopExchange.BasicShopItems;
             var wanted = new List<string>();
-            foreach (var itemId in C.CosmoShoppingOrder)
+            var order = EffectiveShoppingOrder(out var byMarket);
+            foreach (var itemId in order)
             {
                 if (!C.CosmoShopping.TryGetValue(itemId, out var setting))
                     continue;
@@ -610,13 +641,14 @@ namespace ICE.Scheduler.Tasks
                     _ => "",
                 };
 
-                wanted.Add($"{itemId}{(inShop ? "" : "(商店沒有)")}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
+                var perCredit = byMarket && ValuePerCredit(itemId) is { } vpc ? $"/每點 {vpc:0.##} Gil" : "";
+                wanted.Add($"{itemId}{(inShop ? "" : "(商店沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
             }
 
             IceLogging.Info(
                 $"兌換視窗：持有點數 {currencyAmount}、AtkValue 總數 {shopExchange.AtkValueCount}、" +
                 $"回報商品數 {shopExchange.NumEntries}、實際解析到 {items.Length} 件。" +
-                $"採購清單：{(wanted.Count == 0 ? "（空）" : string.Join("；", wanted))}",
+                $"採購清單（{(byMarket ? "依市價排序" : "手動順序")}）：{(wanted.Count == 0 ? "（空）" : string.Join("；", wanted))}",
                 Handle);
         }
 
@@ -633,7 +665,7 @@ namespace ICE.Scheduler.Tasks
             Func<CosmoShoppingList, uint, int> getTargetAmount,
             Action<int> setAmount)
         {
-            foreach (var itemId in C.CosmoShoppingOrder)
+            foreach (var itemId in EffectiveShoppingOrder(out _))
             {
                 if (!C.CosmoShopping.TryGetValue(itemId, out var item))
                     continue;

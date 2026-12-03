@@ -1,6 +1,8 @@
 ﻿using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.GameHelpers;
+using ICE.IPC;
+using ICE.Ui;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -56,6 +58,7 @@ namespace ICE.Ui.SettingTabs
                 C.Save();
             }
             ImGuiEx.HelpMarker("This will make the Gamba prefer wheels with less items.".Loc());
+            DrawWeightSource();
             ImGui.Separator();
             ImGui.TextUnformatted("Configure the weights for each item in the Gamba. Higher weight = more desirable.".Loc());
             ImGui.Spacing();
@@ -81,6 +84,11 @@ namespace ICE.Ui.SettingTabs
                             gamba.Weight = weight;
                             C.Save();
                         }
+                        if (C.GambaUseMarketPrice)
+                        {
+                            ImGui.SameLine();
+                            MarketPriceCell.Draw(gamba.ItemId);
+                        }
                     }
                     ImGui.Unindent();
                     ImGui.TreePop();
@@ -90,6 +98,45 @@ namespace ICE.Ui.SettingTabs
             {
                 Task_Gamba.EnsureGambaWeightsInitialized(true);
             }
+        }
+
+        /// <summary>權重來源（手動／市價）。市價模式只改「怎麼比兩邊」，手動權重照樣保留、可編輯。</summary>
+        private static void DrawWeightSource()
+        {
+            ImGui.TextUnformatted("Weight source:".Loc());
+            ImGui.SameLine();
+            var market = C.GambaUseMarketPrice;
+            if (ImGui.RadioButton("Manual".Loc() + "###ICEGambaWeightManual", !market))
+            {
+                C.GambaUseMarketPrice = false;
+                C.Save();
+            }
+            ImGui.SameLine();
+            if (ImGui.RadioButton("Market price".Loc() + "###ICEGambaWeightMarket", market))
+            {
+                C.GambaUseMarketPrice = true;
+                C.Save();
+            }
+            ImGuiEx.HelpMarker(("Market price: pick the wheel whose average prize is worth more Gil on your home world (prices come from TCToolbox, which looks them up on Universalis).\n" +
+                                "Items that cannot be traded, have no market data, or are still being looked up use your manual weight times the Gil-per-point value below, so they are never dropped.\n" +
+                                "If TCToolbox is not available, your manual weights are used and a chat message tells you once.").Loc());
+
+            if (!C.GambaUseMarketPrice)
+                return;
+
+            TCToolboxMarketIPC.Request(C.GambaItemWeights.Select(x => x.ItemId));
+
+            var gilPerWeight = C.GambaGilPerWeight;
+            ImGui.SetNextItemWidth(UiScale.Px(120f));
+            if (ImGui.InputInt("Gil per manual weight point".Loc() + "###ICEGambaGilPerWeight", ref gilPerWeight, 100))
+            {
+                C.GambaGilPerWeight = Math.Max(0, gilPerWeight);
+                C.SaveDebounced();
+            }
+            ImGuiEx.HelpMarker("Only for items without a market price: a manual weight of 25 counts as 25 times this many Gil.".Loc());
+
+            if (!TCToolboxMarketIPC.Available)
+                ImGuiEx.Text(ImGuiColors.DalamudOrange, "Market prices unavailable (??); manual weights are used.".Loc(TCToolboxMarketIPC.UnavailableReason));
         }
 
         /// <summary>

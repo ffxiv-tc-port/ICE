@@ -1,0 +1,103 @@
+using Dalamud.Interface.Colors;
+using ICE.IPC;
+
+namespace ICE.Ui;
+
+/// <summary>
+/// 設定頁表格裡「市價」那一格：列上只放淨單價與資料多舊（或看得到的「沒資料／查詢中／不能交易／?」），細節放 tooltip。
+/// </summary>
+internal static class MarketPriceCell
+{
+    /// <param name="perCredit">點數購物用：每點信用點換到的淨市價（列上附在單價後面）；轉盤傳 null。</param>
+    public static void Draw(uint itemId, double? perCredit = null)
+    {
+        if (!TCToolboxMarketIPC.Available)
+        {
+            Grey("?", TCToolboxMarketIPC.UnavailableReason.Length > 0
+                ? TCToolboxMarketIPC.UnavailableReason
+                : "Market prices have not been asked for yet.".Loc());
+            return;
+        }
+
+        var p = TCToolboxMarketIPC.Raw(itemId);
+        if (p == null)
+        {
+            Grey("?", "Market prices have not been asked for yet.".Loc());
+            return;
+        }
+
+        switch (p.State)
+        {
+            case MarketValueMath.StatePending:
+                Grey("Querying...".Loc(), "TCToolbox is looking this item up on Universalis; it will show up in a moment.".Loc());
+                return;
+            case MarketValueMath.StateNoData:
+                Grey("No data".Loc(), "Universalis has no market data for this item on your home world, so your manual setting is used.".Loc());
+                return;
+            case MarketValueMath.StateFailed:
+                ImGui.TextColored(ImGuiColors.DalamudOrange, "Lookup failed".Loc());
+                Tooltip("The last price lookup failed; TCToolbox will retry in a few minutes. Your manual setting is used meanwhile.".Loc());
+                return;
+            case MarketValueMath.StateNotMarketable:
+                Grey("Not tradable".Loc(), "This item cannot be sold on the market board, so your manual setting is used.".Loc());
+                return;
+            case MarketValueMath.StateOk:
+                break;
+            default:
+                Grey("?", "TCToolbox cannot look up prices right now (for example, no character is logged in).".Loc());
+                return;
+        }
+
+        var unit = MarketValueMath.NetUnitPrice(p.ToQuote(), false);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (unit == null)
+        {
+            Grey("No price".Loc(), Details(p, now));
+            return;
+        }
+
+        var age = AgeText(p.UploadedAtUnixMs, now);
+        var text = $"{unit.Value:N0} Gil";
+        if (perCredit is { } v)
+            text += " (??/pt)".Loc(v.ToString("0.##"));
+        if (age != null)
+            text += $" · {age}";
+        ImGui.TextUnformatted(text);
+        Tooltip(Details(p, now));
+    }
+
+    private static string Details(TCToolboxMarketPrice p, long now)
+    {
+        static string Price(double? v) => v is { } d ? $"{d:N0}" : "-";
+        var lines = new System.Text.StringBuilder();
+        lines.AppendLine("Lowest listing (NQ/HQ): ?? / ??".Loc(Price(p.MinListingNq), Price(p.MinListingHq)));
+        lines.AppendLine("Average sale (NQ/HQ): ?? / ??".Loc(Price(p.AverageSaleNq), Price(p.AverageSaleHq)));
+        lines.AppendLine("Sales per day: ??".Loc(p.DailySaleVelocityNq is { } vel ? vel.ToString("0.#") : "-"));
+        lines.AppendLine("Last sale: ??".Loc(AgeText(p.LastSaleAtUnixMs, now) ?? "-"));
+        lines.AppendLine("Last uploaded to Universalis: ??".Loc(AgeText(p.UploadedAtUnixMs, now) ?? "Never".Loc()));
+        lines.AppendLine("Fetched by TCToolbox: ??".Loc(AgeText(p.FetchedAtUnixMs, now) ?? "-"));
+        lines.Append("The price shown is the lower of the average sale and the lowest listing, minus 5% tax.".Loc());
+        return lines.ToString();
+    }
+
+    private static string? AgeText(long atUnixMs, long now) =>
+        MarketValueMath.Age(atUnixMs, now) switch
+        {
+            null => null,
+            ({ } n, 0) => "?? min ago".Loc(n),
+            ({ } n, 1) => "?? h ago".Loc(n),
+            ({ } n, _) => "?? d ago".Loc(n),
+        };
+
+    private static void Grey(string text, string tooltip)
+    {
+        ImGui.TextColored(ImGuiColors.DalamudGrey, text);
+        Tooltip(tooltip);
+    }
+
+    private static void Tooltip(string text)
+    {
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(text);
+    }
+}

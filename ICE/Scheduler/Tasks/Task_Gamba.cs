@@ -1,5 +1,6 @@
 ﻿using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.WKS;
+using ICE.IPC;
 using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
 using YamlDotNet.Core.Tokens;
@@ -150,6 +151,9 @@ namespace ICE.Scheduler.Tasks
         public static void Enqueue()
         {
             EnsureGambaWeightsInitialized();
+            // 先問一次市價：走到 NPC 的這段時間 TCToolbox 就能在背景查完。
+            if (C.GambaUseMarketPrice)
+                TCToolboxMarketIPC.Request(C.GambaItemWeights.Select(x => x.ItemId));
             if (GenericHelpers.TryGetAddonMaster<WKSLottery>("WKSLottery", out var gamba) && gamba.IsAddonReady)
             {
                 P.TaskManager.EnqueueMulti
@@ -373,10 +377,23 @@ namespace ICE.Scheduler.Tasks
                 }
                 else if (leftWheelPresent && rightWheelPresent && (leftWheelEnabled || rightWheelEnabled))
                 {
-                    float leftWeight = gamba.LeftWheelItems.Sum(item => FindWeight(item.itemId)?.Weight ?? 0);
-                    float rightWeight = gamba.RightWheelItems.Sum(item => FindWeight(item.itemId)?.Weight ?? 0);
+                    var marketMode = TryMarketWheelWeights(gamba, out var marketLeft, out var marketRight, out var waitForPrices);
+                    if (waitForPrices)
+                        return false;
 
-                    if (C.GambaPreferSmallerWheel)
+                    float leftWeight = marketMode ? marketLeft : gamba.LeftWheelItems.Sum(item => FindWeight(item.itemId)?.Weight ?? 0);
+                    float rightWeight = marketMode ? marketRight : gamba.RightWheelItems.Sum(item => FindWeight(item.itemId)?.Weight ?? 0);
+
+                    // 市價模式算出來已經是平均（期望值），「偏好道具少的轉盤」只剩同分時的偏好。
+                    if (marketMode)
+                    {
+                        if (C.GambaPreferSmallerWheel && leftWeight == rightWeight && leftWeight > 0)
+                        {
+                            leftWeight += 1.0f / Math.Max(1, gamba.LeftWheelItems.Length);
+                            rightWeight += 1.0f / Math.Max(1, gamba.RightWheelItems.Length);
+                        }
+                    }
+                    else if (C.GambaPreferSmallerWheel)
                     {
                         leftWeight = gamba.LeftWheelItems.Length > 0 ? leftWeight / gamba.LeftWheelItems.Length : 0;
                         rightWeight = gamba.RightWheelItems.Length > 0 ? rightWeight / gamba.RightWheelItems.Length : 0;
@@ -446,10 +463,93 @@ namespace ICE.Scheduler.Tasks
         /// <summary>輪盤決策 log 用：兩邊各列「名稱#道具ID×數量=權重」，沒登記權重的標「未登記」（新星球的獎品要靠這行補權重）。</summary>
         private static string DescribeWheels(WKSLottery gamba)
         {
+            var market = C.GambaUseMarketPrice && TCToolboxMarketIPC.Available;
             string Side(WKSLottery.WheelItems[] items) => items.Length == 0 ? "（空）" : string.Join("、", items.Select(item =>
                 $"{item.itemName}#{item.itemId}×{item.itemAmount}="
-                + (FindWeight(item.itemId) is { } w ? w.Weight.ToString() : "未登記")));
-            return $"左：{Side(gamba.LeftWheelItems)}／右：{Side(gamba.RightWheelItems)}";
+                + (FindWeight(item.itemId) is { } w ? w.Weight.ToString() : "未登記")
+                + (market ? DescribeMarketSlot(item) : "")));
+            return $"{(market ? "市價模式（每轉期望 Gil）" : "手動權重")}｜左：{Side(gamba.LeftWheelItems)}／右：{Side(gamba.RightWheelItems)}";
+        }
+
+        private static string DescribeMarketSlot(WKSLottery.WheelItems item)
+        {
+            var (baseId, kind) = Dalamud.Utility.ItemUtil.GetBaseId(item.itemId);
+            var v = MarketValueMath.ValueSlot(kind == Dalamud.Utility.ItemKind.Hq, item.itemAmount, TCToolboxMarketIPC.Quote(baseId),
+                                              FindWeight(item.itemId)?.Weight, C.GambaGilPerWeight);
+            var source = v.Source switch
+            {
+                SlotValueSource.Market => "市價",
+                SlotValueSource.Manual => v.PricePending ? "手動（市價還在查）" : "手動（沒市價）",
+                _ => "沒市價也沒權重",
+            };
+            return $"→{v.Value:N0} Gil {source}";
+        }
+
+        // 市價模式下「這一組轉盤」第一次看到的時間：還有道具在查價時最多等這麼久，逾時就照手動權重折算先決定。
+        private const long MarketWaitLimitMs = 8000;
+        private static int marketWaitSignature;
+        private static long marketWaitStart;
+
+        /// <summary>
+        /// 市價模式的兩邊分數（每轉一次的期望 Gil）。回 false＝不用市價（設定關、或 TCToolbox 連不上而退回手動）。
+        /// </summary>
+        /// <param name="waitForPrices">true＝還有道具在查價且還沒等滿，這一幀先不選。</param>
+        private static bool TryMarketWheelWeights(WKSLottery gamba, out float left, out float right, out bool waitForPrices)
+        {
+            left = right = 0;
+            waitForPrices = false;
+            if (!C.GambaUseMarketPrice)
+                return false;
+
+            var leftItems = gamba.LeftWheelItems.Select(ToSlot).ToList();
+            var rightItems = gamba.RightWheelItems.Select(ToSlot).ToList();
+            TCToolboxMarketIPC.Request(leftItems.Concat(rightItems).Select(x => x.BaseItemId)
+                                                .Concat(C.GambaItemWeights.Select(x => x.ItemId)));
+            if (!TCToolboxMarketIPC.Available)
+            {
+                TCToolboxMarketIPC.NotifyFallbackOnce("Cosmowheel weights".Loc(), "your manual weights".Loc());
+                return false;
+            }
+
+            var l = MarketValueMath.ScoreWheel(leftItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight);
+            var r = MarketValueMath.ScoreWheel(rightItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight);
+
+            var signature = HashCode.Combine(WheelSignature(gamba.LeftWheelItems), WheelSignature(gamba.RightWheelItems));
+            var now = Environment.TickCount64;
+            if (signature != marketWaitSignature || marketWaitStart == 0)
+            {
+                marketWaitSignature = signature;
+                marketWaitStart = now;
+            }
+
+            if (l.PendingSlots + r.PendingSlots > 0)
+            {
+                if (now - marketWaitStart < MarketWaitLimitMs)
+                {
+                    waitForPrices = true;
+                    return true;
+                }
+
+                if (EzThrottler.Throttle("ICE: gamba market wait timeout", 30000))
+                    IceLogging.Info($"等了 {MarketWaitLimitMs / 1000} 秒還有 {l.PendingSlots + r.PendingSlots} 格在查價，這幾格先照手動權重折算。", "[Gamba]");
+            }
+
+            left = (float)l.ExpectedValue;
+            right = (float)r.ExpectedValue;
+            return true;
+        }
+
+        private static (uint BaseItemId, bool Hq, uint Amount) ToSlot(WKSLottery.WheelItems item)
+        {
+            var (baseId, kind) = Dalamud.Utility.ItemUtil.GetBaseId(item.itemId);
+            return (baseId, kind == Dalamud.Utility.ItemKind.Hq, item.itemAmount);
+        }
+
+        private static int WheelSignature(WKSLottery.WheelItems[] items)
+        {
+            var hash = new HashCode();
+            foreach (var item in items) { hash.Add(item.itemId); hash.Add(item.itemAmount); }
+            return hash.ToHashCode();
         }
 
         /// <summary>轉盤獎品的權重條目；沒登記回 null。</summary>

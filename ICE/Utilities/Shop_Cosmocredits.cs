@@ -93,7 +93,7 @@ public class Shop_Cosmocredits
 
                     // 名稱走 Lumina（台服自帶繁中）。取不到就留空，UI 端本來就會自己再查一次。
                     var name = itemRef.ValueNullable?.Name.ExtractText() ?? string.Empty;
-                    result[itemRef.RowId] = new ItemInfo { Name = name, Cost = cost };
+                    result[itemRef.RowId] = new ItemInfo { Name = name, Cost = cost, ReceiveCount = receive.ReceiveCount };
                 }
             }
         }
@@ -107,5 +107,8 @@ public class Shop_Cosmocredits
     {
         public string Name { get; set; } = string.Empty;
         public uint Cost { get; set; }
+
+        /// <summary>一次交換拿到幾個（算每點信用點的市價用）。</summary>
+        public uint ReceiveCount { get; set; } = 1;
     }
 }
