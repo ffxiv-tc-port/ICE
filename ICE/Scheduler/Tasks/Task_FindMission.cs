@@ -1274,6 +1274,11 @@ namespace ICE.Scheduler.Tasks
                 return true;
             }
 
+            var checkedHere = ordered.Distinct().Count();
+            var unlock = ExpandChainPrerequisites(ordered, C.ProvisionalOnlyUngolded, listedNow);
+            ordered = unlock.Order;
+            var blockedFollowUps = unlock.Blocks.Select(b => b.FollowUp).ToHashSet();
+
             HashSet<uint>? demotedTail = null;
             if (C.ProvisionalOnlyUngolded)
             {
@@ -1286,7 +1291,7 @@ namespace ICE.Scheduler.Tasks
 
                 if (plan.NothingLeft)
                 {
-                    StopProvisionalGoldGrind(ordered.Distinct().Count(), checkedOtherZone, checkedUnsupported.Count, goldState, lockedIds.Count);
+                    StopProvisionalGoldGrind(checkedHere, checkedOtherZone, checkedUnsupported.Count, goldState, lockedIds.Count);
                     return true;
                 }
 
@@ -1337,13 +1342,7 @@ namespace ICE.Scheduler.Tasks
                     }
                 }
 
-                if (ordered.Count == 0 && criticalPending > 0)
-                {
-                    WaitForCriticalAlertOnly(criticalPending);
-                    return true;
-                }
-                // 同時開放的幾個裡先就位的那個＝開放後會先挑的那個，所以等待也照票據排過的順序。
-                HandleNoProvisionalMission(VoucherOrder(ordered, id => id, tierOf));
+                AfterNoProvisionalPick(ordered, blockedFollowUps, criticalPending, tierOf);
                 return true;
             }
 
