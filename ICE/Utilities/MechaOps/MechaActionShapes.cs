@@ -149,8 +149,8 @@ internal static class MechaActionShapes
         var primary = shape.Primary;
         if (ov?.Primary is { } p)
             primary = Math.Clamp(p, PrimaryMin, PrimaryMax);
-        else if (actionId == CosmicDrillActionId && shape.Kind == MechaAoeKind.Rect)
-            primary = Math.Clamp(DrillCalibratedLength, DrillLengthMin, DrillLengthMax);
+        else if (BuiltInPrimary(actionId, shape.Kind) is { } b)
+            primary = b;
 
         // ---- HalfWidth（只有矩形有意義）----
         // 🔴 非矩形的 HalfWidth 是 0，這裡**絕對不能**跟著 Clamp 到下限，
@@ -176,17 +176,50 @@ internal static class MechaActionShapes
         return Math.Clamp(ov?.AngleDeg ?? BuiltInConeAngle(actionId), ConeAngleMin, ConeAngleMax);
     }
 
-    private static float BuiltInConeAngle(uint actionId)
-        => actionId == PowerSuctionActionId ? PowerSuctionConeAngleDeg : DefaultConeAngleDeg;
+    private static float BuiltInConeAngle(uint actionId) => actionId switch
+    {
+        PowerSuctionActionId => PowerSuctionConeAngleDeg,
+        CosmicSuctionActionId => CosmicSuctionConeAngleDeg,
+        _ => DefaultConeAngleDeg,
+    };
+
+    /// <summary>
+    /// 內建校準的 Primary，沒有就回 <c>null</c>。形狀種類要和校準時一樣才套——
+    /// 改版換了 CastType 時退回 Lumina 原值，不把舊的數字套到新形狀上。
+    /// </summary>
+    private static float? BuiltInPrimary(uint actionId, MechaAoeKind kind) => (actionId, kind) switch
+    {
+        (CosmicDrillActionId, MechaAoeKind.Rect) => Math.Clamp(DrillCalibratedLength, DrillLengthMin, DrillLengthMax),
+        (PowerSuctionActionId, MechaAoeKind.Cone) => PowerSuctionCalibratedRadius,
+        (CosmicDrill73ActionId, MechaAoeKind.SelfCircle) => CosmicDrill73CalibratedRadius,
+        (CosmicSuctionActionId, MechaAoeKind.Cone) => CosmicSuctionCalibratedRadius,
+        _ => null,
+    };
 
     /// <summary>強力吸取器（駕駛員，7.3）。</summary>
     public const uint PowerSuctionActionId = 44920;
 
+    /// <summary>宇宙鑽頭（協助員，7.3）。和 7.2 的 42150 不同：表上是以自己為圓心的圓（CastType 2）。</summary>
+    public const uint CosmicDrill73ActionId = 44925;
+
+    /// <summary>宇宙吸取器（協助員，7.3）。</summary>
+    public const uint CosmicSuctionActionId = 44926;
+
     /// <summary>
-    /// 強力吸取器的內建全角。表上沒有角度（Omen=0）；實機錄製裡施放後消失的目標離面向最多 36°、
-    /// 留下的最少 46°（扣掉目標 hitbox 約 34°～45°）⇒ 全角落在 67°～90°，取中間值。
+    /// 強力吸取器的內建全角。表上沒有角度（Omen=0）；實機錄製回放的 95% 區間是 76°～88°，維持 80。
     /// </summary>
     public const float PowerSuctionConeAngleDeg = 80f;
+
+    /// <summary>宇宙吸取器的內建全角。表上沒有角度；錄製回放 95% 區間 70°～76°。</summary>
+    public const float CosmicSuctionConeAngleDeg = 74f;
+
+    /// <summary>
+    /// 7.3 三技的內建半徑＝表上 EffectRange −0.5。錄製回放顯示遊戲對這些目標量的是中心點，
+    /// 而 ICE 的涵蓋判定（預設「hitbox 算涵蓋」）會再加上目標 hitbox 0.5——不扣的話會把留下的目標畫成打得到。
+    /// </summary>
+    public const float PowerSuctionCalibratedRadius = 19.5f;
+    public const float CosmicDrill73CalibratedRadius = 3.5f;
+    public const float CosmicSuctionCalibratedRadius = 7.5f;
 
     /// <summary>取這個技能的 per-skill 覆蓋，沒有就回 <c>null</c>。</summary>
     private static MechaShapeOverride? GetOverride(uint actionId)
@@ -208,11 +241,7 @@ internal static class MechaActionShapes
 
         // 內建校準值算「預設」的一部分：42150 的預設要顯示成 4.0（實測值）而不是 Lumina 的 7.0，
         // 否則使用者一打開設定就會看到「已覆蓋」的星號，而他根本沒動過。
-        var primary = s.Primary;
-        if (actionId == CosmicDrillActionId && s.Kind == MechaAoeKind.Rect)
-            primary = Math.Clamp(DrillCalibratedLength, DrillLengthMin, DrillLengthMax);
-
-        shape = s with { Primary = primary };
+        shape = s with { Primary = BuiltInPrimary(actionId, s.Kind) ?? s.Primary };
         return true;
     }
 
