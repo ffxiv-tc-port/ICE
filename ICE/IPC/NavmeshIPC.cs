@@ -28,6 +28,21 @@ public class NavmeshIPC
             providerLoaded: () => Svc.PluginInterface.InstalledPlugins.Any(p => p.InternalName == Name && p.IsLoaded),
             logInfo: message => IceLogging.Info(message, NavFaultHandle),
             nowMs: () => System.Environment.TickCount64);
+        Mecha = new VnavMechaLink(
+            isReady: () => IsReady(),
+            isRunningOwned: owner => IsRunningOwnedRpc(owner),
+            pathfindInProgressOwned: owner => PathfindInProgressOwnedRpc(owner),
+            isRunning: () => IsRunning(),
+            pathfindInProgress: () => PathfindInProgress(),
+            isYieldingToInput: () => IsYieldingToInputRpc(),
+            pathfindAndMoveCloseToOwned: (dest, fly, range, owner) => PathfindAndMoveCloseToOwnedRpc(dest, fly, range, owner),
+            moveToOwned: (points, fly, owner) => MoveToOwnedRpc(points, fly, owner),
+            stopIfOwner: owner => StopIfOwnerRpc(owner),
+            acquireLease: (owner, ms) => AcquireSuppressionFor(owner, ms),
+            renewLease: id => RenewSuppression(id),
+            releaseLease: id => ReleaseSuppression(id),
+            setLeasedYieldOnInput: (id, on) => SetLeasedYieldOnInputRpc(id, on),
+            logInfo: message => IceLogging.Info(message, "[MechaMove]"));
     }
     public bool Installed => Utils.HasPlugin(Name);
 
@@ -90,6 +105,18 @@ public class NavmeshIPC
     // VnavOwnedRouting 靠它判斷退回舊端點。端點名寫死成字面值，理由同 PathfindAndMoveToRpc。
     [EzIPC("SimpleMove.PathfindAndMoveToOwned")] private readonly Func<Vector3, bool, string, bool> PathfindAndMoveToOwnedRpc;
     [EzIPC("Path.StopIfOwner")] private readonly Func<string, bool> StopIfOwnerRpc;
+
+    // 機甲協助員自動移動（擁有者 ICE.Mecha）。端點名寫死成字面值，理由同 PathfindAndMoveToRpc；型別照 vnavmesh IPCProvider 鏡像。
+    // 委派欄位為 null（EzIPC 沒綁上）時呼叫擲 NullReferenceException，VnavMechaLink 一樣接住當失敗。
+    [EzIPC("SimpleMove.PathfindAndMoveCloseToOwned")] private readonly Func<Vector3, bool, float, string, bool> PathfindAndMoveCloseToOwnedRpc;
+    [EzIPC("SimpleMove.PathfindInProgressOwned")] private readonly Func<string, bool> PathfindInProgressOwnedRpc;
+    [EzIPC("Path.MoveToOwned")] private readonly Action<List<Vector3>, bool, string> MoveToOwnedRpc;
+    [EzIPC("Path.IsRunningOwned")] private readonly Func<string, bool> IsRunningOwnedRpc;
+    [EzIPC("Path.SetLeasedYieldOnInput")] private readonly Func<Guid, bool, bool> SetLeasedYieldOnInputRpc;
+    [EzIPC("Path.IsYieldingToInput")] private readonly Func<bool> IsYieldingToInputRpc;
+
+    /// <summary>機甲協助員自動移動用的連線（擁有者 ICE.Mecha）。</summary>
+    internal VnavMechaLink Mecha { get; }
 
     /// <summary>ICE 自己送出的移動（<see cref="PathfindAndMoveTo"/>）。只在框架執行緒讀寫。</summary>
     private readonly VnavOwnedRouting routing;
