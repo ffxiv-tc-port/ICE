@@ -33,11 +33,6 @@ namespace ICE.Scheduler.Tasks
             prepositionedMission = 0;
         }
 
-        /// <summary>任務會走釣點導航：分支順序與 <see cref="Navmesh_MoveToMission"/> 一致（先判採集）。</summary>
-        private static bool IsFishingNavMission(uint missionId)
-            => CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var m)
-               && !m.Attributes.HasFlag(MissionAttributes.Gather) && m.Attributes.HasFlag(MissionAttributes.Fish);
-
         /// <summary>任務的寫死釣點清單；兩層都可能缺（見 <see cref="Navmesh_MoveToMission"/>）。</summary>
         private static bool TryGetFishingHoles(uint territory, Vector2 location, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out List<GatheringUtil.FisherSpotInfo>? holes)
         {

@@ -149,31 +149,56 @@ internal static class ProvisionalWindowPlan
     /// <summary>同時開放的判定寬度（現實秒）：同一份決策裡同一時段的候選秒數相等，留一點浮點餘裕。</summary>
     internal const double SameOpeningRealSeconds = 1;
 
-    /// <summary>等待中可以先前往開工點的任務：這次等待結束時會開放、而且開放的只會是這一個勾選的釣魚任務。</summary>
-    /// <param name="isFishing">任務會走釣點導航（與實際前往任務地點時的分支判定一致）。</param>
-    /// <returns>(任務, null)；不先前往時 (0, 原因)。</returns>
-    internal static (uint MissionId, string? Skip) PrepositionTarget(Decision decision, IReadOnlySet<uint> candidates, Func<uint, bool> isFishing)
+    /// <summary>等待中先就位的方式：釣魚到釣點、採集到採集點、製作回基地；None＝不就位。</summary>
+    internal enum PrepositionKind { None, Fish, Gather, Craft }
+
+    /// <summary>回基地（宇宙返回）至少要這麼多秒；離開放更近就不回，免得開放時還在傳送。</summary>
+    internal const double MinSecondsForReturnToBase = 30;
+
+    /// <summary>
+    /// 等待中要先就位的任務：這次等待結束時開放的任務裡，照候選順序（＝開放後 ICE 先接的那個）的第一個。
+    /// </summary>
+    /// <param name="candidates">勾選的候選，照挑選順序（與開放後在任務板上找的順序相同）。</param>
+    /// <param name="kindOf">任務開工前要去哪裡（與實際前往任務地點時的分支判定一致：先判採集、再判釣魚）。</param>
+    /// <param name="useWeatherForecast">false＝下一個開放的是天氣限定就不就位。</param>
+    /// <param name="weatherOverride">緊急警報蓋過天氣時的說明；非 null 時天氣限定不就位（預報不可靠）。</param>
+    /// <returns>(任務, 方式, null)；不就位時 (0, None, 原因)。</returns>
+    internal static (uint MissionId, PrepositionKind Kind, string? Skip) PrepositionPlan(Decision decision, IReadOnlyList<uint> candidates,
+                                                                                       Func<uint, PrepositionKind> kindOf, bool useWeatherForecast,
+                                                                                       string? weatherOverride)
     {
         if (decision.Kind != DecisionKind.Wait || decision.Next is not { } next)
-            return (0, "沒有預測到開放時間");
-        if (next.Kind != OpeningKind.Time)
-            return (0, "不是時間限定");
+            return (0, PrepositionKind.None, "沒有預測到開放時間");
+        if (next.Kind != OpeningKind.Time && !useWeatherForecast)
+            return (0, PrepositionKind.None, "下一個開放的是天氣限定（沒開「用天氣預報估開放時間」）");
+        if (next.Kind != OpeningKind.Time && weatherOverride != null)
+            return (0, PrepositionKind.None, $"下一個開放的是天氣限定，但{weatherOverride}");
         if (decision.WaitSeconds < next.SecondsUntil)
-            return (0, "開放時間超過單次等待上限，下一輪再判斷");
+            return (0, PrepositionKind.None, "開放時間超過單次等待上限，下一輪再判斷");
 
-        uint source = 0;
+        var opening = new HashSet<uint>();
         foreach (var o in decision.Openings)
         {
-            if (o.SecondsUntil > next.SecondsUntil + SameOpeningRealSeconds)
-                continue;
-            if (source != 0 && o.SourceId != source)
-                return (0, "同時開放的不只一個任務");
-            source = o.SourceId;
+            if (o.SecondsUntil <= next.SecondsUntil + SameOpeningRealSeconds)
+                opening.Add(o.SourceId);
         }
-        if (!candidates.Contains(source))
-            return (0, $"開放的 [{source}] 不在勾選的候選裡");
-        if (!isFishing(source))
-            return (0, $"[{source}] 不是釣魚任務");
-        return (source, null);
+        uint target = 0;
+        foreach (var id in candidates)
+        {
+            if (opening.Contains(id))
+            {
+                target = id;
+                break;
+            }
+        }
+        if (target == 0)
+            return (0, PrepositionKind.None, $"開放的 [{next.SourceId}] 不在勾選的候選裡");
+
+        var kind = kindOf(target);
+        if (kind == PrepositionKind.None)
+            return (0, PrepositionKind.None, $"[{target}] 開工前不用移動");
+        if (kind == PrepositionKind.Craft && next.SecondsUntil < MinSecondsForReturnToBase)
+            return (0, PrepositionKind.None, $"[{target}] 是製作任務，但離開放不到 {MinSecondsForReturnToBase:F0} 秒，來不及回基地");
+        return (target, kind, null);
     }
 }

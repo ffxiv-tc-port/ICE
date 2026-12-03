@@ -691,16 +691,15 @@ namespace ICE.Ui.MainUi.ModeSelect
         private static void DrawProvisionalPrepositionRow()
         {
             bool preposition = C.ProvisionalPrepositionFishing;
-            if (ImGui.Checkbox("Ride to the fishing spot while waiting".Loc() + "###ICEProvisionalPrepositionFishing", ref preposition))
+            if (ImGui.Checkbox("Go to the next mission's spot while waiting (fishing spot, gathering point, base for crafting)".Loc() + "###ICEProvisionalPrepositionFishing", ref preposition))
             {
                 C.ProvisionalPrepositionFishing = preposition;
                 C.Save();
             }
-            ImGuiEx.HelpMarker(("While Provisional Grind waits for a time-limited mission to open, if the next one to open is a single checked fishing mission, " +
-                                "I.C.E. rides to its fishing spot right away and takes the mission there as soon as it opens.\n" +
-                                "It stays put when the next opening is weather-limited, more than one mission opens at once, the mission is not fishing, " +
-                                "or the opening is more than 20 minutes away (checked again later).\n" +
-                                "Off: wait where you are and ride after the mission opens.").Loc());
+            ImGuiEx.HelpMarker(("While Provisional Grind waits for a mission to open, I.C.E. gets ready for the one it will take first when it opens: fishing - rides to a fishing spot; gathering - rides to the nearest point of its gathering route; crafting - returns to base with Duty Action I.\n" +
+                                "When several open at once, it gets ready for the first one in pick order. A weather-limited opening counts only when 'Use the weather forecast for weather-limited missions' is on and no red alert is overriding the weather.\n" +
+                                "It stays put when the opening is more than 20 minutes away (checked again later), or the mission has no spot data, is set to manual or cannot be run; it does not return to base when already there or with less than 30 s left.\n" +
+                                "Off: wait where you are and travel after the mission opens.").Loc());
         }
 
         /// <summary>限定任務模式：等開放的空檔先接其他限定／緊急任務（最後備案：勾選的一般任務）；開著才顯示安全餘裕。</summary>
@@ -717,7 +716,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 "except the ones being waited for and missions set to manual. Un-golded first; if all are golded, by the mission type order in Mission Priority. " +
                                 "Checked regular missions are the last resort.\n" +
                                 "Estimate = the longest of that mission's last 10 turn-ins (needs at least 3); with fewer turn-ins, the mission's own time limit. Gathering/fishing adds travel. " +
-                                "It must fit in the time left minus the safety margin, 30 s of fixed overhead, and 150 s to ride to the fishing spot when that option applies.\n" +
+                                "It must fit in the time left minus the safety margin, 30 s of fixed overhead, and the time to get to the next mission's spot when that option applies (150 s to a fishing spot or gathering point, 30 s back to base).\n" +
                                 "It may switch job once per wait (job priority order), counting 15 s for the switch.\n" +
                                 "A mission once taken is always finished. No filling when a checked mission's opening can't be predicted, or when it is weather-limited and the weather forecast option below is off.\n" +
                                 "Off: just wait.").Loc());

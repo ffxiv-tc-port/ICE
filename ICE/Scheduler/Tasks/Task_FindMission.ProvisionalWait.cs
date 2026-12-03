@@ -39,9 +39,12 @@ namespace ICE.Scheduler.Tasks
         private static uint provisionalAnnouncedSource;
         private static DateTime provisionalAnnouncedOpens;
 
-        /// <summary>這次等待中先前往釣點的任務；0＝不先前往（等開放後照舊再騎）。</summary>
+        /// <summary>這次等待中先就位的任務與方式；0＝不先就位（等開放後照舊前往）。</summary>
         private static uint provisionalPreposition;
+        private static Plan.PrepositionKind provisionalPrepositionKind;
         private static bool provisionalPrepositionArrived;
+        private static Vector3 provisionalPrepositionLoc;
+        private static readonly DutyReturnCaster prepositionCaster = new();
 
         internal static void ResetProvisionalWait()
         {
@@ -224,7 +227,7 @@ namespace ICE.Scheduler.Tasks
                             + (capped ? $"先等上限 {(long)decision.WaitSeconds} 秒重查一次" : $"等 {(long)decision.WaitSeconds} 秒後重查")
                             + $"。各候選（←＝依連續任務前置）：{detail}", ProvisionalHandle);
 
-            BeginProvisionalPreposition(decision, provisionalWait.Candidates);
+            BeginProvisionalPreposition(decision, candidates);
 
             P.TaskManager.Enqueue(WaitForProvisionalOpening, "Waiting for the next provisional mission to open",
                 new ECommons.Automation.NeoTaskManager.TaskManagerConfiguration(
@@ -280,53 +283,93 @@ namespace ICE.Scheduler.Tasks
             return true;
         }
 
-        /// <summary>等待開始時決定要不要先前往下一個開放任務的釣點；選點與開放後前往共用同一套。</summary>
-        private static void BeginProvisionalPreposition(Plan.Decision decision, HashSet<uint> candidates)
+        /// <summary>任務開工前要去哪裡；分支順序與 <see cref="Navmesh_MoveToMission"/> 一致（先判採集、再判釣魚，其餘不移動＝製作）。</summary>
+        private static Plan.PrepositionKind PrepositionKindOf(uint missionId)
+        {
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var m))
+                return Plan.PrepositionKind.None;
+            if (m.Attributes.HasFlag(MissionAttributes.Gather))
+                return Plan.PrepositionKind.Gather;
+            if (m.Attributes.HasFlag(MissionAttributes.Fish))
+                return Plan.PrepositionKind.Fish;
+            return m.Attributes.HasFlag(MissionAttributes.Craft) ? Plan.PrepositionKind.Craft : Plan.PrepositionKind.None;
+        }
+
+        private static string PrepositionLabel(Plan.PrepositionKind kind) => kind switch
+        {
+            Plan.PrepositionKind.Fish => "釣點",
+            Plan.PrepositionKind.Gather => "採集點",
+            Plan.PrepositionKind.Craft => "基地",
+            _ => "?",
+        };
+
+        /// <summary>這次等待要怎麼就位（含設定與緊急警報判斷）；不就位時回 None 與原因。</summary>
+        private static (uint MissionId, Plan.PrepositionKind Kind, string? Skip) PlanPreposition(Plan.Decision decision, IReadOnlyList<uint> candidates)
+            => C.ProvisionalPrepositionFishing
+                ? Plan.PrepositionPlan(decision, candidates, PrepositionKindOf, C.ProvisionalGapFillUseWeatherForecast, WeatherOverrideText(decision))
+                : (0, Plan.PrepositionKind.None, "設定已關閉");
+
+        /// <summary>等待開始時決定要不要先就位（釣點／採集點／基地）；釣點的選點與開放後前往共用同一套。</summary>
+        private static void BeginProvisionalPreposition(Plan.Decision decision, IReadOnlyList<uint> candidates)
         {
             var previous = provisionalPreposition;
+            var previousKind = provisionalPrepositionKind;
             provisionalPreposition = 0;
+            provisionalPrepositionKind = Plan.PrepositionKind.None;
             provisionalPrepositionArrived = false;
 
-            uint target = 0;
+            var (target, kind, skip) = PlanPreposition(decision, candidates);
             List<GatheringUtil.FisherSpotInfo>? holes = null;
-            string? skip;
-            if (!C.ProvisionalPrepositionFishing)
-                skip = "設定已關閉";
-            else
-            {
-                (target, skip) = Plan.PrepositionTarget(decision, candidates, IsFishingNavMission);
-                if (skip == null)
-                    skip = PrepositionBlocker(target, out holes);
-            }
+            var gatherLoc = Vector3.Zero;
+            if (skip == null)
+                skip = PrepositionBlocker(target, kind, out holes, out gatherLoc);
 
             if (skip != null)
             {
                 // 上一段等待替別的任務先騎出去、這次不去了：只停 ICE 自己的移動並丟掉那個點。
-                if (previous != 0 && fishingHoleMission == previous)
+                if (previous != 0 && (previousKind == Plan.PrepositionKind.Gather || fishingHoleMission == previous))
                 {
                     if (P.Navmesh.Installed)
                         P.Navmesh.StopOwn();
-                    ResetNavigationSelection();
+                    if (fishingHoleMission == previous)
+                        ResetNavigationSelection();
                 }
-                IceLogging.Info($"限定任務：這次等待不先前往釣點（{skip}），開放後照舊前往。", ProvisionalHandle);
+                IceLogging.Info($"限定任務：這次等待不先就位（{skip}），開放後照舊前往。", ProvisionalHandle);
                 return;
             }
 
-            if (fishingHoleMission != target || fishingHoleLoc == Vector3.Zero || !holes!.Any(s => s.FishingSpot == fishingHoleLoc))
+            switch (kind)
             {
-                if (fishingHoleLoc != Vector3.Zero)
-                    P.Navmesh.StopOwn();
-                SelectFishingHole(target, holes!);
+                case Plan.PrepositionKind.Fish:
+                    if (fishingHoleMission != target || fishingHoleLoc == Vector3.Zero || !holes!.Any(s => s.FishingSpot == fishingHoleLoc))
+                    {
+                        if (fishingHoleLoc != Vector3.Zero)
+                            P.Navmesh.StopOwn();
+                        SelectFishingHole(target, holes!);
+                    }
+                    prepositionedMission = target;
+                    IceLogging.Info($"限定任務：等待中先前往任務 [{target}] 的釣點 {fishingHoleLoc}（目前距離 {Player.DistanceTo(fishingHoleLoc):N1}），開放後在那裡直接接任務。", ProvisionalHandle);
+                    break;
+                case Plan.PrepositionKind.Gather:
+                    if (previous != 0 && previous != target && previousKind == Plan.PrepositionKind.Gather)
+                        P.Navmesh.StopOwn();
+                    provisionalPrepositionLoc = gatherLoc;
+                    IceLogging.Info($"限定任務：等待中先前往任務 [{target}] 的採集點 {gatherLoc}（離玩家最近的路線點，目前距離 {Player.DistanceTo(gatherLoc):N1}），開放後從那裡開始。", ProvisionalHandle);
+                    break;
+                case Plan.PrepositionKind.Craft:
+                    prepositionCaster.Start();
+                    IceLogging.Info($"限定任務：下一個開放的 [{target}] 是製作任務，等待中先用宇宙返回回基地（最多 {DutyReturnCaster.GiveUpMs / 1000} 秒）。", ProvisionalHandle);
+                    break;
             }
-            prepositionedMission = target;
             provisionalPreposition = target;
-            IceLogging.Info($"限定任務：等待中先前往任務 [{target}] 的釣點 {fishingHoleLoc}（目前距離 {Player.DistanceTo(fishingHoleLoc):N1}），開放後在那裡直接接任務。", ProvisionalHandle);
+            provisionalPrepositionKind = kind;
         }
 
-        /// <summary>與 <see cref="Navmesh_MoveToMission"/> 不移動就放行的那幾種情況一致；可以前往回 null。</summary>
-        private static string? PrepositionBlocker(uint missionId, out List<GatheringUtil.FisherSpotInfo>? holes)
+        /// <summary>與 <see cref="Navmesh_MoveToMission"/> 不移動就放行的那幾種情況一致；可以就位回 null。</summary>
+        private static string? PrepositionBlocker(uint missionId, Plan.PrepositionKind kind, out List<GatheringUtil.FisherSpotInfo>? holes, out Vector3 gatherLoc)
         {
             holes = null;
+            gatherLoc = Vector3.Zero;
             if (!CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var entry))
                 return $"[{missionId}] 不在任務表裡";
             if (!C.MissionConfig.TryGetValue(missionId, out var config))
@@ -337,46 +380,85 @@ namespace ICE.Scheduler.Tasks
                 return $"[{missionId}] 未支援";
             if (entry.TerritoryId != Player.Territory)
                 return $"[{missionId}] 不在目前區域";
-            if (!P.Navmesh.Installed)
-                return "沒有安裝 vnavmesh";
-            if (!TryGetFishingHoles(entry.TerritoryId, entry.MapPosition, out holes))
-                return $"[{missionId}] 沒有釣點資料";
-            return null;
+            switch (kind)
+            {
+                case Plan.PrepositionKind.Fish:
+                    if (!P.Navmesh.Installed)
+                        return "沒有安裝 vnavmesh";
+                    if (!TryGetFishingHoles(entry.TerritoryId, entry.MapPosition, out holes))
+                        return $"[{missionId}] 沒有釣點資料";
+                    return null;
+                case Plan.PrepositionKind.Gather:
+                    if (!P.Navmesh.Installed)
+                        return "沒有安裝 vnavmesh";
+                    var route = GatheringRouteLoader.GetRoute(entry.TerritoryId, entry.MapPosition);
+                    if (route == null || route.Count == 0)
+                        return $"[{missionId}] 沒有採集路線資料";
+                    gatherLoc = route.OrderBy(x => Player.DistanceTo(x.LandZone)).First().LandZone;
+                    return null;
+                case Plan.PrepositionKind.Craft:
+                    if (!Task_Repair.TryGetHubCenter(out var center))
+                        return $"目前區域 {Player.Territory} 沒有登記據點座標";
+                    if (Player.DistanceTo(new Vector2(center.X, center.Z)) < Task_Repair.HubRadius)
+                        return $"[{missionId}] 是製作任務，已經在基地範圍內";
+                    return null;
+                default:
+                    return $"[{missionId}] 開工前不用移動";
+            }
         }
 
-        /// <summary>等待任務每幀呼叫：往選好的釣點走，到了就停手等開放。</summary>
+        /// <summary>等待任務每幀呼叫：往選好的點走（或施放宇宙返回），到了就停手等開放。</summary>
         private static void TickProvisionalPreposition()
         {
             var target = provisionalPreposition;
             if (target == 0 || provisionalPrepositionArrived)
                 return;
 
-            if (fishingHoleMission != target || fishingHoleLoc == Vector3.Zero)
+            switch (provisionalPrepositionKind)
             {
-                provisionalPreposition = 0;
-                IceLogging.ChatInfo($"限定任務：等待中先前往任務 [{target}] 釣點的選擇被清掉，改成開放後再前往。", ProvisionalHandle);
-                return;
+                case Plan.PrepositionKind.Fish:
+                    if (fishingHoleMission != target || fishingHoleLoc == Vector3.Zero)
+                    {
+                        provisionalPreposition = 0;
+                        IceLogging.ChatInfo($"限定任務：等待中先前往任務 [{target}] 釣點的選擇被清掉，改成開放後再前往。", ProvisionalHandle);
+                        return;
+                    }
+                    if (!Task_NavmeshMove.NavToDestination(fishingHoleLoc))
+                        return;
+                    provisionalPrepositionArrived = true;
+                    IceLogging.Info($"限定任務：等待中已抵達任務 [{target}] 的釣點 {fishingHoleLoc}，開放後直接接任務。", ProvisionalHandle);
+                    return;
+                case Plan.PrepositionKind.Gather:
+                    if (!Task_NavmeshMove.NavToDestination(provisionalPrepositionLoc))
+                        return;
+                    provisionalPrepositionArrived = true;
+                    IceLogging.Info($"限定任務：等待中已抵達任務 [{target}] 的採集點 {provisionalPrepositionLoc}，開放後從這裡開始。", ProvisionalHandle);
+                    return;
+                case Plan.PrepositionKind.Craft:
+                    var outcome = prepositionCaster.Step(out var why);
+                    if (outcome == DutyReturnCaster.Outcome.Pending)
+                        return;
+                    provisionalPrepositionArrived = true;
+                    IceLogging.Info(outcome == DutyReturnCaster.Outcome.Arrived
+                        ? $"限定任務：等待中已回到基地（{prepositionCaster.ElapsedSec:F1} 秒），開放後在基地接製作任務 [{target}]。"
+                        : $"限定任務：等待中回基地放棄（{prepositionCaster.ElapsedSec:F1} 秒）：{why}；照舊在原地等。", ProvisionalHandle);
+                    return;
             }
-
-            if (!Task_NavmeshMove.NavToDestination(fishingHoleLoc))
-                return;
-
-            provisionalPrepositionArrived = true;
-            IceLogging.Info($"限定任務：等待中已抵達任務 [{target}] 的釣點 {fishingHoleLoc}，開放後直接接任務。", ProvisionalHandle);
         }
 
-        /// <summary>等待因停止、已有任務或勾選改變而結束：還在往釣點走就只停 ICE 自己的移動。</summary>
+        /// <summary>等待因停止、已有任務或勾選改變而結束：還在往釣點／採集點走就只停 ICE 自己的移動（宇宙返回施放中的不中斷）。</summary>
         private static void StopProvisionalPreposition(string reason)
         {
             if (provisionalPreposition == 0 || provisionalPrepositionArrived)
                 return;
+            var kind = provisionalPrepositionKind;
             provisionalPreposition = 0;
-            if (!P.Navmesh.Installed)
+            if (kind == Plan.PrepositionKind.Craft || !P.Navmesh.Installed)
                 return;
             // StopOwn 連算路中的那一筆也停，沒送過就不動作。
             var r = P.Navmesh.StopOwn();
             if (r.HadIssued)
-                IceLogging.Info($"限定任務：等待結束（{reason}），停下前往釣點的移動：{r.Why}（{r.Kind}）", ProvisionalHandle);
+                IceLogging.Info($"限定任務：等待結束（{reason}），停下前往{PrepositionLabel(kind)}的移動：{r.Why}（{r.Kind}）", ProvisionalHandle);
         }
     }
 }

@@ -30,8 +30,19 @@ internal static class ProvisionalGapFillPlan
     /// <summary>換職業（含關掉任務板再開）。</summary>
     internal const double JobSwitchSeconds = 15;
 
-    /// <summary>填空做完後要先騎到下一個任務的釣點（實機單程中位約 66 秒，跨地圖更長）。</summary>
+    /// <summary>填空做完後要先騎到下一個任務的釣點／採集點（實機單程中位約 66 秒，跨地圖更長）。</summary>
     internal const double PrepositionTravelSeconds = 150;
+
+    /// <summary>填空做完後要先回基地（宇宙返回：讀條、冷卻與傳送，<c>DutyReturnCaster</c> 的放棄上限）。</summary>
+    internal const double ReturnToBaseSeconds = 30;
+
+    /// <summary>空檔之後先就位要預留的秒數；不就位＝0。</summary>
+    internal static double PrepositionSeconds(ProvisionalWindowPlan.PrepositionKind kind) => kind switch
+    {
+        ProvisionalWindowPlan.PrepositionKind.Fish or ProvisionalWindowPlan.PrepositionKind.Gather => PrepositionTravelSeconds,
+        ProvisionalWindowPlan.PrepositionKind.Craft => ReturnToBaseSeconds,
+        _ => 0,
+    };
 
     internal const int MinMarginSeconds = 30;
     internal const int MaxMarginSeconds = 600;
@@ -132,14 +143,15 @@ internal static class ProvisionalGapFillPlan
         return new(Math.Max(0, bestCut), best, weather);
     }
 
-    internal static double Budget(double secondsUntilOpening, int marginSeconds, bool prepositionAfter, bool switchJob)
+    /// <param name="prepositionSeconds">空檔之後先就位的時間（<see cref="PrepositionSeconds"/>）。</param>
+    internal static double Budget(double secondsUntilOpening, int marginSeconds, double prepositionSeconds, bool switchJob)
         => secondsUntilOpening - ClampMargin(marginSeconds) - OverheadSeconds
-           - (prepositionAfter ? PrepositionTravelSeconds : 0) - (switchJob ? JobSwitchSeconds : 0);
+           - Math.Max(0, prepositionSeconds) - (switchJob ? JobSwitchSeconds : 0);
 
     /// <summary>任務板上目前職業的候選（呼叫端已照偏好排序）：挑第一個來得及做完的。</summary>
-    internal static Pick ChooseOnBoard(IReadOnlyList<Candidate> offered, double secondsUntilOpening, int marginSeconds, bool prepositionAfter)
+    internal static Pick ChooseOnBoard(IReadOnlyList<Candidate> offered, double secondsUntilOpening, int marginSeconds, double prepositionSeconds)
     {
-        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionAfter, switchJob: false);
+        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionSeconds, switchJob: false);
         if (offered.Count == 0)
             return new(0, 0, budget, "任務板上沒有目前職業可接的勾選一般任務");
 
@@ -164,9 +176,9 @@ internal static class ProvisionalGapFillPlan
     /// <summary>照職業優先序挑第一個「有勾選任務來得及做完（含換職業）」的其他職業；只看單一職業的任務。</summary>
     internal static (uint JobId, Pick Pick) ChooseJob(IReadOnlyList<uint> jobPrio, uint currentJob, IReadOnlySet<uint> tried,
                                                     IReadOnlyList<Candidate> enabled, double secondsUntilOpening, int marginSeconds,
-                                                    bool prepositionAfter)
+                                                    double prepositionSeconds)
     {
-        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionAfter, switchJob: true);
+        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionSeconds, switchJob: true);
         foreach (var job in jobPrio)
         {
             if (job == currentJob || tried.Contains(job))
@@ -216,9 +228,9 @@ internal static class ProvisionalGapFillPlan
 
     /// <summary>照 <see cref="OrderSpecial"/> 的順序挑第一個來得及做完的；要換職業的多扣換職業時間，<paramref name="allowSwitch"/>＝false 時不考慮。</summary>
     internal static SpecialPick ChooseSpecial(IReadOnlyList<SpecialCandidate> pool, double secondsUntilOpening, int marginSeconds,
-                                              bool prepositionAfter, bool allowSwitch)
+                                              double prepositionSeconds, bool allowSwitch)
     {
-        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionAfter, switchJob: false);
+        var budget = Budget(secondsUntilOpening, marginSeconds, prepositionSeconds, switchJob: false);
         if (pool.Count == 0)
             return new(null, 0, budget, false, false, "任務板上沒有其他可接的限定／緊急任務");
         var allGolded = true;
@@ -239,7 +251,7 @@ internal static class ProvisionalGapFillPlan
                 noEstimate++;
                 continue;
             }
-            var b = c.SwitchJob ? Budget(secondsUntilOpening, marginSeconds, prepositionAfter, switchJob: true) : budget;
+            var b = c.SwitchJob ? Budget(secondsUntilOpening, marginSeconds, prepositionSeconds, switchJob: true) : budget;
             var need = est + Math.Max(0, c.Timing.ExtraSeconds);
             if (need <= b)
                 return new(c, need, b, fromLimit, allGolded, null);
@@ -256,4 +268,19 @@ internal static class ProvisionalGapFillPlan
         return new(null, shortest < double.MaxValue ? shortest : 0, budget, false, allGolded,
                    $"任務板上其他 {pool.Count} 個限定／緊急任務都不行（{string.Join("；", parts)}）");
     }
+
+    // 舊呼叫形式（只有釣魚就位）：true＝騎到釣點 PrepositionTravelSeconds。
+    internal static double Budget(double secondsUntilOpening, int marginSeconds, bool prepositionAfter, bool switchJob)
+        => Budget(secondsUntilOpening, marginSeconds, prepositionAfter ? PrepositionTravelSeconds : 0, switchJob);
+
+    internal static Pick ChooseOnBoard(IReadOnlyList<Candidate> offered, double secondsUntilOpening, int marginSeconds, bool prepositionAfter)
+        => ChooseOnBoard(offered, secondsUntilOpening, marginSeconds, prepositionAfter ? PrepositionTravelSeconds : 0);
+
+    internal static (uint JobId, Pick Pick) ChooseJob(IReadOnlyList<uint> jobPrio, uint currentJob, IReadOnlySet<uint> tried,
+                                                    IReadOnlyList<Candidate> enabled, double secondsUntilOpening, int marginSeconds, bool prepositionAfter)
+        => ChooseJob(jobPrio, currentJob, tried, enabled, secondsUntilOpening, marginSeconds, prepositionAfter ? PrepositionTravelSeconds : 0);
+
+    internal static SpecialPick ChooseSpecial(IReadOnlyList<SpecialCandidate> pool, double secondsUntilOpening, int marginSeconds,
+                                              bool prepositionAfter, bool allowSwitch)
+        => ChooseSpecial(pool, secondsUntilOpening, marginSeconds, prepositionAfter ? PrepositionTravelSeconds : 0, allowSwitch);
 }

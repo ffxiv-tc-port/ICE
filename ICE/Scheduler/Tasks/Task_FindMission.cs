@@ -68,8 +68,8 @@ namespace ICE.Scheduler.Tasks
             P.TaskManager.Enqueue(OpenMissionUi, "Opening it on proper class");
             P.TaskManager.Enqueue(RefreshSelectedMissions, "Refreshing the list of viable missions");
             BeginRoundSource();
-            if (ShouldScanCritical(out var criticalCheckedOnly))
-                EnqueueCriticalAlertCheck(criticalCheckedOnly);
+            if (ShouldScanCritical(out var criticalScanMode))
+                EnqueueCriticalAlertCheck(criticalScanMode);
             if (IsGoldListRound)
             {
                 P.TaskManager.Enqueue(TabTasksCheck, "Checking which tabs to check for gold list missions");

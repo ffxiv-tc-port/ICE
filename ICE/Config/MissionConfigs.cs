@@ -351,7 +351,7 @@ namespace ICE.Config
         /// <summary>上面那個「連續幾次」。小於 1 一律當 1。</summary>
         public int ProvisionalDemoteAfterMisses { get; set; } = 2;
 
-        /// <summary>限定任務模式等開放時，下一個開放的只會是一個勾選的釣魚任務，就先騎到它的釣點等。新鍵，預設開。</summary>
+        /// <summary>限定任務模式等開放時，先替開放後第一個要接的任務就位：釣魚到釣點、採集到採集點、製作回基地（鍵名沿用舊的只釣魚版，舊設定照讀）。預設開。</summary>
         public bool ProvisionalPrepositionFishing { get; set; } = true;
 
         /// <summary>限定任務模式等開放的空檔夠長時，先接任務板上其他的限定／緊急任務填空，都不行才接勾選的一般任務（見 ProvisionalGapFillPlan）。預設關。</summary>
@@ -654,7 +654,7 @@ namespace ICE.Config
         public bool ShowDummyD { get; set; } = false;
 
         public bool DisablePathfindingToRedAlert { get; set; } = false;
-        /// <summary>緊急任務結束後先回基地再接下一個任務。舊設定檔缺這個鍵時讀回預設值 true。</summary>
+        /// <summary>緊急警報期間做過緊急任務、ICE 再也接不到下一個時回基地一次（Task_CriticalReturn）。舊設定檔缺這個鍵時讀回預設值 true。</summary>
         public bool ReturnToBaseAfterCritical { get; set; } = true;
         /// <summary>緊急警報期間（緊急分頁有緊急任務）每個模式都先接緊急任務（Task_FindMission.Alert）。使用者要求，預設開。</summary>
         public bool CriticalFirstDuringAlert { get; set; } = true;

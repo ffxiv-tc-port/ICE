@@ -82,8 +82,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGuiEx.HelpMarker(criticalFirstHelp);
             }
 
-            var returnAfterCriticalLabel = "Return to base after a Critical Mission".Loc();
-            var returnAfterCriticalHelp = ("When a Critical Mission ends (turned in, abandoned or timed out), ICE uses Duty Action I to return to base once, then picks up the next mission as usual.\n" +
+            var returnAfterCriticalLabel = "Return to base when a red alert is over".Loc();
+            var returnAfterCriticalHelp = ("After doing critical missions in a red alert, once ICE can no longer take another one (the alert is over, or none is left that it can do), it uses Duty Action I to return to base once, then picks up the next mission as usual. While another critical mission can still be taken, it takes that one instead of returning.\n" +
                                 "If it cannot get back within 30 seconds (action unavailable, mecha event, not in a known zone), it gives up and carries on; the reason is written to the log.\n" +
                                 "Not done when ICE is about to stop (e.g. Stop after current mission).").Loc();
             if (SettingsSearch.Row(returnAfterCriticalLabel, returnAfterCriticalHelp))

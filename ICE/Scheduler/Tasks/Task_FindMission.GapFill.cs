@@ -89,7 +89,7 @@ namespace ICE.Scheduler.Tasks
             {
                 DeadlineNote = DescribeForecastDeadline(decision, deadline, decidedUtc),
             };
-            if (blocker == null && Gap.Budget(deadline.SecondsUntil, C.ProvisionalGapFillMarginSeconds, PrepositionAfterGap(ctx), switchJob: false) <= 0)
+            if (blocker == null && Gap.Budget(deadline.SecondsUntil, C.ProvisionalGapFillMarginSeconds, Gap.PrepositionSeconds(PrepositionAfterGap(ctx)), switchJob: false) <= 0)
                 blocker = "空檔扣掉安全餘裕與固定成本後沒有剩";
             if (blocker != null)
             {
@@ -138,14 +138,12 @@ namespace ICE.Scheduler.Tasks
                    + $"{decidedUtc.AddSeconds(w.SecondsUntil).ToLocalTime():HH:mm:ss} 開始；填空截止＝本機 {decidedUtc.AddSeconds(deadline.SecondsUntil).ToLocalTime():HH:mm:ss}（{by}）";
         }
 
-        /// <summary>空檔結束後會先騎到釣點＝要多留騎過去的時間；用不截斷的等待判（這輪被單次上限截斷，之後那輪照樣會去）。</summary>
-        private static bool PrepositionAfterGap(GapFillContext ctx)
+        /// <summary>空檔結束後會先就位（釣點／採集點／回基地）＝要多留那段時間；用不截斷的等待判（這輪被單次上限截斷，之後那輪照樣會去）。</summary>
+        private static Plan.PrepositionKind PrepositionAfterGap(GapFillContext ctx)
         {
-            if (!C.ProvisionalPrepositionFishing)
-                return false;
             var d = ctx.Decision;
             var uncapped = d with { WaitSeconds = Math.Max(d.WaitSeconds, d.Next!.Value.SecondsUntil) };
-            return Plan.PrepositionTarget(uncapped, ctx.Candidates.ToHashSet(), IsFishingNavMission).Skip == null;
+            return PlanPreposition(uncapped, ctx.Candidates).Kind;
         }
 
         private static bool? OpenGapFillTab(BoardTab tab)
@@ -282,9 +280,10 @@ namespace ICE.Scheduler.Tasks
             return sb.ToString();
         }
 
-        private static string GapFillCosts(int margin, bool preposition, bool switchJob)
+        private static string GapFillCosts(int margin, Plan.PrepositionKind preposition, bool switchJob)
             => $"安全餘裕 {margin}、固定 {Gap.OverheadSeconds:F0}"
-               + (preposition ? $"、之後騎到釣點 {Gap.PrepositionTravelSeconds:F0}" : string.Empty)
+               + (preposition == Plan.PrepositionKind.None ? string.Empty
+                  : $"、之後{(preposition == Plan.PrepositionKind.Craft ? "回" : "前往")}{PrepositionLabel(preposition)} {Gap.PrepositionSeconds(preposition):F0}")
                + (switchJob ? $"、換職業 {Gap.JobSwitchSeconds:F0}" : string.Empty);
 
         /// <summary>先挑任務板上其他的限定／緊急任務；沒有來得及的才去一般分頁找勾選的一般任務。</summary>
@@ -299,7 +298,7 @@ namespace ICE.Scheduler.Tasks
             var job = Player.JobId;
 
             var pool = GapFillSpecialPool(ctx, job, out var excluded);
-            var pick = Gap.ChooseSpecial(pool, secondsUntil, margin, preposition, allowSwitch: !gapFillSwitchedJob);
+            var pick = Gap.ChooseSpecial(pool, secondsUntil, margin, Gap.PrepositionSeconds(preposition), allowSwitch: !gapFillSwitchedJob);
             ctx.SpecialPool = $"候選（挑選順序）：{DescribeSpecialPool(pool)}；排除：{excluded}";
 
             if (pick.Chosen is { } chosen)
@@ -469,7 +468,7 @@ namespace ICE.Scheduler.Tasks
             var costs = GapFillCosts(margin, preposition, switchJob: false);
             var special = $"限定／緊急：{ctx.SpecialSkip}（{ctx.SpecialPool}）";
 
-            var pick = Gap.ChooseOnBoard(GapFillOffered(x, job), secondsUntil, margin, preposition);
+            var pick = Gap.ChooseOnBoard(GapFillOffered(x, job), secondsUntil, margin, Gap.PrepositionSeconds(preposition));
             if (pick.MissionId != 0 && x.StellerMissions.FirstOrDefault(m => m.MissionId == pick.MissionId) is { } row)
             {
                 var name = CosmicHelper.SheetMissionDict[pick.MissionId].Name;
@@ -490,7 +489,7 @@ namespace ICE.Scheduler.Tasks
             if (!gapFillSwitchedJob)
             {
                 var tried = new HashSet<uint> { job };
-                var (switchTo, jobPick) = Gap.ChooseJob(C.JobPrio, job, tried, GapFillOtherJobs(job), secondsUntil, margin, preposition);
+                var (switchTo, jobPick) = Gap.ChooseJob(C.JobPrio, job, tried, GapFillOtherJobs(job), secondsUntil, margin, Gap.PrepositionSeconds(preposition));
                 if (switchTo != 0)
                 {
                     IceLogging.Info($"限定任務空檔：{special}；目前職業 {(Job)job} 也沒有可接的勾選一般任務（{reason}）；換到 {(Job)switchTo} 找填空任務"

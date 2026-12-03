@@ -65,6 +65,37 @@ internal static class CriticalAlertPlan
     internal static bool ShouldEndWait(bool enabled, (uint Current, uint Scheduled)? weather, uint exhaustedWeather)
         => enabled && weather is { } w && w.Current != w.Scheduled && w.Current != exhaustedWeather;
 
+    /// <summary>
+    /// 「緊急警報結束後回基地」的狀態：正在做的是不是緊急任務（Armed）、這場警報做過還沒回基地的（Pending）。
+    /// 契約：任務結束才把 Armed 轉成 Pending；Pending 只在 ICE 已經接不到下一個緊急任務時取用一次。只在框架執行緒用。
+    /// </summary>
+    internal sealed class ReturnState
+    {
+        public uint Armed { get; private set; }
+        public uint Pending { get; private set; }
+
+        public void Reset() => (Armed, Pending) = (0, 0);
+
+        /// <summary>開始（或接手）處理一個任務；非緊急任務清掉 Armed，不動 Pending（警報中插做別的不取消回基地）。</summary>
+        public void NoteActive(uint missionId, bool isCritical) => Armed = isCritical ? missionId : 0;
+
+        /// <summary>任務結束回到「沒有任務」：剛結束的是緊急任務而且設定開著就記成待回基地。</summary>
+        public void NoteEnded(bool enabled)
+        {
+            if (Armed != 0 && enabled)
+                Pending = Armed;
+            Armed = 0;
+        }
+
+        /// <returns>true＝有待回基地的而且設定開著；不論結果都清掉。</returns>
+        public bool TakePending(bool enabled, out uint missionId)
+        {
+            missionId = Pending;
+            Pending = 0;
+            return missionId != 0 && enabled;
+        }
+    }
+
     /// <summary>這輪看完緊急分頁、沒有接任何一個時要記下的天氣：警報中＝目前天氣（同一場警報不再為它結束等待），否則 0。</summary>
     internal static uint ExhaustedWeather((uint Current, uint Scheduled)? weather)
         => weather is { } w && w.Current != w.Scheduled ? w.Current : 0;

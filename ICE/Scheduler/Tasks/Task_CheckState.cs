@@ -264,18 +264,9 @@ namespace ICE.Scheduler.Tasks
                         }
                     }
 
-                    // 排在精製／自行修理之前：那兩條收尾直接接任務，會把這一次回基地吃掉。
-                    // 回基地那一趟收尾回到 Start，精製／修理在下一輪照常判斷。
-                    if (Task_CriticalReturn.Take(out var criticalMissionId))
-                    {
-                        SchedulerMain.State = IceState.HubReturn;
-                        Task_HubActivities.RepairNpc = repairVendor;
-                        Task_HubActivities.RelicTurnin = canTurnin;
-                        Task_HubActivities.CosmoBuy = canBuyItems;
-                        Task_HubActivities.CanGamba = canGamba;
-                        Task_HubActivities.CriticalMissionId = criticalMissionId;
-                    }
-                    else if (extractSpiritbond && CosmicHelper.GatheringJobList.Contains(currentJob))
+                    // 緊急任務結束不在這裡回基地：記成待回基地，下一輪找任務確認這場警報已經接不到才回（Task_FindMission.Alert）。
+                    Task_CriticalReturn.NoteEnded();
+                    if (extractSpiritbond && CosmicHelper.GatheringJobList.Contains(currentJob))
                     {
                         IceLogging.Info("Extracting spiritbond is enabled. And you have some to extract. Going to go do so now", "[Task: Check State]");
                         SchedulerMain.State = IceState.Spiritbond;

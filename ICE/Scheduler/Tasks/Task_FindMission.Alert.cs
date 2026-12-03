@@ -32,32 +32,61 @@ namespace ICE.Scheduler.Tasks
             public List<(uint Id, int Order)> Rows { get; } = [];
         }
 
-        /// <summary>這一輪要不要先看緊急分頁；<paramref name="checkedOnly"/>＝只接勾選的（開關關著、限定任務模式有勾緊急任務）。</summary>
-        private static bool ShouldScanCritical(out bool checkedOnly)
+        /// <summary>緊急分頁檢查這一輪要做什麼。</summary>
+        private enum CriticalScanMode
         {
-            checkedOnly = false;
-            if (C.CriticalFirstDuringAlert)
-                return true;
-            if (IsGoldListRound || C.XPRelicGrind || !C.GrindProvisionals)
-                return false;
-            checkedOnly = true;
-            var territory = Player.Territory;
-            foreach (var (id, config) in C.MissionConfig)
-            {
-                if (config.Enabled && CosmicHelper.SheetMissionDict.TryGetValue(id, out var info)
-                    && info.Attributes.HasFlag(MissionAttributes.Critical) && info.TerritoryId == territory)
-                    return true;
-            }
-            return false;
+            /// <summary>「緊急警報期間先做緊急任務」開著：全部可接的都接。</summary>
+            Take,
+            /// <summary>開關關著、限定任務模式有勾緊急任務：只接勾選的。</summary>
+            TakeChecked,
+            /// <summary>都不接，只為「警報結束後回基地」判斷還有沒有這個模式會接的緊急任務。</summary>
+            DetectOnly,
         }
 
-        private static void EnqueueCriticalAlertCheck(bool checkedOnly)
+        /// <summary>這一輪要不要先看緊急分頁。</summary>
+        private static bool ShouldScanCritical(out CriticalScanMode mode)
+        {
+            mode = CriticalScanMode.Take;
+            if (C.CriticalFirstDuringAlert)
+                return true;
+            mode = CriticalScanMode.TakeChecked;
+            if (!IsGoldListRound && !C.XPRelicGrind && C.GrindProvisionals)
+            {
+                var territory = Player.Territory;
+                foreach (var (id, config) in C.MissionConfig)
+                {
+                    if (config.Enabled && CosmicHelper.SheetMissionDict.TryGetValue(id, out var info)
+                        && info.Attributes.HasFlag(MissionAttributes.Critical) && info.TerritoryId == territory)
+                        return true;
+                }
+            }
+            mode = CriticalScanMode.DetectOnly;
+            return Task_CriticalReturn.HasPending;
+        }
+
+        /// <summary>這場警報做過緊急任務、現在 ICE 已經接不到下一個：回基地一次（取代各模式這一輪原本的流程）。</summary>
+        private static bool TryReturnAfterAlert(string why, string detail)
+        {
+            if (!Task_CriticalReturn.TakePending(out var lastCritical))
+                return false;
+            IceLogging.Info($"緊急警報：{why}；這場警報做過緊急任務（最後是 [{lastCritical}]），現在回基地一次。{detail}", AlertHandle);
+            P.TaskManager.Tasks.Clear();
+            Task_HubActivities.RepairNpc = false;
+            Task_HubActivities.RelicTurnin = false;
+            Task_HubActivities.CosmoBuy = false;
+            Task_HubActivities.CanGamba = false;
+            Task_HubActivities.CriticalMissionId = lastCritical;
+            SchedulerMain.State = IceState.HubReturn;
+            return true;
+        }
+
+        private static void EnqueueCriticalAlertCheck(CriticalScanMode mode)
         {
             var scan = new AlertScan();
             P.TaskManager.Enqueue(() => OpenGapFillTab(BoardTab.Critical), "Opening the critical tab to check for a red alert");
             P.TaskManager.Enqueue(() => FrameDelay(16), "Delaying 16 frames for the tab");
             P.TaskManager.Enqueue(() => ReadCriticalTab(scan), "Reading the critical tab");
-            P.TaskManager.Enqueue(() => CheckCriticalAlert(scan, checkedOnly), "Taking a critical mission first during a red alert");
+            P.TaskManager.Enqueue(() => CheckCriticalAlert(scan, mode), "Taking a critical mission first during a red alert");
         }
 
         private static bool? ReadCriticalTab(AlertScan scan)
@@ -95,7 +124,7 @@ namespace ICE.Scheduler.Tasks
             return sb.ToString();
         }
 
-        private static bool? CheckCriticalAlert(AlertScan scan, bool checkedOnly)
+        private static bool? CheckCriticalAlert(AlertScan scan, CriticalScanMode mode)
         {
             if (CosmicHelper.CurrentLunarMission != 0)
                 return true;
@@ -116,7 +145,8 @@ namespace ICE.Scheduler.Tasks
                 if (info.TerritoryId != Player.Territory) { nOther++; continue; }
                 if (MissionSupport.IsUnsupported(id)) { nUnsupported++; continue; }
                 if (IsRefusalSkipped(id)) { nRefused++; continue; }
-                if (checkedOnly && !config.Enabled) { nUnchecked++; continue; }
+                if (mode != CriticalScanMode.Take && !config.Enabled) { nUnchecked++; continue; }
+                if (mode == CriticalScanMode.DetectOnly && !info.Jobs.Contains(job)) continue;
 
                 uint useJob = 0;
                 var jobRank = 0;
@@ -148,6 +178,7 @@ namespace ICE.Scheduler.Tasks
                 alertFailedJobs.Clear();
                 alertLastSignature = string.Empty;
                 alertExhaustedWeather = Alert.ExhaustedWeather(weather);
+                TryReturnAfterAlert("緊急分頁沒有緊急任務了", $"（{DescribeAlert(weather)}）");
                 return true;
             }
 
@@ -161,6 +192,13 @@ namespace ICE.Scheduler.Tasks
             if (nUnsupported > 0) excluded.Add($"ICE 跑不動 {nUnsupported}");
             if (nRefused > 0) excluded.Add($"被遊戲拒絕暫停中 {nRefused}");
             if (nUnchecked > 0) excluded.Add($"沒勾選 {nUnchecked}（「緊急警報期間先做緊急任務」關著，只接勾選的）");
+            if (mode == CriticalScanMode.DetectOnly)
+            {
+                // 開關關著：這一輪不接，只看這個模式自己還會不會接（勾選、目前職業），不會就回基地。
+                if (rows.Count == 0)
+                    TryReturnAfterAlert($"緊急分頁的 {seen.Count} 個緊急任務都不是這個模式會接的（勾選且目前職業）", string.Empty);
+                return true;
+            }
             if (nNoGear > 0) excluded.Add($"要換職業但沒有可用套裝 {nNoGear}");
             if (gold == null) excluded.Add("讀不到金星狀態");
             var candidates = string.Join("、", Alert.Order(pool).Take(12).Select(c =>
@@ -174,6 +212,8 @@ namespace ICE.Scheduler.Tasks
                 if (signature != alertLastSignature)
                     IceLogging.Info($"緊急警報：緊急分頁有 {seen.Count} 個緊急任務，但沒有可接的（{pick.Skip}）；照各模式原本的方式找任務。{detail}", AlertHandle);
                 alertLastSignature = signature;
+                if (TryReturnAfterAlert($"緊急分頁有 {seen.Count} 個緊急任務，但沒有可接的（{pick.Skip}）", detail))
+                    return true;
                 AlertChatOnce($"緊急警報：緊急分頁上沒有 ICE 能接的緊急任務（{pick.Skip}），照常找任務。");
                 return true;
             }
