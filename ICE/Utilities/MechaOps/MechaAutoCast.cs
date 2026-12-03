@@ -121,6 +121,7 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info(
             $"開始：evRow={armedEvRow}；技能={armedAction}；已驗證 DataId=[{string.Join(",", MechaAutoDecision.VerifiedPersonalIds.Order())}]"
             + $"；物件列軸=[{string.Join(",", MechaObjectNames.PersonalAxisIds(armedEvRow).Order())}]"
+            + $"；不算阻擋 DataId=[{string.Join(",", MechaAutoDecision.NeverContestedIds.Order())}]"
             + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}",
             Prefix);
     }
@@ -417,7 +418,7 @@ internal static unsafe class MechaAutoCast
         var detail = r.Reason switch
         {
             MechaAutoReason.Busy => $"（{i.BusyCondition}）",
-            MechaAutoReason.BlockerInRange => $"（{r.WideBlockers} 個，第一個 DataId {r.FirstBlockerDataId}）",
+            MechaAutoReason.BlockerInRange => $"（{r.WideBlockers} 個，第一個 DataId {r.FirstBlockerDataId}；窄形狀內個人目標 {r.NarrowPersonal}）",
             MechaAutoReason.OnlyUnverifiedTarget => $"（{r.NarrowUnverified} 個）",
             MechaAutoReason.PersonalProgressFull or MechaAutoReason.PersonalProgressUnknown
                 => $"（pers={i.PersonalProgress}/{i.PersonalProgressMax}）",
