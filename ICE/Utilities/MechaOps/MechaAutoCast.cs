@@ -121,7 +121,6 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info(
             $"開始：evRow={armedEvRow}；技能={armedAction}；已驗證 DataId=[{string.Join(",", MechaAutoDecision.VerifiedPersonalIds.Order())}]"
             + $"；物件列軸=[{string.Join(",", MechaObjectNames.PersonalAxisIds(armedEvRow).Order())}]"
-            + $"；不算阻擋 DataId=[{string.Join(",", MechaAutoDecision.NeverContestedIds.Order())}]"
             + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}",
             Prefix);
     }

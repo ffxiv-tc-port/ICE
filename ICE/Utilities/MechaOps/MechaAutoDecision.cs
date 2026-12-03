@@ -5,7 +5,8 @@ namespace ICE.Utilities.MechaOps;
 // 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針反射呼叫這些方法回放錄製，改這裡要一起改探針。
 //  - 「個人目標」要兩軸都同意：資料表物件列軸（AxisPersonalIds）＋已驗證清單，再加執行期
 //    CardStand 與 EntityId＝0xE0000000。只過物件列軸的不打，也算避讓對象。
-//  - 不變式：寬形狀內有任何避讓對象（不在 NeverContestedIds）就不放；略過原因的先後只影響記成哪一種。
+//  - 協助員一場只有一個技能、只對一種目標有效 ⇒ 只看 DataId 在物件列軸的物件，其餘一律不看。
+//  - 不變式：放＝窄形狀內有已驗證個人目標且寬形狀內同類型未驗證為 0；物件列軸空＝永遠不放。
 //  - 刻意不用 MechaObjectiveTracker.OwnerOf：evRow 6 的身份分流永遠走後備，判不出歸屬。
 
 /// <summary>決策結果的大類。</summary>
@@ -42,7 +43,7 @@ internal enum MechaAutoReason
 
 /// <summary>
 /// 一個附近物件的純值快照。<paramref name="Ignorable"/>＝這種物件不可能是技能目標
-/// （玩家、坐騎、寵物等），判定時整個略過；其餘除了 <see cref="MechaAutoDecision.NeverContestedIds"/> 一律參與避讓判定。
+/// （玩家、坐騎、寵物等），判定時整個略過；其餘也只有 DataId 在物件列軸的才參與判定。
 /// </summary>
 internal readonly record struct MechaAutoObject(
     uint DataId,
@@ -113,9 +114,6 @@ internal static class MechaAutoDecision
 {
     /// <summary>錄製驗證過「不會被別人打掉」的協助員個人目標（法恩娜兩場）。</summary>
     public static readonly IReadOnlySet<uint> VerifiedPersonalIds = new HashSet<uint> { 2014941, 2014943 };
-
-    /// <summary>避讓判定略過（只收逐一確認過的）：2014717 野外探測器是繳交點；2014818 駕駛員玻璃塊經使用者確認協助員技能打不到。</summary>
-    public static readonly IReadOnlySet<uint> NeverContestedIds = new HashSet<uint> { 2014717, 2014818 };
 
     /// <summary>執行期的「沒有伺服器實體」值；個人目標一律是它。</summary>
     public const uint InvalidEntityId = 0xE0000000;
@@ -214,7 +212,7 @@ internal static class MechaAutoDecision
         uint firstBlocker = 0;
         foreach (var o in i.Objects)
         {
-            if (o.Ignorable || NeverContestedIds.Contains(o.DataId))
+            if (o.Ignorable || !i.AxisPersonalIds.Contains(o.DataId))
                 continue;
 
             if (IsVerifiedPersonal(o, i.AxisPersonalIds))
@@ -224,7 +222,7 @@ internal static class MechaAutoDecision
                 continue;
             }
 
-            if (i.AxisPersonalIds.Contains(o.DataId) && NarrowHit(i.Narrow, i.Origin, i.Rotation, o.Position, o.Hitbox))
+            if (NarrowHit(i.Narrow, i.Origin, i.Rotation, o.Position, o.Hitbox))
                 unverified++;
 
             if (WideTouch(i.Wide, i.Origin, i.Rotation, o.Position, o.Hitbox))
