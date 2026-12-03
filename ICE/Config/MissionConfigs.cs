@@ -313,6 +313,10 @@ namespace ICE.Config
         // ⚠️ 預設保守的那一邊是刻意的，改預設要由使用者裁決。
         public bool MechaShowFullPlayerNames { get; set; } = false;
 
+        // ---- 協助員自動施放（Utilities/MechaOps/MechaAutoCast.cs）----
+        // 🔴 紅線例外的總開關，預設關。開著也只是讓「開始」鈕出現：每場仍要手動按開始。
+        public bool MechaHelperAutoCast { get; set; } = false;
+
         #endregion
 
         #region MissionSettings

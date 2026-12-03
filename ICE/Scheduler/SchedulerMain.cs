@@ -4,6 +4,7 @@ using ECommons.GameHelpers;
 using ICE.IPC;
 using ICE.Sounds;
 using ICE.Utilities.Cosmic_Helper;
+using ICE.Utilities.MechaOps;
 using static ICE.Enums.IceState;
 
 namespace ICE.Scheduler
@@ -13,6 +14,8 @@ namespace ICE.Scheduler
         internal static bool EnablePlugin()
         {
             lastStopReason = "";
+            // 機甲協助員自動施放與 ICE 排程互斥：排程一啟動就停。
+            MechaAutoCast.Stop("ICE automation started".Loc(), chat: true);
             State = Start;
             // 第一步之前就掛上 YesAlready／TextAdvance 的暫停，不等下一幀的 Tick。
             Handlers.YesAlreadyManager.Tick();
@@ -53,6 +56,8 @@ namespace ICE.Scheduler
         {
             IceLogging.Debug("Stopping the plugin state", "[Schedular - Disable Plugin]");
             RecordStop(stopReason);
+            // 🔴 ICE.Disable（TCToolbox 急停）也走這裡：排程是不是 Idle 都要停機甲協助員自動施放。
+            MechaAutoCast.Stop("Stopped by ICE stop or emergency stop".Loc(), chat: true);
             P.TaskManager.Abort();
             State = IceState.Idle;
             Handlers.YesAlreadyManager.Tick();

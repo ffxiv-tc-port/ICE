@@ -212,11 +212,14 @@ public sealed partial class ICE : IDalamudPlugin
             // 機甲事件錄製（debug，/ice d）。🔑 一定要排在 monitor 之後——它只讀 monitor
             // 已經發布的快照，排前面會慢一幀。錄製沒開時第一行就 return。
             MechaEventRecorder.Tick();
+            // 協助員自動施放：沒按開始時第一行就 return。排在錄製之後，CAST 的 src 欄才對得上。
+            MechaAutoCast.Tick();
         }
         else
         {
             if (SchedulerMain.State != IceState.Idle)
                 PlayerHandlers.DisablePlugin(StopReasons.LeftZone);
+            MechaAutoCast.OnPlayerUnavailable();
         }
         GenericManager.Tick();
         TextAdvancedManager.Tick();
@@ -267,6 +270,7 @@ public sealed partial class ICE : IDalamudPlugin
         // 🔴 Artisan 可能已經先卸載了 —— ClearAll 內部逐筆攔 IpcNotReadyError。
         GenericHelpers.Safe(() => CosmicSolverOverride.ClearAll("ICE 正在卸載"));
         GenericHelpers.Safe(() => FinalQualityTarget.ClearAll("ICE 正在卸載"));
+        GenericHelpers.Safe(() => MechaAutoCast.Stop("ICE 正在卸載"));
         GenericHelpers.Safe(() => Svc.Framework.Update -= Tick);
         GenericHelpers.Safe(() => Svc.ClientState.TerritoryChanged -= OnTerritoryChange);
         GenericHelpers.Safe(() => Svc.PluginInterface.UiBuilder.Draw -= windowSystem.Draw);

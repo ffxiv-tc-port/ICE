@@ -9,6 +9,7 @@ namespace ICE.Ui
 {
     /// <summary>
     /// 機甲行動狀態視窗。純顯示、零自動化：不施放技能、不走位、不報名。
+    /// 唯一例外是協助員自動施放那一列（<see cref="MechaAutoCastRow"/>，自己的總開關、每場手動開始）。
     /// 區塊各有子開關，全部掛在總開關 <c>C.ShowMechaAoeOverlay</c> 底下。
     /// 🔴 這個檔案完全不碰遊戲的原生結構，只讀 <see cref="MechaOpsMonitor"/> 發布的
     ///    不可變快照。所有指標存取都集中在 Framework 執行緒的 monitor 裡。
@@ -49,6 +50,9 @@ namespace ICE.Ui
         /// </summary>
         public static bool HasContent()
         {
+            // 協助員自動施放那一列不受技能範圍總開關管（它有自己的總開關，預設關）。
+            if (MechaAutoCastRow.ShouldDraw())
+                return true;
             if (!C.ShowMechaAoeOverlay)
                 return false;
             if (!C.ShowMechaCooldowns && !C.ShowMechaTargets && !C.ShowMechaProcAlert
@@ -104,10 +108,24 @@ namespace ICE.Ui
         {
             var drewSomething = false;
 
+            if (MechaAutoCastRow.ShouldDraw())
+            {
+                MechaAutoCastRow.Draw();
+                drewSomething = true;
+            }
+
+            // 技能範圍總開關關著時，這個視窗只為上面那一列而開。
+            if (!C.ShowMechaAoeOverlay)
+                return;
+
             // 排程與緊急事件放最上面：它們是「隨時掃視」的資訊，
             // 而且在機甲階段以外這個視窗往往只有這兩行。
             if (C.ShowMechaSchedule)
-                drewSomething = DrawSchedule();
+            {
+                if (drewSomething)
+                    ImGui.Separator();
+                drewSomething |= DrawSchedule();
+            }
 
             // 駕駛申請書緊接在排程後面：兩者是同一個決策的兩半——
             //「下一場幾點」與「我報得了名嗎」。

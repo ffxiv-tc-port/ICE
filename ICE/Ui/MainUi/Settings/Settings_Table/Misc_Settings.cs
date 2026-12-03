@@ -858,6 +858,34 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
             }
 
+            // ── 協助員自動施放 ────────────────────────────────────────────────
+            // 不套 ImRaii.Disabled(!showMechaAoe)：它和「有沒有畫技能範圍」無關。
+            if (ImGui_Tools.PageSection("Ground Support Auto-Cast".Loc(), "ICEMechaSecAutoCast"))
+            {
+                bool autoCast = C.MechaHelperAutoCast;
+                if (ImGui.Checkbox("Enable Ground Support Auto-Cast".Loc() + "###ICEMechaHelperAutoCast", ref autoCast))
+                {
+                    C.MechaHelperAutoCast = autoCast;
+                    C.Save();
+                }
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip(("Off by default. When on, the mecha ops window gets a Start button while you are " +
+                                      "ground support in a mecha event (Phaenna's two events only).\n" +
+                                      "After you press Start, ICE presses Cosmic Drill / Cosmic Suction for you whenever one " +
+                                      "of your own small targets is in range - those are spawned for you alone, so nobody " +
+                                      "else can lose them to you. If anything else is in range (a pilot's target, or " +
+                                      "anything it cannot identify) it holds off.\n" +
+                                      "It never moves you, turns you, hands in, signs up, or does anything as a pilot.\n" +
+                                      "It stops by itself when the event ends, when you leave or your role changes, when ICE " +
+                                      "is stopped (including the TCToolbox emergency stop), or when one of your targets " +
+                                      "nearby vanishes while you had not cast - and says so in chat.\n" +
+                                      "Loading in, changing zone or logging in never starts it; press Start for every event.").Loc());
+                }
+            }
+
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────
             // ⚠️ 這一節整節**不套** ImRaii.Disabled(!showMechaAoe)：右鍵選單、角色名遮蔽
             //    與錄製器都跟「有沒有畫技能範圍」無關，總開關關著時它們照樣有作用
