@@ -963,33 +963,17 @@ namespace ICE.Scheduler.Tasks
                 uint? rawBestId = null;
                 float rawBestScore = float.NegativeInfinity;
 
+                var bars = new Dictionary<int, (int Current, int Needed)>(XPTable.Count);
+                foreach (var (type, bar) in XPTable)
+                    bars[type] = (bar.CurrentXP, bar.NeededXP);
+
                 foreach (var kvp in rewardMissions)
                 {
                     uint missionId = kvp.Key;
-                    var reward = kvp.Value;
-                    float score = 0f;
-                    IceLogging.Debug($"Currently checking mission: {missionId}");
-
-                    foreach (var rewardEntry in reward)
-                    {
-                        IceLogging.Debug($"Checking for value: {rewardEntry.Key}");
-                        if (urgencies.TryGetValue(rewardEntry.Key, out var urgency))
-                        {
-                            IceLogging.Info($"Checking urgency for: {rewardEntry.Key}");
-                            float contribution = urgency * rewardEntry.Value;
-
-                            // Only add positive contributions (high urgency rewards)
-                            if (contribution > 0)
-                            {
-                                score += contribution;
-                                IceLogging.Info($"Adding positive score: {contribution}");
-                            }
-                            else
-                            {
-                                IceLogging.Debug($"Skipping negative score: {contribution}");
-                            }
-                        }
-                    }
+                    float score = RelicXpRate.Score(kvp.Value, urgencies, bars, out var uncappedScore);
+                    IceLogging.Info(score != uncappedScore
+                        ? $"[Mission: {missionId}] 經驗分數 {score:0.###}（獎勵量夾在還需要的經驗；不夾為 {uncappedScore:0.###}）"
+                        : $"[Mission: {missionId}] 經驗分數 {score:0.###}", tip);
 
                     if (score > rawBestScore)
                     {

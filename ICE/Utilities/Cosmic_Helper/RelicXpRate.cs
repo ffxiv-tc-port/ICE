@@ -35,4 +35,40 @@ internal static class RelicXpRate
 
     /// <summary>經驗分數 ÷ 期望分鐘；分鐘不是正數時回 0，不讓壞資料變成無限大搶走挑選。</summary>
     internal static float PerMinute(float score, double minutes) => minutes > 0 ? (float)(score / minutes) : 0f;
+
+    /// <summary>
+    /// 某類經驗實際用得到的獎勵量：夾在這類還需要的量（<paramref name="neededXp"/>－<paramref name="currentXp"/>）。
+    /// 還需要量 ≤ 0 時照原值，不讓全滿的類別把所有候選壓成同分 0。
+    /// </summary>
+    internal static float CappedReward(float reward, int currentXp, int neededXp)
+    {
+        var remaining = (long)neededXp - currentXp;
+        return remaining > 0 ? System.Math.Min(reward, remaining) : reward;
+    }
+
+    /// <summary>
+    /// 經驗分數＝Σ 急迫度 × <see cref="CappedReward"/>，只加正的貢獻；沒有急迫度的類別不計，
+    /// <paramref name="bars"/> 缺某類＝那類不夾。<paramref name="uncapped"/> 是不夾量時的同一個分數（給 log 比對）。
+    /// </summary>
+    internal static float Score(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<int, float>> rewards,
+                                System.Collections.Generic.IReadOnlyDictionary<int, float> urgencies,
+                                System.Collections.Generic.IReadOnlyDictionary<int, (int Current, int Needed)> bars,
+                                out float uncapped)
+    {
+        float score = 0f;
+        uncapped = 0f;
+        foreach (var (type, reward) in rewards)
+        {
+            if (!urgencies.TryGetValue(type, out var urgency))
+                continue;
+            var effective = bars.TryGetValue(type, out var bar) ? CappedReward(reward, bar.Current, bar.Needed) : reward;
+            var contribution = urgency * effective;
+            if (contribution > 0)
+                score += contribution;
+            var raw = urgency * reward;
+            if (raw > 0)
+                uncapped += raw;
+        }
+        return score;
+    }
 }
