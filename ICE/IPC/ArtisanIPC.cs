@@ -25,6 +25,9 @@ namespace ICE.IPC
         [EzIPC] public Func<uint, string[]> GetAvailableSolverTypes;
         [EzIPC] public Func<uint, string, bool> SetTemporarySolverByType;
         [EzIPC] public Action<uint> ClearTemporaryRecipeSettings;
+        // 宇宙連續製作任務第二件成品的品質目標（%，0＝清除）；ClearTemporaryRecipeSettings 會一併清掉。
+        // 舊版 Artisan 沒有這個端點：SafeWrapper.AnyException 回 false ⇒ 呼叫端照舊（FinalQualityTarget）。
+        [EzIPC] public Func<uint, int, bool> SetTemporaryQualityTarget;
 
         /// <summary>Artisan 專家求解器的<b>定義類別</b>全名。</summary>
         /// <remarks>

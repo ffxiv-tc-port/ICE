@@ -241,6 +241,7 @@ public sealed partial class ICE : IDalamudPlugin
         // 🔴 同樣放在 Player.Available 的判斷**外面**：登出／跨區時任務會歸 0，
         //    那正是該還原的時機，不是該停止檢查的時機。
         CosmicSolverOverride.SyncMission();
+        FinalQualityTarget.SyncMission();
     }
 
     // 同步上游：離開宇宙探索區就把浮動視窗關掉，避免離開後視窗殘留在畫面上。
@@ -264,6 +265,7 @@ public sealed partial class ICE : IDalamudPlugin
         // 還會被我們設進去的求解器接管（Artisan 的臨時設定只在它自己重載時才消失）。
         // 🔴 Artisan 可能已經先卸載了 —— ClearAll 內部逐筆攔 IpcNotReadyError。
         GenericHelpers.Safe(() => CosmicSolverOverride.ClearAll("ICE 正在卸載"));
+        GenericHelpers.Safe(() => FinalQualityTarget.ClearAll("ICE 正在卸載"));
         GenericHelpers.Safe(() => Svc.Framework.Update -= Tick);
         GenericHelpers.Safe(() => Svc.ClientState.TerritoryChanged -= OnTerritoryChange);
         GenericHelpers.Safe(() => Svc.PluginInterface.UiBuilder.Draw -= windowSystem.Draw);
