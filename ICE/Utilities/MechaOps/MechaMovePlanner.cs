@@ -23,8 +23,6 @@ internal enum MechaDeliverWhy
     None = 0,
     Full = 1,
     OnTheWay = 2,
-    FinalPhase = 3,
-    LastCall = 4,
 }
 
 internal static class MechaMovePlanner
@@ -66,18 +64,11 @@ internal static class MechaMovePlanner
     /// <summary>這麼久沒找到合格站位，門檻降到 1。</summary>
     public const long LowerThresholdAfterMs = 12_000;
 
-    public const float FinalProgress = 0.85f;
-    public const float LastCallProgress = 0.90f;
-
-    /// <summary>進度 ≥85% 後只在離探測器這麼近的目標裡找。</summary>
-    public const float FinalProbeRadius = 25f;
-
     public const int FullPers = 17;
     public const int OnTheWayPers = 8;
     public const float OnTheWayProbeDistance = 15f;
-    public const int FinalPers = 3;
 
-    /// <summary>上面三個門檻的基準個人上限（法恩娜實機是 20）。</summary>
+    /// <summary>上面兩個門檻的基準個人上限（法恩娜實機是 20）。</summary>
     public const int PersBasis = 20;
 
     /// <summary>以 <see cref="PersBasis"/> 為基準的門檻換算到這一場的個人上限（無條件進位、至少 1）；上限不明照原值。</summary>
@@ -152,13 +143,13 @@ internal static class MechaMovePlanner
     }
 
     /// <summary>
-    /// 窄形狀內至少幾個才算合格站位：<paramref name="minTargets"/>；進度 ≥85% 或已經
-    /// <see cref="LowerThresholdAfterMs"/> 沒找到合格站位時降到 1。
+    /// 窄形狀內至少幾個才算合格站位：<paramref name="minTargets"/>；已經
+    /// <see cref="LowerThresholdAfterMs"/> 沒找到合格站位時降到 1。事件進度不影響門檻（打到事件結束）。
     /// </summary>
-    public static int Threshold(int minTargets, float progress, long msSinceGood)
+    public static int Threshold(int minTargets, long msSinceGood)
     {
         var k = Math.Max(1, minTargets);
-        if (progress >= FinalProgress || msSinceGood >= LowerThresholdAfterMs)
+        if (msSinceGood >= LowerThresholdAfterMs)
             return 1;
         return k;
     }
@@ -180,26 +171,11 @@ internal static class MechaMovePlanner
         return best;
     }
 
-    /// <summary>進度 ≥85% 後只留離最近探測器 25 公尺內的目標；進度不明照原樣。</summary>
-    public static IReadOnlyList<MechaMoveTarget> FinalFilter(IReadOnlyList<MechaMoveTarget> targets, IReadOnlyList<Vector3> probes, float progress)
-    {
-        if (!(progress >= FinalProgress) || probes.Count == 0)
-            return targets;
-        var kept = new List<MechaMoveTarget>(targets.Count);
-        foreach (var t in targets)
-        {
-            NearestProbe(t.Position, probes, out var d);
-            if (d <= FinalProbeRadius)
-                kept.Add(t);
-        }
-        return kept;
-    }
-
     /// <summary>
-    /// 繳交觸發（上限 20 時的數字；其他上限等比換算）：pers ≥17（或滿）；pers ≥8 且探測器 ≤15m；
-    /// 進度 ≥85% 時 pers ≥3；進度 ≥90% 時 pers &gt;0。pers 或探測器不明＝不觸發。
+    /// 繳交觸發（上限 20 時的數字；其他上限等比換算）：pers ≥17（或滿）；pers ≥8 且探測器 ≤15m。
+    /// pers 或探測器不明＝不觸發。刻意不依事件進度提早繳交：沒有駕駛員時提早收尾會讓進度停住。
     /// </summary>
-    public static MechaDeliverWhy ShouldDeliver(int pers, int persMax, float probeDistance, float progress)
+    public static MechaDeliverWhy ShouldDeliver(int pers, int persMax, float probeDistance)
     {
         if (pers <= 0 || !float.IsFinite(probeDistance))
             return MechaDeliverWhy.None;
@@ -207,10 +183,6 @@ internal static class MechaMovePlanner
             return MechaDeliverWhy.Full;
         if (pers >= ScaledPers(OnTheWayPers, persMax) && probeDistance <= OnTheWayProbeDistance)
             return MechaDeliverWhy.OnTheWay;
-        if (progress >= LastCallProgress)
-            return MechaDeliverWhy.LastCall;
-        if (progress >= FinalProgress && pers >= ScaledPers(FinalPers, persMax))
-            return MechaDeliverWhy.FinalPhase;
         return MechaDeliverWhy.None;
     }
 
@@ -443,13 +415,9 @@ internal static class MechaMovePlanner
         return n;
     }
 
-    /// <summary>換區門檻：設定 ≤0＝移動中門檻；進度 ≥85% 降到 1（與站位門檻同一個時點）。</summary>
-    public static int ZoneThreshold(int setting, int minTargets, float progress)
-    {
-        if (progress >= FinalProgress)
-            return 1;
-        return Math.Max(1, setting > 0 ? setting : minTargets);
-    }
+    /// <summary>換區門檻：設定 ≤0＝移動中門檻。</summary>
+    public static int ZoneThreshold(int setting, int minTargets)
+        => Math.Max(1, setting > 0 ? setting : minTargets);
 
     /// <summary>
     /// 巡邏集合裡要去哪一區：目標數 ≥ <paramref name="k"/> 的區域裡取最多的（同數取近），

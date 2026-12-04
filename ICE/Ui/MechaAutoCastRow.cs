@@ -114,7 +114,7 @@ internal static class MechaAutoCastRow
             "It casts only once you stand still with at least " +
             "the minimum number of your targets in range (Min Targets While Moving), turns you to face them (see the auto-face option), " +
             "and hands in at the nearest field probe when you carry 17 of 20 or more (8 or more with a probe within 15 m; " +
-            "near the end of the event 3 or more, then anything; scaled to the event's own limit).\n" +
+            "scaled to the event's own limit), and keeps going like this until the event ends.\n" +
             "It never mounts or dismounts, never changes your game settings, and never touches pilot actions.\n" +
             "Press a movement key, push the stick or hold both mouse buttons and it steps aside; " +
             "1.5 seconds after you stop it carries on from where you are.\n" +

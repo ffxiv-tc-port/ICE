@@ -70,7 +70,7 @@ internal static unsafe class MechaMoveController
         Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}；巡邏最近 {PatrolZones()} 區；換區門檻={(ZoneMinTargets() > 0 ? ZoneMinTargets().ToString() : $"跟門檻（{MinTargets()}）")}"
             + $"；轉向={(face ? "遊戲函式（遊戲設定開著）" : $"走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走；{faceWhy}）")}"
             + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : narrow.IsRect ? $"矩形 長 {narrow.Radius:F1}m×半寬 {narrow.HalfWidth:F1}m" : $"圓 {narrow.Radius:F1}m")}"
-            + $"；繳交門檻={MechaMovePlanner.ScaledPers(MechaMovePlanner.FullPers, persMax)}/{MechaMovePlanner.ScaledPers(MechaMovePlanner.OnTheWayPers, persMax)}/{MechaMovePlanner.ScaledPers(MechaMovePlanner.FinalPers, persMax)}（個人上限 {persMax}）"
+            + $"；繳交門檻={MechaMovePlanner.ScaledPers(MechaMovePlanner.FullPers, persMax)}/{MechaMovePlanner.ScaledPers(MechaMovePlanner.OnTheWayPers, persMax)}（個人上限 {persMax}）"
             + $"；區域={zones.Count}；探測器={probes.Count}（標記從這一刻起才強制取樣，0 會在 1 秒內補上）；pers={pers}/{persMax}");
     }
 

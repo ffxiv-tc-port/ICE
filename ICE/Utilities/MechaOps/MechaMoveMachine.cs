@@ -77,7 +77,7 @@ internal sealed class MechaMoveObs
     public int Pers { get; init; } = -1;
     public int PersMax { get; init; } = -1;
 
-    /// <summary>事件進度比例；NaN＝不知道。</summary>
+    /// <summary>事件進度比例；NaN＝不知道。只印進 log，不影響任何決策。</summary>
     public float Progress { get; init; } = float.NaN;
 
     /// <summary>技能冷卻剩餘（秒）；NaN＝不知道。</summary>
@@ -387,7 +387,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         var probe = MechaMovePlanner.NearestProbe(o.Position, o.Probes, out var probeDist);
         if (Phase == MechaMovePhase.Deliver)
             return StepDeliver(o, probe, probeDist, ownActive);
-        var why = MechaMovePlanner.ShouldDeliver(o.Pers, o.PersMax, probeDist, o.Progress);
+        var why = MechaMovePlanner.ShouldDeliver(o.Pers, o.PersMax, probeDist);
         if (why != MechaDeliverWhy.None && probe >= 0)
             return BeginDeliver(o, o.Probes[probe], probeDist, why, ownActive);
 
@@ -401,8 +401,8 @@ internal sealed class MechaMoveMachine(Action<string> log)
     private MechaMoveCommand StepHunt(MechaMoveObs o, bool ownActive)
     {
         var now = o.Now;
-        var targets = MechaMovePlanner.InPatrolZones(MechaMovePlanner.FinalFilter(o.Targets, o.Probes, o.Progress), o.Zones, patrolIdx);
-        CurrentThreshold = MechaMovePlanner.Threshold(o.MinTargets, o.Progress, now - lastGoodAt);
+        var targets = MechaMovePlanner.InPatrolZones(o.Targets, o.Zones, patrolIdx);
+        CurrentThreshold = MechaMovePlanner.Threshold(o.MinTargets, now - lastGoodAt);
         var cd = float.IsFinite(o.CooldownRemaining) ? MathF.Max(0f, o.CooldownRemaining) : 0f;
 
         switch (Phase)
@@ -475,7 +475,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             return SetStand(o, b, "規劃");
         }
 
-        var k = MechaMovePlanner.ZoneThreshold(o.ZoneMinTargets, o.MinTargets, o.Progress);
+        var k = MechaMovePlanner.ZoneThreshold(o.ZoneMinTargets, o.MinTargets);
         var zone = MechaMovePlanner.ChoosePatrolZone(o.Position, o.Zones, patrolIdx, targets, k);
         var here = ZoneHere(o);
         string why;

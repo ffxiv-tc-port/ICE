@@ -970,8 +970,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.TextDisabled("?");
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
-                                      "until then it waits in the area it is in. 0 = same as Min Targets While Moving. " +
-                                      "Near the end of the event (85% or more) one target is enough.").Loc());
+                                      "until then it waits in the area it is in. 0 = same as Min Targets While Moving.").Loc());
 
                 // 協助員自動參加（整串）：自己的總開關，預設關；細項只在開著時可改。
                 bool autoJoin = C.MechaHelperAutoJoin;
