@@ -414,8 +414,19 @@ internal static class MechaAutoDecision
     /// <summary>自我檢查只看離自己這麼近的消失（協助員目標約 80 公尺外會被剔除）。</summary>
     public const float SelfCheckRadius = 60f;
 
-    /// <summary>消失前這段時間內自己施放過（含手動）＝可能是自己打的。</summary>
+    /// <summary>消失前這段時間內自己施放過（含手動）＝可能是自己打的。各技能的視窗都不短於這個值。</summary>
     public const long OwnCastWindowMs = 6000;
+
+    /// <summary>42150 打中到消失量到 7.0～7.8 秒（其他三招都在 6 秒內）⇒ 取量到上緣加約 1 秒。</summary>
+    public const long RectDrillOwnCastWindowMs = 9000;
+
+    /// <summary>自己施放 <paramref name="actionId"/> 之後這麼久內的消失算「可能是自己打的」。</summary>
+    public static long OwnCastWindowFor(uint actionId)
+        => actionId == RectDrillActionId ? RectDrillOwnCastWindowMs : OwnCastWindowMs;
+
+    /// <summary>「施放後 N 秒」實增診斷的 N：要等過該技能的消失延遲，否則實增被低估。</summary>
+    public static long VerifyDelayFor(uint actionId)
+        => actionId == RectDrillActionId ? RectDrillOwnCastWindowMs : 5000;
 
     /// <summary>消失後等這麼久再下結論：事件結束與繳交的訊號最多晚約 2 秒才到。</summary>
     public const long VanishGraceMs = 4000;
@@ -424,19 +435,22 @@ internal static class MechaAutoDecision
     public const long TransitionLeadMs = 3000;
 
     /// <summary>
-    /// 一筆已驗證個人目標的消失是否可疑。可疑＝60 公尺內、前 6 秒沒有自己施放、
-    /// 消失前後沒有事件轉換（結束、旗標變化、繳交）。時刻都是同一個單調時鐘的毫秒；0＝從沒發生。
+    /// 一筆已驗證個人目標的消失是否可疑。可疑＝60 公尺內、上一發自己的施放（技能 <paramref name="lastOwnCastActionId"/>）
+    /// 不在 <see cref="OwnCastWindowFor"/> 視窗內、消失前後沒有事件轉換（結束、旗標變化、繳交）。
+    /// 時刻都是同一個單調時鐘的毫秒；0＝從沒發生。
     /// </summary>
     public static MechaVanishVerdict ClassifyVanish(
         long vanishTick,
         float lastDistance,
         long lastOwnCastTick,
+        uint lastOwnCastActionId,
         long lastTransitionTick,
         long nowTick)
     {
         if (lastDistance > SelfCheckRadius)
             return MechaVanishVerdict.OutOfScope;
-        if (lastOwnCastTick != 0 && lastOwnCastTick <= vanishTick && vanishTick - lastOwnCastTick <= OwnCastWindowMs)
+        if (lastOwnCastTick != 0 && lastOwnCastTick <= vanishTick
+            && vanishTick - lastOwnCastTick <= OwnCastWindowFor(lastOwnCastActionId))
             return MechaVanishVerdict.Explained;
         if (lastTransitionTick != 0
             && lastTransitionTick >= vanishTick - TransitionLeadMs
@@ -473,14 +487,15 @@ internal static class MechaAutoDecision
 /// <summary>
 /// 「已打中、待消失」清單（純邏輯，只在框架執行緒用）。施放那一刻把窄形狀內的已驗證個人目標記進來；
 /// 之後每輪：消失的移除、逾時還在的移除並計一次重算（可能沒打中，重新算回個人目標）。
-/// 逾時＝研究量到的消失延遲上緣加約 1 秒：44925 3.5～5.5 秒→6.5 秒、44926 1.75～4.0 秒→5 秒；
-/// 渴望灣兩招沒有量測，取 8 秒（比法恩娜最長的還長＝只會少放）。實際消失延遲記在 <see cref="Latencies"/> 供校準。
+/// 逾時＝量到的消失延遲上緣加約 1 秒：44925 3.5～5.5 秒→6.5 秒、44926 1.75～4.0 秒→5 秒、42150 7.0～7.8 秒→9 秒；
+/// 42258 量到 2.1～4.2 秒但沒有逾時重算過（縮短沒有量得到的好處），仍取 8 秒（偏長＝只會少放）。實際消失延遲記在 <see cref="Latencies"/> 供校準。
 /// </summary>
 internal sealed class MechaHitTracker
 {
     public const float MatchTolerance = 0.5f;
     public const long DrillTimeoutMs = 6500;
     public const long SuctionTimeoutMs = 5000;
+    public const long RectDrillTimeoutMs = 9000;
     public const long TrialTimeoutMs = 8000;
 
     /// <summary>逾時重算之後還繼續看這麼久：之後才消失的也記下延遲（標成逾時後），供校準逾時。</summary>
@@ -504,7 +519,8 @@ internal sealed class MechaHitTracker
     {
         MechaAutoDecision.CosmicDrillActionId => DrillTimeoutMs,
         MechaAutoDecision.CosmicSuctionActionId => SuctionTimeoutMs,
-        MechaAutoDecision.RectDrillActionId or MechaAutoDecision.FlamethrowerActionId => TrialTimeoutMs,
+        MechaAutoDecision.RectDrillActionId => RectDrillTimeoutMs,
+        MechaAutoDecision.FlamethrowerActionId => TrialTimeoutMs,
         _ => 0,
     };
 

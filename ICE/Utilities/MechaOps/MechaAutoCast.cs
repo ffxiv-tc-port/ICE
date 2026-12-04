@@ -20,7 +20,6 @@ internal static unsafe class MechaAutoCast
     private const string Prefix = "[MechaAuto]";
 
     private const long TickIntervalMs = 100;
-    private const long VerifyDelayMs = 5000;
 
     /// <summary>追蹤已驗證個人目標的半徑；比自我檢查的 60 公尺寬，才分得出「走出範圍」與「消失」。</summary>
     private const float TrackRadius = 70f;
@@ -65,6 +64,7 @@ internal static unsafe class MechaAutoCast
     private static bool evFlagsSeen;
     private static long lastTransitionTick;
     private static long lastOwnCastTick;
+    private static uint lastOwnCastAction;
     private static long lastAutoIssueTick;
     private static readonly Dictionary<uint, float> lastRecast = [];
 
@@ -85,7 +85,7 @@ internal static unsafe class MechaAutoCast
         public Vector3 Pos;
         public float LastDistance;
     }
-    private readonly record struct PendingVanish(long Tick, uint DataId, float LastDistance, long OwnCastTick, long TransitionTick);
+    private readonly record struct PendingVanish(long Tick, uint DataId, float LastDistance, long OwnCastTick, uint OwnCastAction, long TransitionTick);
     private static readonly Dictionary<InstanceKey, Instance> instances = [];
     private static readonly List<PendingVanish> pendingVanish = [];
 
@@ -183,7 +183,7 @@ internal static unsafe class MechaAutoCast
 
         IceLogging.Info(
             $"停止：原因={reasonText}；evRow={armedEvRow}；技能={armedAction}；施放={casts}（手動另計 {manualCasts}）"
-            + $"；預測命中={predictedHits}；實得={gained}；5 秒內沒加分的施放={emptyCasts}；施放被拒={rejected}"
+            + $"；預測命中={predictedHits}；實得={gained}；{Secs(MechaAutoDecision.VerifyDelayFor(armedAction))} 秒內沒加分的施放={emptyCasts}；施放被拒={rejected}"
             + $"；略過={(skipEpisodes.Count == 0 ? "-" : string.Join(",", skipEpisodes.Select(kv => $"{kv.Key}:{kv.Value}")))}"
             + $"；自我檢查={(selfCheckTriggered ? "觸發" : "未觸發")}"
             + $"；逾時重算={hits.Recounts} 次；試行={(TrialSession ? "是" : "否")}",
@@ -191,7 +191,7 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info(
             $"消失延遲：evRow={armedEvRow}；技能={armedAction}；逾時={MechaHitTracker.TimeoutMs(armedAction)} ms"
             + $"；逾時前消失 {MechaHitTracker.Describe(hits.Latencies)}；逾時後才消失 {MechaHitTracker.Describe(hits.LateLatencies)}"
-            + $"；自我檢查視窗={MechaAutoDecision.OwnCastWindowMs} ms",
+            + $"；自我檢查視窗={MechaAutoDecision.OwnCastWindowFor(armedAction)} ms",
             Prefix);
 
         if (chat && TrialSession)
@@ -216,6 +216,7 @@ internal static unsafe class MechaAutoCast
         evFlagsSeen = false;
         lastTransitionTick = 0;
         lastOwnCastTick = 0;
+        lastOwnCastAction = 0;
         lastAutoIssueTick = 0;
         lastRecast.Clear();
         posSamples.Clear();
@@ -239,7 +240,7 @@ internal static unsafe class MechaAutoCast
                 continue;
             lastRecast[c.ActionId] = c.RecastRemaining;
             if (c.RecastTotal > 0f && c.RecastRemaining > 0f)
-                lastOwnCastTick = Math.Max(lastOwnCastTick, now - (long)((c.RecastTotal - c.RecastRemaining) * 1000f));
+                NoteOwnCast(now - (long)((c.RecastTotal - c.RecastRemaining) * 1000f), c.ActionId);
         }
     }
 
@@ -497,13 +498,16 @@ internal static unsafe class MechaAutoCast
         if (!am->UseAction(ActionType.Action, r.ActionId))
         {
             rejected++;
-            IceLogging.Info($"施放被拒：技能 {r.ActionId} UseAction 回 false（施放前狀態碼 {i.ActionStatus}）", Prefix);
+            IceLogging.Info(
+                $"施放被拒：技能 {r.ActionId} UseAction 回 false（施放前狀態碼 {i.ActionStatus}；動畫鎖 {am->AnimationLock:F2} 秒"
+                + $"；距上次自己施放 {(lastOwnCastTick == 0 ? "-" : (now - lastOwnCastTick) + " ms")}）",
+                Prefix);
             return;
         }
 
         casts++;
         predictedHits += r.NarrowPersonal;
-        lastOwnCastTick = now;
+        NoteOwnCast(now, r.ActionId);
         lastAutoIssueTick = now;
         MechaEventRecorder.NoteAutoCast(r.ActionId);
         var marked = hits.NoteCast(i, now);
@@ -555,20 +559,21 @@ internal static unsafe class MechaAutoCast
         IceLogging.Info($"略過原因改變：{r.Reason}{detail}", Prefix);
     }
 
-    /// <summary>每發施放 5 秒後印一次實增（同時段的下一發也算進去，所以只是近似）。</summary>
+    /// <summary>每發施放等過該技能的消失延遲後印一次實增（同時段的下一發也算進去，所以只是近似）。</summary>
     private static void VerifyCasts(long now)
     {
         for (var k = pendingVerify.Count - 1; k >= 0; k--)
         {
             var v = pendingVerify[k];
-            if (now - v.Tick < VerifyDelayMs)
+            var delay = MechaAutoDecision.VerifyDelayFor(v.ActionId);
+            if (now - v.Tick < delay)
                 continue;
             pendingVerify.RemoveAt(k);
             var delta = gained - v.GainedAtCast;
             if (delta == 0)
                 emptyCasts++;
             IceLogging.Info(
-                $"施放 {v.ActionId} 後 5 秒：pers 實增 {delta}（預測 {v.Predicted}，施放前 pers={v.PersBefore}；5 秒內的下一發也會算進來）"
+                $"施放 {v.ActionId} 後 {Secs(delay)} 秒：pers 實增 {delta}（預測 {v.Predicted}，施放前 pers={v.PersBefore}；這段時間內的下一發也會算進來）"
                 + (v.Face.Length > 0 ? $"；轉向={v.Face}" : ""),
                 Prefix);
         }
@@ -616,7 +621,7 @@ internal static unsafe class MechaAutoCast
             lastRecast[c.ActionId] = c.RecastRemaining;
             if (!had || c.RecastTotal <= 0f || c.RecastRemaining <= prev + 0.5f)
                 continue;
-            lastOwnCastTick = Math.Max(lastOwnCastTick, now);
+            NoteOwnCast(now, c.ActionId);
             if (now - lastAutoIssueTick > AutoAttributionMs)
             {
                 manualCasts++;
@@ -651,7 +656,7 @@ internal static unsafe class MechaAutoCast
                 instances.Remove(key);
                 if (Flat(i.Origin, inst.Pos) > TrackCoverage)
                     continue;   // 走出追蹤範圍，不算消失
-                pendingVanish.Add(new PendingVanish(now, key.DataId, inst.LastDistance, lastOwnCastTick, lastTransitionTick));
+                pendingVanish.Add(new PendingVanish(now, key.DataId, inst.LastDistance, lastOwnCastTick, lastOwnCastAction, lastTransitionTick));
             }
         }
 
@@ -675,7 +680,7 @@ internal static unsafe class MechaAutoCast
             var transition = v.TransitionTick != 0 && v.TransitionTick >= v.Tick - MechaAutoDecision.TransitionLeadMs
                 ? v.TransitionTick
                 : lastTransitionTick;
-            var verdict = MechaAutoDecision.ClassifyVanish(v.Tick, v.LastDistance, v.OwnCastTick, transition, now);
+            var verdict = MechaAutoDecision.ClassifyVanish(v.Tick, v.LastDistance, v.OwnCastTick, v.OwnCastAction, transition, now);
             if (verdict == MechaVanishVerdict.Pending)
                 continue;
             pendingVanish.RemoveAt(k);
@@ -684,7 +689,7 @@ internal static unsafe class MechaAutoCast
 
             selfCheckTriggered = true;
             IceLogging.Info(
-                $"自我檢查觸發{(TrialSession ? "（試行場次）" : "")}：個人目標 {v.DataId} 在 {v.LastDistance:F1} 公尺處消失，前 {MechaAutoDecision.OwnCastWindowMs / 1000} 秒內沒有自己施放、"
+                $"自我檢查觸發{(TrialSession ? "（試行場次）" : "")}：個人目標 {v.DataId} 在 {v.LastDistance:F1} 公尺處消失，前 {Secs(MechaAutoDecision.OwnCastWindowFor(v.OwnCastAction))} 秒內沒有自己施放、"
                 + $"前後也沒有事件轉換（距上次自己施放 {(v.OwnCastTick == 0 ? "-" : (v.Tick - v.OwnCastTick) + " ms")}）",
                 Prefix);
             Stop("One of your targets nearby vanished without your cast".Loc(), chat: true);
@@ -692,6 +697,17 @@ internal static unsafe class MechaAutoCast
         }
         return false;
     }
+
+    /// <summary>自己施放（自動、手動或開始前的那一發）；時刻只往後推。</summary>
+    private static void NoteOwnCast(long tick, uint actionId)
+    {
+        if (tick < lastOwnCastTick)
+            return;
+        lastOwnCastTick = tick;
+        lastOwnCastAction = actionId;
+    }
+
+    private static string Secs(long ms) => (ms / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
     private static float Flat(Vector3 a, Vector3 b)
     {
