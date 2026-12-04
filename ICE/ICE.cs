@@ -70,6 +70,8 @@ public sealed partial class ICE : IDalamudPlugin
     {
         // 改版會移動的位移：對不上只停用駕駛申請書那一列（讀取端看 Available），不讓整個插件載入失敗。
         var pilotTicketResolved = MechaPilotTicketLayout.Resolve(sigScanner);
+        // 「加入行動」的遊戲函式：解不出或與 CS 版面對不上只停用自動按（整串退回提示），不讓插件載入失敗。
+        var joinPressResolved = MechaJoinPress.Resolve(sigScanner);
 
         P = this;
         ECommonsMain.Init(pi, P, Module.DalamudReflector, ECommons.Module.ObjectFunctions);
@@ -77,6 +79,10 @@ public sealed partial class ICE : IDalamudPlugin
             PluginLog.Information($"[ICE] 機甲行動駕駛申請書旗標位移：資料已到 0x{MechaPilotTicketLayout.ReadyOffset:X}、持有 0x{MechaPilotTicketLayout.HeldOffset:X}");
         else
             PluginLog.Warning($"[ICE] {MechaPilotTicketLayout.FailureReason}");
+        if (joinPressResolved)
+            PluginLog.Information($"[ICE] [MechaJoin] 加入行動的遊戲函式：{MechaJoinPress.AddressText}");
+        else
+            PluginLog.Warning($"[ICE] [MechaJoin] 加入行動的遊戲函式不可用，自動加入改為提示手動按：{MechaJoinPress.FailureReason}");
         // 讓「呼叫了對方沒有的 IPC 方法」不再完全靜默。
         // 訂閱越早越好：事件只在 IPC **呼叫**當下才被查閱，在這裡訂閱就涵蓋往後所有呼叫。
         EzIpcFailureLog.Enable();

@@ -90,7 +90,8 @@ internal static class MechaJoinRow
             "returns to the base, walks to the mecha ops NPC, picks \"go to the mission site as ground support\" by its text and confirms, " +
             "waits for the start, then starts Ground Support Auto-Cast. After the event it resumes ICE if it paused it.\n" +
             "If you are picked as a pilot it stops and tells you. While your pilot application result is pending it waits.\n" +
-            "It never presses the duty list's \"Join\" for you - if you are not joined 5 seconds after the start it asks you to.\n" +
+            "At the site it presses the duty list's \"Join\" for you once the event starts (setting below; never as a pilot). " +
+            "If that is off or does not work, it asks you to press it yourself 5 seconds after the start.\n" +
             "It skips an event (and says why in chat) when it is too late, the NPC text does not match, the teleport does not happen, " +
             "you have a mission of your own in progress, or your job is not a crafter or gatherer.\n" +
             "It stops when you press Stop, ICE is stopped (including the TCToolbox emergency stop), you leave the zone, " +

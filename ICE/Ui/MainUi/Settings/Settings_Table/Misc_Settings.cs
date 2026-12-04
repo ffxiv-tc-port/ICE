@@ -1013,6 +1013,17 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     JoinHint("Only when auto-join was the one that paused ICE. If you stopped ICE yourself it stays stopped.".Loc());
+
+                    bool autoPress = C.MechaJoinAutoPress;
+                    if (ImGui.Checkbox("Press \"Join\" Automatically at the Site".Loc() + "###ICEMechaJoinAutoPress", ref autoPress))
+                    {
+                        C.MechaJoinAutoPress = autoPress;
+                        C.Save();
+                    }
+                    JoinHint((MechaJoinPress.Available
+                                 ? "On (default): once the event starts and the game lets you join, it does what the duty list's \"Join\" does (up to 3 tries, 3 seconds apart); never as a pilot. " +
+                                   "If it cannot, it says why in chat and asks you to press it.\nOff: it only reminds you to press it."
+                                 : "Not available: the game's join function was not found (the game may have been updated). It will remind you to press \"Join\" yourself.").Loc());
                 }
             }
 

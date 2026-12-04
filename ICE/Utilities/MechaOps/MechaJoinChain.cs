@@ -10,7 +10,7 @@ namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：協助員整串 報名→傳送→等待→加入→開始，使用者裁決）：
 //  - 每次手動開始／停止、設定預設關、Running 不持久化；中選駕駛員就整串停並提示；DisablePlugin（含 ICE.Disable 急停）一律停。
-//  - 只按這個 NPC 的 Talk 翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不按 _ToDoList。
+//  - 只按這個 NPC 的 Talk 翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不點 _ToDoList（加入走 MechaJoinPress）。
 //  - 對話期間 YesAlready／TextAdvance 被 YesAlreadyManager 暫停；YesAlready 有載入卻鎖不到就不對話。
 //  - 不跨幀保存原生指標：NPC 只存 GameObjectId、每次照 id 重找；視窗每次照名字重找。時機判斷在 MechaJoinDecision。
 
@@ -77,6 +77,10 @@ internal static class MechaJoinChain
     private static long landedServer;
     private static bool joinNoticeSent, castStartedByChain, castNotified;
     private static long joinedTick, leavingSince, participatingSince;
+    private static int pressAttempts;
+    private static long lastPressTick;
+    private static bool joinableLogged;
+    private static MechaPressReason pressFallbackLogged;
 
     // ────────────────────────────────────────────────────────────────────
     //  給其他模組讀的旗標
@@ -140,7 +144,8 @@ internal static class MechaJoinChain
         IceLogging.Info(
             $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
             + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
-            + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒",
+            + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
+            + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）",
             Prefix);
         Chat("Ground support auto-join started. It waits for each mecha event, takes you there and joins; press Stop to end.".Loc());
     }
@@ -683,12 +688,19 @@ internal static class MechaJoinChain
                 Phase = MechaJoinPhase.Joined;
                 joinedTick = now;
                 joins++;
+                var sinceUser = MechaJoinProbe.LastJoinButtonTick == 0 ? -1 : now - MechaJoinProbe.LastJoinButtonTick;
+                var sinceAuto = lastPressTick == 0 ? -1 : now - lastPressTick;
+                var method = MechaJoinDecision.ClassifyJoin(sinceUser, sinceAuto);
                 IceLogging.Info(
                     $"加入：相對開始 {serverNow - target.Start} 秒；落地後 {(landedServer > 0 ? serverNow - landedServer : 0)} 秒"
-                    + $"；身分={MechaOpsMonitor.Role}；方式={(joinNoticeSent ? "提示之後" : "自動")}（最近一次 _ToDoList 按下 {(MechaJoinProbe.LastToDoTick == 0 ? "從未" : (now - MechaJoinProbe.LastToDoTick) + " ms 前")}）",
+                    + $"；身分={MechaOpsMonitor.Role}；方式={MethodText(method)}（自動按 {pressAttempts} 次、最近 {MsAgo(sinceAuto)}；"
+                    + $"手按加入鈕 {MsAgo(sinceUser)}；任何 _ToDoList 按下 {MsAgo(MechaJoinProbe.LastToDoTick == 0 ? -1 : now - MechaJoinProbe.LastToDoTick)}"
+                    + $"；{(joinNoticeSent ? "提示過" : "沒提示")}）",
                     Prefix);
+                return;
             }
-            else if (!joinNoticeSent && MechaJoinDecision.JoinNoticeDue(serverNow, target.Start, landedServer, participating))
+            var pressOwnsNotice = TickAutoPress(now, participating);
+            if (!pressOwnsNotice && !joinNoticeSent && MechaJoinDecision.JoinNoticeDue(serverNow, target.Start, landedServer, participating))
             {
                 joinNoticeSent = true;
                 IceLogging.Info($"還沒加入：相對開始 {serverNow - target.Start} 秒，提示使用者按「加入行動」", Prefix);
@@ -721,6 +733,97 @@ internal static class MechaJoinChain
         else
             Chat("Auto-cast did not start (??) - auto-join only took you there.".Loc(why));
     }
+
+    /// <summary>
+    /// 到場還沒加入時自動按「加入行動」（經 <see cref="MechaJoinPress"/>，時機在 <see cref="MechaJoinDecision.DecidePress"/>）。
+    /// 回傳 true＝自動按還在處理，先不提示使用者手動按。
+    /// </summary>
+    private static bool TickAutoPress(long now, bool participating)
+    {
+        var flagsValid = MechaOpsMonitor.EventFlagsValid;
+        var flags = flagsValid ? MechaOpsMonitor.EventFlags : 0;
+        var joinable = flagsValid && MechaJoinPress.IsJoinable(flags);
+        if (joinable && !joinableLogged)
+        {
+            joinableLogged = true;
+            IceLogging.Info($"遊戲開放加入（模組旗標 0x{(uint)flags:X}）：相對開始 {serverNow - target.Start} 秒；落地後 {SinceLanded()} 秒", Prefix);
+        }
+        var entry = MechaOpsMonitor.Schedule.FirstOrDefault(e => e.EventStart == target.Start && e.DataRowId == target.Row);
+        var r = MechaJoinDecision.DecidePress(new MechaPressInput
+        {
+            Enabled = C.MechaJoinAutoPress,
+            Available = MechaJoinPress.Available,
+            AtSite = Phase == MechaJoinPhase.AtSite,
+            Joined = participating || (flags & WKSEventModuleFlag.IsJoined) != 0,
+            Role = MechaOpsMonitor.Role,
+            PilotAccepted = (flags & WKSEventModuleFlag.PilotApplicationAccepted) != 0,
+            NowServer = serverNow,
+            EvStart = target.Start,
+            LandedServer = landedServer,
+            EventActive = entry != null && (entry.Flags & WKSMechaEventFlag.IsEventActive) != 0,
+            Joinable = joinable,
+            Busy = PressBusy(),
+            Attempts = pressAttempts,
+            MsSinceLastAttempt = lastPressTick == 0 ? -1 : now - lastPressTick,
+            MsSinceUserPress = MechaJoinProbe.LastJoinButtonTick == 0 ? -1 : now - MechaJoinProbe.LastJoinButtonTick,
+        });
+
+        switch (r.Step)
+        {
+            case MechaPressStep.Press:
+                pressAttempts++;
+                lastPressTick = now;
+                var called = MechaJoinPress.TryPress(out var detail);
+                IceLogging.Info(
+                    $"自動加入：第 {pressAttempts}/{MechaJoinDecision.MaxPressAttempts} 次（方式＝呼叫遊戲的加入函式，等同按任務情報的「加入行動」）"
+                    + $"；{(called ? "" : "沒有呼叫：")}{detail}；相對開始 {serverNow - target.Start} 秒；落地後 {SinceLanded()} 秒",
+                    Prefix);
+                return true;
+            case MechaPressStep.Wait:
+                return true;
+            case MechaPressStep.Fallback:
+                if (pressFallbackLogged != r.Reason)
+                {
+                    pressFallbackLogged = r.Reason;
+                    var why = PressReasonText(r.Reason);
+                    IceLogging.Info(
+                        $"自動加入退回提示：{r.Reason}（{why}）；自動按 {pressAttempts} 次；相對開始 {serverNow - target.Start} 秒"
+                        + $"；模組旗標 0x{(uint)flags:X}{(r.Reason == MechaPressReason.Unavailable ? "；" + MechaJoinPress.FailureReason : "")}",
+                        Prefix);
+                    ChatOnce("press-" + r.Reason, "Auto-join is unavailable - asking you to press \"Join\" yourself: ??".Loc(why));
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>遊戲加入函式會拒絕（並在聊天欄報錯）的狀態，加上讀取中：這時不按。</summary>
+    private static bool PressBusy()
+        => Svc.Condition[ConditionFlag.Crafting] || Svc.Condition[(ConditionFlag)101]
+           || Svc.Condition[ConditionFlag.OccupiedInQuestEvent] || Svc.Condition[ConditionFlag.OccupiedInEvent]
+           || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
+
+    private static long SinceLanded() => landedServer > 0 && serverNow > 0 ? serverNow - landedServer : 0;
+
+    private static string MsAgo(long ms) => ms < 0 ? "從未" : $"{ms} ms 前";
+
+    private static string MethodText(MechaJoinMethod m) => m switch
+    {
+        MechaJoinMethod.Manual => "手動按",
+        MechaJoinMethod.AutoPress => "自動按",
+        _ => "附近沒有按鍵",
+    };
+
+    private static string PressReasonText(MechaPressReason r) => r switch
+    {
+        MechaPressReason.Unavailable => "The game's join function was not found (the game may have been updated)".Loc(),
+        MechaPressReason.NotStarted => "The event has not started".Loc(),
+        MechaPressReason.NotJoinable => "The game has not opened joining here yet (you may be outside the event area); it still presses once it opens".Loc(),
+        MechaPressReason.Busy => "You are busy (crafting, talking or loading)".Loc(),
+        MechaPressReason.AttemptsUsed => "Pressed ?? times without joining".Loc(MechaJoinDecision.MaxPressAttempts),
+        _ => r.ToString(),
+    };
 
     private static void OnEventOver()
     {
@@ -786,6 +889,10 @@ internal static class MechaJoinChain
         landedServer = 0;
         joinNoticeSent = castStartedByChain = castNotified = false;
         joinedTick = participatingSince = 0;
+        pressAttempts = 0;
+        lastPressTick = 0;
+        joinableLogged = false;
+        pressFallbackLogged = MechaPressReason.None;
     }
 
     private static bool OtherPluginBusy(out string who)

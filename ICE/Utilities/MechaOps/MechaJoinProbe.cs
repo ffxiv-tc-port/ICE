@@ -62,6 +62,14 @@ internal static class MechaJoinProbe
     public static long LastToDoTick => lastToDoTick;
     public static long LandedServer => landedServer;
 
+    /// <summary>
+    /// 最近一次按任務清單上大型內容的動作鈕（ButtonClick、參數低 16 位＝8；台服 7.30 機甲「加入行動」就是這一種）。
+    /// </summary>
+    public static long LastJoinButtonTick { get; private set; }
+
+    private const byte ButtonClickType = 25;
+    private const int ContentButtonParam = 8;
+
     public static void Tick()
     {
         var active = MechaJoinChain.Running || MechaEventRecorder.Enabled;
@@ -191,6 +199,8 @@ internal static class MechaJoinProbe
                 return;
             var now = Environment.TickCount64;
             lastToDoTick = now;
+            if (e.AtkEventType == ButtonClickType && (e.EventParam & 0xFFFF) == ContentButtonParam)
+                LastJoinButtonTick = now;
             var key = (e.AtkEventType, e.EventParam);
             if (key == lastToDo && now - lastToDoLogTick < 1000)
                 return;

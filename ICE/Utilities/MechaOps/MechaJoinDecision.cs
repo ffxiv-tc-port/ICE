@@ -72,6 +72,63 @@ internal sealed class MechaJoinInput
 
 internal readonly record struct MechaJoinResult(MechaJoinStep Step, MechaJoinReason Reason);
 
+/// <summary>到場後「自動按加入行動」這一輪該做什麼。</summary>
+internal enum MechaPressStep
+{
+    /// <summary>不歸自動按管（已加入、駕駛員、子設定關、不在現場）：照舊提示。</summary>
+    None = 0,
+    /// <summary>自動按還在等時機：先不提示使用者。</summary>
+    Wait = 1,
+    Press = 2,
+    /// <summary>自動按這一刻做不到：提示使用者手動按（之後時機到了仍可能 Press）。</summary>
+    Fallback = 3,
+}
+
+internal enum MechaPressReason
+{
+    None = 0,
+    SettingOff = 1,
+    Unavailable = 2,
+    NotStarted = 3,
+    NotJoinable = 4,
+    Busy = 5,
+    UserPressed = 6,
+    AttemptsUsed = 7,
+    Pilot = 8,
+    Joined = 9,
+    NotAtSite = 10,
+}
+
+/// <summary>「自動按加入行動」一輪判斷的輸入（純值）；-1 毫秒＝從沒發生過。</summary>
+internal sealed class MechaPressInput
+{
+    public bool Enabled { get; init; }
+    public bool Available { get; init; }
+    public bool AtSite { get; init; }
+    public bool Joined { get; init; }
+    public MechaRole Role { get; init; }
+    public bool PilotAccepted { get; init; }
+    public long NowServer { get; init; }
+    public int EvStart { get; init; }
+    public long LandedServer { get; init; }
+    public bool EventActive { get; init; }
+    public bool Joinable { get; init; }
+    public bool Busy { get; init; }
+    public int Attempts { get; init; }
+    public long MsSinceLastAttempt { get; init; } = -1;
+    public long MsSinceUserPress { get; init; } = -1;
+}
+
+internal readonly record struct MechaPressResult(MechaPressStep Step, MechaPressReason Reason);
+
+/// <summary>加入是怎麼來的：使用者手按、自動按，或附近都沒有按鍵。</summary>
+internal enum MechaJoinMethod
+{
+    NoPress = 0,
+    Manual = 1,
+    AutoPress = 2,
+}
+
 internal static class MechaJoinDecision
 {
     public const int DefaultLateLimitSec = 60;
@@ -186,6 +243,70 @@ internal static class MechaJoinDecision
             return false;
         var basis = Math.Max(evStart, landedServer);
         return now >= basis + JoinNoticeDelaySec;
+    }
+
+    /// <summary>自動按：開始（或落地）後至少等這麼多秒才按，讓遊戲先把加入鈕擺上任務清單。</summary>
+    public const int PressDelaySec = 1;
+
+    /// <summary>自動按每場最多幾次、兩次之間至少隔多久（加入回應實測 0.2～0.3 秒）。</summary>
+    public const int MaxPressAttempts = 3;
+    public const long PressRetryMs = 3_000;
+
+    /// <summary>使用者這麼多毫秒內自己按過加入鈕：先不自動按，加入也算手動。</summary>
+    public const long ManualPressWindowMs = 2_000;
+
+    /// <summary>
+    /// 到場後要不要自動按「加入行動」。不變式：已加入或駕駛員永遠 None（絕不替駕駛員按）；
+    /// 子設定關＝None（照舊提示）；開始＋<see cref="JoinNoticeDelaySec"/> 秒之後按不了的原因一律回 Fallback。
+    /// </summary>
+    public static MechaPressResult DecidePress(MechaPressInput i)
+    {
+        if (i.Joined)
+            return new(MechaPressStep.None, MechaPressReason.Joined);
+        if (i.PilotAccepted || i.Role == MechaRole.Pilot)
+            return new(MechaPressStep.None, MechaPressReason.Pilot);
+        if (!i.Enabled)
+            return new(MechaPressStep.None, MechaPressReason.SettingOff);
+        if (!i.AtSite)
+            return new(MechaPressStep.None, MechaPressReason.NotAtSite);
+        if (!i.Available)
+            return new(MechaPressStep.Fallback, MechaPressReason.Unavailable);
+        if (i.NowServer <= 0 || i.EvStart <= 0)
+            return new(MechaPressStep.Wait, MechaPressReason.NotStarted);
+
+        var noticeDue = i.NowServer >= Math.Max(i.EvStart, i.LandedServer) + JoinNoticeDelaySec;
+        MechaPressResult Blocked(MechaPressReason r) => new(noticeDue ? MechaPressStep.Fallback : MechaPressStep.Wait, r);
+
+        if (i.Attempts >= MaxPressAttempts)
+            return i.MsSinceLastAttempt >= 0 && i.MsSinceLastAttempt < PressRetryMs
+                ? new(MechaPressStep.Wait, MechaPressReason.AttemptsUsed)
+                : new(MechaPressStep.Fallback, MechaPressReason.AttemptsUsed);
+        if (i.NowServer < i.EvStart || !i.EventActive)
+            return Blocked(MechaPressReason.NotStarted);
+        if (i.MsSinceUserPress >= 0 && i.MsSinceUserPress < ManualPressWindowMs)
+            return new(MechaPressStep.Wait, MechaPressReason.UserPressed);
+        if (!i.Joinable)
+            return Blocked(MechaPressReason.NotJoinable);
+        if (i.Busy)
+            return Blocked(MechaPressReason.Busy);
+        if (i.NowServer < Math.Max(i.EvStart, i.LandedServer) + PressDelaySec)
+            return new(MechaPressStep.Wait, MechaPressReason.None);
+        if (i.MsSinceLastAttempt >= 0 && i.MsSinceLastAttempt < PressRetryMs)
+            return new(MechaPressStep.Wait, MechaPressReason.None);
+        return new(MechaPressStep.Press, MechaPressReason.None);
+    }
+
+    /// <summary>
+    /// 加入的方式：<see cref="ManualPressWindowMs"/> 內有使用者按鍵且比自動按晚（或沒有自動按）＝手動；
+    /// <see cref="PressRetryMs"/> 內有自動按＝自動按；都沒有＝沒有按鍵。-1＝從沒按過。
+    /// </summary>
+    public static MechaJoinMethod ClassifyJoin(long msSinceUserPress, long msSinceAutoPress)
+    {
+        var user = msSinceUserPress >= 0 && msSinceUserPress <= ManualPressWindowMs;
+        var auto = msSinceAutoPress >= 0 && msSinceAutoPress <= PressRetryMs;
+        if (user && (!auto || msSinceUserPress <= msSinceAutoPress))
+            return MechaJoinMethod.Manual;
+        return auto ? MechaJoinMethod.AutoPress : MechaJoinMethod.NoPress;
     }
 
     public static bool TeleportTimedOut(long msSincePress, bool sawBetweenAreas)

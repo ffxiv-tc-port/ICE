@@ -936,7 +936,7 @@ internal static unsafe class MechaOpsMonitor
     /// ⚠️ 若實機發現 <c>CurrentEvent</c> 指向別處（例如另外的堆積配置），
     ///    正確做法是「維持驗證失敗、不顯示」並回報，<b>不是</b>放寬這裡的條件。
     /// </summary>
-    private static bool IsInsideEventArray(WKSMechaEventModule* mod, WKSMechaEvent* candidate)
+    internal static bool IsInsideEventArray(WKSMechaEventModule* mod, WKSMechaEvent* candidate)
     {
         var slots = mod->Events;
         if (slots.Length <= 0)
