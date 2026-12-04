@@ -109,7 +109,9 @@ internal static class MechaAutoCastRow
 
     public static string AutoMoveAbout()
         => ("Off by default. Only takes effect after you press Start Auto-Cast, and only for that event.\n" +
-            "ICE walks you between your spawn areas (read from the map), casts only once you stand still with at least " +
+            "ICE patrols only the spawn areas nearest to where you start (read from the map; see Patrol Areas) and walks to another of them " +
+            "only once it can see enough of your targets there (see Targets Needed to Switch Area) - otherwise it waits where it is. " +
+            "It casts only once you stand still with at least " +
             "the minimum number of your targets in range (Min Targets While Moving), turns you to face them (see the auto-face option), " +
             "and hands in at the nearest field probe when you carry 17 or more (8 or more with a probe within 15 m; " +
             "near the end of the event 3 or more, then anything).\n" +
@@ -123,7 +125,7 @@ internal static class MechaAutoCastRow
         => ("On (default): if your game setting 'Face target when using an action' is already on, auto-move goes straight to the stand " +
             "and asks the game to turn you toward your targets, then waits a moment before casting.\n" +
             "ICE only reads that game setting - it never switches it for you.\n" +
-            "If the setting is off, or the turn does not take (says so in chat once), it walks the last 1.2 m instead so you face them.\n" +
+            "If the setting is off, or the turn does not take twice in a row (says so in chat once), it walks the last 1.2 m instead so you face them.\n" +
             "Off: always walk the last 1.2 m.").Loc();
 
     private static string RunningDetail()

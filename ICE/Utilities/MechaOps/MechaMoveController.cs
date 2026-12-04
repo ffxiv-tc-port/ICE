@@ -66,7 +66,7 @@ internal static unsafe class MechaMoveController
         machine.Begin(now);
         var (zones, probes) = ReadMarkers();
         var face = GameFaceUsable(out var faceWhy);
-        Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}"
+        Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}；巡邏最近 {PatrolZones()} 區；換區門檻={(ZoneMinTargets() > 0 ? ZoneMinTargets().ToString() : $"跟門檻（{MinTargets()}）")}"
             + $"；轉向={(face ? "遊戲函式（遊戲設定開著）" : $"走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走；{faceWhy}）")}"
             + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : $"圓 {narrow.Radius:F1}m")}"
             + $"；區域={zones.Count}；探測器={probes.Count}（標記從這一刻起才強制取樣，0 會在 1 秒內補上）；pers={pers}/{persMax}");
@@ -123,6 +123,8 @@ internal static unsafe class MechaMoveController
             Zones = zones,
             Probes = probes,
             MinTargets = MinTargets(),
+            PatrolZones = PatrolZones(),
+            ZoneMinTargets = ZoneMinTargets(),
             Nav = navState,
             FaceAvailable = FaceAvailableLogged(),
         };
@@ -145,7 +147,7 @@ internal static unsafe class MechaMoveController
 
         Log($"停止總結：原因={reasonText}；施放={casts}；打掉={gained}；每發={(casts > 0 ? (gained / (float)casts).ToString("F2") : "-")}"
             + $"；繳交={machine.Delivered}（{machine.Deliveries} 次）；結束未交={(persLeft >= 0 ? persLeft.ToString() : "?")}"
-            + $"；步行={machine.WalkMeters:F0}m；到站={machine.Arrivals}；讓位={machine.Yields}；卡住={machine.StuckTotal}；退回={machine.Fallbacks}"
+            + $"；步行={machine.WalkMeters:F0}m；換區={machine.ZoneSwitches}；到站={machine.Arrivals}；讓位={machine.Yields}；卡住={machine.StuckTotal}；退回={machine.Fallbacks}"
             + $"{(machine.FallbackReason != MechaMoveFallback.None ? $"（{machine.FallbackReason}）" : "")}"
             + $"；遊戲轉向={machine.Aligns} 次{(machine.FaceBroken ? "（本場判定無效）" : "")}");
         machine.End();
@@ -268,6 +270,12 @@ internal static unsafe class MechaMoveController
 
     private static int MinTargets()
         => Math.Clamp(C.MechaHelperMovingMinTargets, MechaAutoDecision.MinMovingMinTargets, MechaAutoDecision.MaxMovingMinTargets);
+
+    private static int PatrolZones()
+        => Math.Clamp(C.MechaHelperPatrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones);
+
+    private static int ZoneMinTargets()
+        => Math.Clamp(C.MechaHelperZoneMinTargets, MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets);
 
     private static List<MechaMoveTarget> Targets(MechaAutoInput input)
     {

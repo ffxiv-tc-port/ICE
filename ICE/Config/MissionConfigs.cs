@@ -323,6 +323,10 @@ namespace ICE.Config
         public bool MechaHelperAutoMove { get; set; } = false;
         // 自動移動的轉向用遊戲的自動面向：只在使用者遊戲設定「發動技能時轉身面向目標」本來就開著時，不改遊戲設定。關＝只走路帶出。
         public bool MechaHelperGameFace { get; set; } = true;
+        // 自動移動只在開始時離自己最近的幾個區域巡邏（2～3）。
+        public int MechaHelperPatrolZones { get; set; } = global::ICE.Utilities.MechaOps.MechaMovePlanner.DefaultPatrolZones;
+        // 換區門檻：目的地區域看得到至少幾個目標才去（0＝跟「移動中至少幾個目標」相同）。
+        public int MechaHelperZoneMinTargets { get; set; } = global::ICE.Utilities.MechaOps.MechaMovePlanner.DefaultZoneTargets;
 
         #endregion
 

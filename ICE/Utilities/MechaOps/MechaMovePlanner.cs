@@ -365,6 +365,100 @@ internal static class MechaMovePlanner
         return best;
     }
 
+    /// <summary>巡邏集合（最近幾個區域）的設定範圍與預設。</summary>
+    public const int MinPatrolZones = 2;
+    public const int MaxPatrolZones = 3;
+    public const int DefaultPatrolZones = 3;
+
+    /// <summary>換區門檻的設定範圍；0＝跟「移動中至少幾個目標」相同。</summary>
+    public const int MinZoneTargets = 0;
+    public const int MaxZoneTargets = 6;
+    public const int DefaultZoneTargets = 4;
+
+    /// <summary>數區域內目標時圓外再放寬的公尺數（目標中心可能貼圈邊）。</summary>
+    public const float ZoneCountMargin = 2f;
+
+    /// <summary>離 <paramref name="player"/> 最近的 <paramref name="n"/> 個區域索引（由近到遠）。</summary>
+    public static int[] NearestZones(Vector3 player, IReadOnlyList<MechaMoveZone> zones, int n)
+    {
+        var idx = new int[zones.Count];
+        for (var i = 0; i < idx.Length; i++)
+            idx[i] = i;
+        Array.Sort(idx, (a, b) => Flat(player, zones[a].Center).CompareTo(Flat(player, zones[b].Center)));
+        return idx.Length <= n ? idx : idx[..Math.Max(0, n)];
+    }
+
+    /// <summary>區域圈（加 <see cref="ZoneCountMargin"/>）內的目標數；只數看得見的，看不見＝不知道＝不算。</summary>
+    public static int ZoneTargetCount(MechaMoveZone zone, IReadOnlyList<MechaMoveTarget> targets)
+    {
+        var n = 0;
+        var r = zone.Radius + ZoneCountMargin;
+        foreach (var t in targets)
+        {
+            if (Flat(zone.Center, t.Position) <= r)
+                n++;
+        }
+        return n;
+    }
+
+    /// <summary>換區門檻：設定 ≤0＝移動中門檻；進度 ≥85% 降到 1（與站位門檻同一個時點）。</summary>
+    public static int ZoneThreshold(int setting, int minTargets, float progress)
+    {
+        if (progress >= FinalProgress)
+            return 1;
+        return Math.Max(1, setting > 0 ? setting : minTargets);
+    }
+
+    /// <summary>
+    /// 巡邏集合裡要去哪一區：目標數 ≥ <paramref name="k"/> 的區域裡取最多的（同數取近），
+    /// 已經站在圓心 <see cref="ZoneHereFraction"/> 半徑內的不選。沒有達標的回 -1＝留在原地等。
+    /// </summary>
+    public static int ChoosePatrolZone(Vector3 player, IReadOnlyList<MechaMoveZone> zones, IReadOnlyList<int> patrol,
+        IReadOnlyList<MechaMoveTarget> targets, int k)
+    {
+        var best = -1;
+        var bestCount = 0;
+        var bestDist = 0f;
+        foreach (var i in patrol)
+        {
+            if (i < 0 || i >= zones.Count)
+                continue;
+            var z = zones[i];
+            var d = Flat(player, z.Center);
+            if (d <= z.Radius * ZoneHereFraction)
+                continue;
+            var n = ZoneTargetCount(z, targets);
+            if (n < Math.Max(1, k))
+                continue;
+            if (best < 0 || n > bestCount || (n == bestCount && d < bestDist))
+            {
+                best = i;
+                bestCount = n;
+                bestDist = d;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>只留落在巡邏集合任一區域圈（加邊距）內的目標。</summary>
+    public static IReadOnlyList<MechaMoveTarget> InPatrolZones(IReadOnlyList<MechaMoveTarget> targets,
+        IReadOnlyList<MechaMoveZone> zones, IReadOnlyList<int> patrol)
+    {
+        var kept = new List<MechaMoveTarget>(targets.Count);
+        foreach (var t in targets)
+        {
+            foreach (var i in patrol)
+            {
+                if (i >= 0 && i < zones.Count && Flat(zones[i].Center, t.Position) <= zones[i].Radius + ZoneCountMargin)
+                {
+                    kept.Add(t);
+                    break;
+                }
+            }
+        }
+        return kept;
+    }
+
     /// <summary>行進中要不要換站位：新的分數至少是現行的 1.3 倍、距上次換至少 1 秒；現行不合格（分數 0）就換。</summary>
     public static bool ShouldSwitch(float currentScore, float newScore, long msSinceSwitch)
     {

@@ -932,6 +932,46 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.TextDisabled("?");
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(MechaAutoCastRow.GameFaceAbout());
+
+                int patrolZones = C.MechaHelperPatrolZones;
+                using (ImRaii.Disabled(!moveOn))
+                {
+                    ImGui.SetNextItemWidth(UiScale.Px(150));
+                    if (ImGui.SliderInt("Patrol Areas (nearest)".Loc() + "###ICEMechaHelperPatrolZones", ref patrolZones,
+                            MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones))
+                    {
+                        C.MechaHelperPatrolZones = Math.Clamp(patrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones);
+                        C.SaveDebounced();
+                    }
+                }
+                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(("Auto-move only patrols this many spawn areas - the ones nearest to you when you press Start - and only " +
+                                      "goes after targets inside them. If you take over and stop closer to another area, it picks again from there.").Loc());
+
+                int zoneMin = C.MechaHelperZoneMinTargets;
+                using (ImRaii.Disabled(!moveOn))
+                {
+                    ImGui.SetNextItemWidth(UiScale.Px(150));
+                    if (ImGui.SliderInt("Targets Needed to Switch Area".Loc() + "###ICEMechaHelperZoneMin", ref zoneMin,
+                            MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets,
+                            zoneMin <= 0 ? "Same as moving".Loc() : "%d"))
+                    {
+                        C.MechaHelperZoneMinTargets = Math.Clamp(zoneMin, MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets);
+                        C.SaveDebounced();
+                    }
+                }
+                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
+                                      "until then it waits in the area it is in. 0 = same as Min Targets While Moving. " +
+                                      "Near the end of the event (85% or more) one target is enough.").Loc());
             }
 
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────

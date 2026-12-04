@@ -8,7 +8,8 @@ namespace ICE.Utilities.MechaOps;
 //  - 判不出來一律往「不動、不放」倒：導航狀態問不到、速度不明、標記讀不到都不送移動；施放只在到站停妥時放行。
 //  - 只會擋施放、不會製造施放：AllowCast 為 true 也還要 MechaAutoDecision 判「放」。
 //  - 退回（Fallback）後本場不再移動，施放回到原本的自動施放規則。
-//  - 遊戲轉向（Face 指令）只在 FaceAvailable 時規劃；300 ms 面向沒動＝本場改走路帶出（FaceBroken）。
+//  - 遊戲轉向（Face 指令）只在 FaceAvailable 時規劃；連續 2 次呼叫後 300 ms 面向沒動＝本場改走路帶出（FaceBroken）。
+//  - 巡邏只在開始時最近的 2～3 區；站位也只看這幾區裡的目標；換區要目的地看得到 ≥ 門檻個目標，沒有就原地等。
 
 internal enum MechaMovePhase
 {
@@ -87,6 +88,12 @@ internal sealed class MechaMoveObs
     public IReadOnlyList<MechaMoveZone> Zones { get; init; } = [];
     public IReadOnlyList<Vector3> Probes { get; init; } = [];
     public int MinTargets { get; init; } = MechaAutoDecision.DefaultMovingMinTargets;
+
+    /// <summary>巡邏集合的區域數（開始時離自己最近的幾個）。</summary>
+    public int PatrolZones { get; init; } = MechaMovePlanner.DefaultPatrolZones;
+
+    /// <summary>換區門檻設定；≤0＝跟 <see cref="MinTargets"/> 相同。</summary>
+    public int ZoneMinTargets { get; init; } = MechaMovePlanner.DefaultZoneTargets;
     public MechaNavState Nav { get; init; }
 
     /// <summary>這一輪遊戲轉向的前置檢查全部成立（設定開著、函式解得到、遊戲設定本來就是開）。</summary>
@@ -142,6 +149,12 @@ internal sealed class MechaMoveMachine(Action<string> log)
     public const long AlignTimeoutMs = 1500;
     public const float FacePointDistance = 10f;
 
+    /// <summary>連續這麼多次「呼叫後面向沒動」才判本場遊戲轉向無效（單次可能是伺服器延遲）。</summary>
+    public const int FaceNoMoveLimit = 2;
+
+    /// <summary>巡邏集合的區域中心和這一輪讀到的區域中心差這麼多以內算同一區。</summary>
+    public const float PatrolMatchTolerance = 1f;
+
     private enum GoalKind { None, Stand, Zone }
 
     public MechaMovePhase Phase { get; private set; }
@@ -158,6 +171,9 @@ internal sealed class MechaMoveMachine(Action<string> log)
     public int Arrivals { get; private set; }
     public float WalkMeters { get; private set; }
     public int CurrentThreshold { get; private set; } = 1;
+
+    /// <summary>從一個巡邏區走去另一個巡邏區的次數（開場第一趟、繳交後回來不算）。</summary>
+    public int ZoneSwitches { get; private set; }
 
     /// <summary>遊戲轉向這一場判定無效（呼叫後面向沒動），之後一律走路帶出。</summary>
     public bool FaceBroken { get; private set; }
@@ -209,6 +225,11 @@ internal sealed class MechaMoveMachine(Action<string> log)
     private long[] zoneVisited = [];
     private Vector3? lastPos;
 
+    private readonly List<Vector3> patrol = [];
+    private int[] patrolIdx = [];
+    private bool waitLogged;
+    private int faceNoMove;
+
     public void Begin(long now)
     {
         Phase = MechaMovePhase.Plan;
@@ -224,6 +245,11 @@ internal sealed class MechaMoveMachine(Action<string> log)
         lastPlanAt = lastSwitchAt = avoidUntil = 0;
         zoneVisited = [];
         lastPos = null;
+        patrol.Clear();
+        patrolIdx = [];
+        ZoneSwitches = 0;
+        waitLogged = false;
+        faceNoMove = 0;
         FaceBroken = false;
         Aligns = 0;
         LastFaceMode = "";
@@ -308,6 +334,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         }
         noMarkersSince = 0;
         TrackZones(o);
+        UpdatePatrol(o);
 
         // ---- 讓位 ----
         var cause = ManualCause(o, ownActive);
@@ -334,6 +361,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             log($"接續：讓位 {(now - yieldStartAt) / 1000f:F1} 秒；停手 {ResumeQuietMs / 1000f:F1} 秒，從目前位置重新規劃");
             Phase = MechaMovePhase.Plan;
             lastPlanAt = 0;
+            ReselectAfterYield(o);
         }
 
         // ---- 定身（自動或手動施放後）----
@@ -373,7 +401,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     private MechaMoveCommand StepHunt(MechaMoveObs o, bool ownActive)
     {
         var now = o.Now;
-        var targets = MechaMovePlanner.FinalFilter(o.Targets, o.Probes, o.Progress);
+        var targets = MechaMovePlanner.InPatrolZones(MechaMovePlanner.FinalFilter(o.Targets, o.Probes, o.Progress), o.Zones, patrolIdx);
         CurrentThreshold = MechaMovePlanner.Threshold(o.MinTargets, o.Progress, now - lastGoodAt);
         var cd = float.IsFinite(o.CooldownRemaining) ? MathF.Max(0f, o.CooldownRemaining) : 0f;
 
@@ -447,19 +475,133 @@ internal sealed class MechaMoveMachine(Action<string> log)
             return SetStand(o, b, "規劃");
         }
 
-        var zone = MechaMovePlanner.ChooseZone(o.Position, o.Zones, zoneVisited);
-        if (zone < 0)
+        var k = MechaMovePlanner.ZoneThreshold(o.ZoneMinTargets, o.MinTargets, o.Progress);
+        var zone = MechaMovePlanner.ChoosePatrolZone(o.Position, o.Zones, patrolIdx, targets, k);
+        var here = ZoneHere(o);
+        string why;
+        if (zone >= 0)
         {
-            Phase = MechaMovePhase.Plan;
-            return MechaMoveCommand.Nothing;
+            why = here >= 0 ? "換區" : "回巡邏區";
+            if (here >= 0)
+                ZoneSwitches++;
         }
+        else
+        {
+            // 巡邏區都不到門檻：留在目前（或最近）的巡邏區，離圓心太遠才走回圓心。
+            zone = here >= 0 ? here : NearestPatrolZone(o.Position, o.Zones);
+            if (zone < 0 || MechaMovePlanner.Flat(o.Position, o.Zones[zone].Center) <= o.Zones[zone].Radius * MechaMovePlanner.ZoneHereFraction)
+            {
+                Phase = MechaMovePhase.Plan;
+                if (!waitLogged)
+                {
+                    waitLogged = true;
+                    log($"等：巡邏區都不到換區門檻 {k}（各區看得到的目標 {PatrolCounts(o, targets)}）；站位門檻 {CurrentThreshold}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+                }
+                return MechaMoveCommand.Nothing;
+            }
+            why = here >= 0 ? "回區域中心等" : "先到最近的巡邏區等";
+        }
+        waitLogged = false;
         goal = GoalKind.Zone;
         zoneIndex = zone;
         var z = o.Zones[zone];
-        log($"計畫：巡區域 #{zone}（半徑 {z.Radius:F0}m）；距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；門檻 {CurrentThreshold}；"
+        log($"計畫：巡區域 #{zone}（{why}；半徑 {z.Radius:F0}m）；距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；"
+            + $"那區看得到 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個（換區門檻 {k}）；站位門檻 {CurrentThreshold}；"
             + $"可見目標 {targets.Count}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
         return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
     }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  巡邏集合（開始時最近的幾區，同一場固定；讓位後停手位置離別區更近才重選）
+    // ────────────────────────────────────────────────────────────────────
+
+    private void UpdatePatrol(MechaMoveObs o)
+    {
+        if (patrol.Count > 0)
+        {
+            var idx = new int[patrol.Count];
+            var ok = true;
+            for (var p = 0; p < patrol.Count && ok; p++)
+            {
+                idx[p] = -1;
+                for (var i = 0; i < o.Zones.Count; i++)
+                {
+                    if (MechaMovePlanner.Flat(o.Zones[i].Center, patrol[p]) <= PatrolMatchTolerance)
+                    {
+                        idx[p] = i;
+                        break;
+                    }
+                }
+                ok = idx[p] >= 0;
+            }
+            if (ok)
+            {
+                patrolIdx = idx;
+                return;
+            }
+            log("巡邏集合：有一區從地圖標記消失，以目前位置重選");
+        }
+        PickPatrol(o, patrol.Count == 0 ? "開始" : "標記變動");
+    }
+
+    private void PickPatrol(MechaMoveObs o, string why)
+    {
+        var n = Math.Clamp(o.PatrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones);
+        patrolIdx = MechaMovePlanner.NearestZones(o.Position, o.Zones, n);
+        patrol.Clear();
+        foreach (var i in patrolIdx)
+            patrol.Add(o.Zones[i].Center);
+        log($"巡邏集合（{why}）：{string.Join("、", patrolIdx.Select(i => $"#{i} {MechaMovePlanner.Flat(o.Position, o.Zones[i].Center):F0}m"))}"
+            + $"（全部 {o.Zones.Count} 區，取最近 {n} 區）");
+    }
+
+    private void ReselectAfterYield(MechaMoveObs o)
+    {
+        if (patrolIdx.Length == 0 || o.Zones.Count <= patrolIdx.Length)
+            return;
+        var inSet = float.PositiveInfinity;
+        var other = float.PositiveInfinity;
+        for (var i = 0; i < o.Zones.Count; i++)
+        {
+            var d = MechaMovePlanner.Flat(o.Position, o.Zones[i].Center);
+            if (Array.IndexOf(patrolIdx, i) >= 0)
+                inSet = MathF.Min(inSet, d);
+            else
+                other = MathF.Min(other, d);
+        }
+        if (other < inSet)
+            PickPatrol(o, $"讓位後停手處離集合外的區域較近（{other:F0}m < {inSet:F0}m）");
+    }
+
+    /// <summary>自己站在哪個巡邏區的圈內（最近的那個）；不在任何一個回 -1。</summary>
+    private int ZoneHere(MechaMoveObs o)
+    {
+        var best = -1;
+        var bestD = float.PositiveInfinity;
+        foreach (var i in patrolIdx)
+        {
+            var d = MechaMovePlanner.Flat(o.Position, o.Zones[i].Center);
+            if (d <= o.Zones[i].Radius && d < bestD)
+                (best, bestD) = (i, d);
+        }
+        return best;
+    }
+
+    private int NearestPatrolZone(Vector3 pos, IReadOnlyList<MechaMoveZone> zones)
+    {
+        var best = -1;
+        var bestD = float.PositiveInfinity;
+        foreach (var i in patrolIdx)
+        {
+            var d = MechaMovePlanner.Flat(pos, zones[i].Center);
+            if (d < bestD)
+                (best, bestD) = (i, d);
+        }
+        return best;
+    }
+
+    private string PatrolCounts(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets)
+        => string.Join("、", patrolIdx.Select(i => $"#{i}:{MechaMovePlanner.ZoneTargetCount(o.Zones[i], targets)}"));
 
     /// <summary>遊戲轉向可用時扇形面向可任意（BestStandAnyHeading）；否則面向只能朝錨點（走路帶出）。</summary>
     private MechaMoveStand? Best(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, float cd)
@@ -637,6 +779,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             if (now - alignedAt < AlignSettleMs)
                 return MechaMoveCommand.Nothing;
             log($"轉向：方式=遊戲函式；面向差 {alignDiffStart:F0}°→{diff:F1}°；{alignedAt - alignStartAt} ms 對齊，再等 {now - alignedAt} ms 才放");
+            faceNoMove = 0;
             Phase = MechaMovePhase.AtStand;
             atStandAt = now;
             LastFaceMode = "遊戲函式";
@@ -646,12 +789,15 @@ internal sealed class MechaMoveMachine(Action<string> log)
         var waited = now - alignStartAt;
         if (waited >= AlignNoMoveMs && MechaMovePlanner.HeadingDiffDeg(o.Rotation, alignRotStart) < AlignMovedDeg)
         {
-            FaceBroken = true;
-            log($"轉向：方式=遊戲函式無效（呼叫後 {waited} ms 面向沒動，面向差 {diff:F0}°），本場改走路帶出");
+            faceNoMove++;
+            FaceBroken = faceNoMove >= FaceNoMoveLimit;
+            log($"轉向：方式=遊戲函式無效（連續第 {faceNoMove} 次；呼叫後 {waited} ms 面向沒動，面向差 {diff:F0}°），"
+                + (FaceBroken ? "本場改走路帶出" : $"這個站位走路帶出（連續 {FaceNoMoveLimit} 次才整場改走路）"));
             return FinalWalk(o, false);
         }
         if (waited >= AlignTimeoutMs)
         {
+            faceNoMove = 0;
             log($"轉向：方式=遊戲函式；{waited} ms 仍差 {diff:F0}°（起始 {alignDiffStart:F0}°），這個站位改走路帶出");
             return FinalWalk(o, false);
         }
