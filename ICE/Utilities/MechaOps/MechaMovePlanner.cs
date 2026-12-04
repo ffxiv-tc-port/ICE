@@ -6,7 +6,7 @@ namespace ICE.Utilities.MechaOps;
 //  - 輸入只有數值快照：目標只收「已驗證個人目標」（呼叫端先用 MechaAutoDecision.IsVerifiedPersonal 篩）。
 //  - 命中判定一律走 MechaAutoDecision.NarrowHit（與實際施放同一把尺）。
 //  - 扇形與矩形站位的面向＝從站位往錨點目標的方向；遊戲轉向可用時直接到站再轉，否則最後 1.2 公尺直走進站位帶出面向。
-//  - 繳交門檻以 20 個為基準按個人上限等比換算（上限 20 時與原本的 17／8／3 相同）。
+//  - 繳交門檻以 20 個為基準按個人上限等比換算（上限 20 時是 17）。
 
 /// <summary>一個已驗證個人目標的純值快照。</summary>
 internal readonly record struct MechaMoveTarget(Vector3 Position, float Hitbox);
@@ -22,7 +22,6 @@ internal enum MechaDeliverWhy
 {
     None = 0,
     Full = 1,
-    OnTheWay = 2,
 }
 
 internal static class MechaMovePlanner
@@ -65,10 +64,8 @@ internal static class MechaMovePlanner
     public const long LowerThresholdAfterMs = 12_000;
 
     public const int FullPers = 17;
-    public const int OnTheWayPers = 8;
-    public const float OnTheWayProbeDistance = 15f;
 
-    /// <summary>上面兩個門檻的基準個人上限（法恩娜實機是 20）。</summary>
+    /// <summary>上面門檻的基準個人上限（法恩娜實機是 20）。</summary>
     public const int PersBasis = 20;
 
     /// <summary>以 <see cref="PersBasis"/> 為基準的門檻換算到這一場的個人上限（無條件進位、至少 1）；上限不明照原值。</summary>
@@ -172,8 +169,7 @@ internal static class MechaMovePlanner
     }
 
     /// <summary>
-    /// 繳交觸發（上限 20 時的數字；其他上限等比換算）：pers ≥17（或滿）；pers ≥8 且探測器 ≤15m。
-    /// pers 或探測器不明＝不觸發。刻意不依事件進度提早繳交：沒有駕駛員時提早收尾會讓進度停住。
+    /// 只在快滿時繳交（pers ≥17，上限 20 時、其他等比換算；或滿），pers 或探測器不明＝不觸發；刻意不順路交、不依進度提早交：繳交只加個人貢獻、不推進度。
     /// </summary>
     public static MechaDeliverWhy ShouldDeliver(int pers, int persMax, float probeDistance)
     {
@@ -181,8 +177,6 @@ internal static class MechaMovePlanner
             return MechaDeliverWhy.None;
         if (pers >= ScaledPers(FullPers, persMax) || (persMax > 0 && pers >= persMax))
             return MechaDeliverWhy.Full;
-        if (pers >= ScaledPers(OnTheWayPers, persMax) && probeDistance <= OnTheWayProbeDistance)
-            return MechaDeliverWhy.OnTheWay;
         return MechaDeliverWhy.None;
     }
 
