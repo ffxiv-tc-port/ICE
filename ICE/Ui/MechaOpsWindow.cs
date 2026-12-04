@@ -51,7 +51,7 @@ namespace ICE.Ui
         public static bool HasContent()
         {
             // 協助員自動施放那一列不受技能範圍總開關管（它有自己的總開關，預設關）。
-            if (MechaAutoCastRow.ShouldDraw())
+            if (MechaAutoCastRow.ShouldDraw() || MechaJoinRow.ShouldDraw())
                 return true;
             if (!C.ShowMechaAoeOverlay)
                 return false;
@@ -107,6 +107,12 @@ namespace ICE.Ui
         public static void DrawContent()
         {
             var drewSomething = false;
+
+            if (MechaJoinRow.ShouldDraw())
+            {
+                MechaJoinRow.Draw();
+                drewSomething = true;
+            }
 
             if (MechaAutoCastRow.ShouldDraw())
             {

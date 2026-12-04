@@ -1,0 +1,229 @@
+using System.Collections.Generic;
+
+namespace ICE.Utilities.MechaOps;
+
+// 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針（tools/dotnet/ice_mecha_join_probe）反射呼叫，改這裡要一起改探針。
+//  - 時間一律是伺服器秒數；0＝取不到，取不到就只等不動。
+//  - 不變式：中選駕駛員（旗標或身分）永遠先於其他判斷 ⇒ 整串停；駕駛結果未出不傳送；ICE 在跑永遠不前往 NPC。
+//  - 傳送窗：TeleportStart 有值且旗標亮且現在已過＝開；事件開始後到遲到上限之內也去（實測 +4～+49 秒仍可傳送）。
+//  - 手上有任務：整串剛讓 ICE 停下（放棄任務那幾幀任務還沒歸 0）只等；否則是使用者自己在做＝略過。
+
+/// <summary>整串在「前往 NPC 之前」這一輪該做什麼。</summary>
+internal enum MechaJoinStep
+{
+    Wait = 0,
+    RequestIcePause = 1,
+    GoToNpc = 2,
+    TalkNow = 3,
+    AlreadyThere = 4,
+    Skip = 10,
+    StopChain = 20,
+}
+
+/// <summary>略過這一場或整串停下的原因。Stop 類的值都 ≥ 100。</summary>
+internal enum MechaJoinReason
+{
+    None = 0,
+    TooLate = 1,
+    IceBusy = 2,
+    IceNotIdleInTime = 3,
+    MissionInProgress = 4,
+    JobNotEligible = 5,
+    WindowNotOpen = 6,
+    TextMismatch = 7,
+    TeleportFailed = 8,
+    NpcNotFound = 9,
+    OtherPluginBusy = 10,
+    LockUnavailable = 11,
+    IceStartedByUser = 12,
+    ReturnFailed = 13,
+    NoNavmesh = 14,
+    NpcNoResponse = 15,
+    EventOver = 16,
+
+    PilotSelected = 100,
+    SettingOff = 101,
+    LeftZone = 102,
+    PlayerUnavailable = 103,
+    SelfCheck = 104,
+}
+
+/// <summary>一輪判斷的全部輸入（純值）。未設定的欄位維持預設＝最保守的一邊。</summary>
+internal sealed class MechaJoinInput
+{
+    public long NowServer { get; init; }
+    public int EvStart { get; init; }
+    public int RegistrationEnd { get; init; }
+    public bool TeleportFlag { get; init; }
+    public int TeleportStart { get; init; }
+    public int LateLimitSec { get; init; } = MechaJoinDecision.DefaultLateLimitSec;
+    public bool PauseIceMode { get; init; } = true;
+    public bool IceRunning { get; init; }
+    public bool HasMission { get; init; }
+    public bool PausedByChain { get; init; }
+    public bool PilotSubmitted { get; init; }
+    public bool PilotAccepted { get; init; }
+    public MechaRole Role { get; init; }
+    public bool JobEligible { get; init; }
+    public bool NearNpc { get; init; }
+    public bool AlreadyThere { get; init; }
+    public bool OtherPluginBusy { get; init; }
+}
+
+internal readonly record struct MechaJoinResult(MechaJoinStep Step, MechaJoinReason Reason);
+
+internal static class MechaJoinDecision
+{
+    public const int DefaultLateLimitSec = 60;
+    public const int MaxLateLimitSec = 120;
+
+    /// <summary>駕駛申請窗開始（約開始前 195 秒）才請 ICE 在安全點暫停。</summary>
+    public const int PauseLeadSec = 195;
+
+    /// <summary>出發回據點的時刻：傳送窗約開始前 74 秒開，宇宙返回＋走到 NPC 實測要 30～40 秒，再留餘裕。</summary>
+    public const int TravelLeadSec = 120;
+
+    /// <summary>傳送窗大約在開始前這麼多秒打開（TeleportStart 在窗開之前是 0，只能估）。</summary>
+    public const int TeleportWindowLeadSec = 75;
+
+    /// <summary>駕駛申請結果在申請截止後這幾秒內一定出來（實測同一秒）。</summary>
+    public const int PilotResultGraceSec = 3;
+
+    /// <summary>還來得及：從暫停到真的傳送至少要這麼多秒（宇宙返回＋走路＋對話）。</summary>
+    public const int TravelBudgetSec = 40;
+
+    public const int JoinNoticeDelaySec = 5;
+    public const long TeleportTimeoutMs = 10_000;
+    public const long UnavailableToleranceMs = 30_000;
+
+    /// <summary>AutoRetainer 只在「傳送窗前 60 秒到事件結束」壓住。</summary>
+    public const int AutoRetainerLeadSec = TeleportWindowLeadSec + 60;
+
+    public static int ClampLateLimit(int sec) => Math.Clamp(sec, 0, MaxLateLimitSec);
+
+    public static MechaJoinResult Decide(MechaJoinInput i)
+    {
+        if (i.PilotAccepted || i.Role == MechaRole.Pilot)
+            return new(MechaJoinStep.StopChain, MechaJoinReason.PilotSelected);
+
+        if (i.NowServer <= 0 || i.EvStart <= 0)
+            return new(MechaJoinStep.Wait, MechaJoinReason.None);
+
+        var rel = i.NowServer - i.EvStart;
+        if (i.AlreadyThere && rel >= -TeleportWindowLeadSec)
+            return new(MechaJoinStep.AlreadyThere, MechaJoinReason.None);
+
+        if (rel > ClampLateLimit(i.LateLimitSec))
+            return new(MechaJoinStep.Skip, i.IceRunning ? MechaJoinReason.IceNotIdleInTime
+                : i.OtherPluginBusy ? MechaJoinReason.OtherPluginBusy : MechaJoinReason.TooLate);
+
+        if (rel < -PauseLeadSec)
+            return new(MechaJoinStep.Wait, MechaJoinReason.None);
+
+        var regEnd = i.RegistrationEnd > 0 ? i.RegistrationEnd : i.EvStart - TeleportWindowLeadSec;
+        if (i.PilotSubmitted && i.NowServer < regEnd + PilotResultGraceSec)
+            return new(MechaJoinStep.Wait, MechaJoinReason.None);
+
+        if (i.IceRunning)
+        {
+            if (i.PauseIceMode)
+                return new(MechaJoinStep.RequestIcePause, MechaJoinReason.None);
+            return rel >= -TravelLeadSec
+                ? new(MechaJoinStep.Skip, MechaJoinReason.IceBusy)
+                : new(MechaJoinStep.Wait, MechaJoinReason.None);
+        }
+
+        if (rel < -TravelLeadSec)
+            return new(MechaJoinStep.Wait, MechaJoinReason.None);
+        if (!i.JobEligible)
+            return new(MechaJoinStep.Skip, MechaJoinReason.JobNotEligible);
+        if (i.HasMission)
+            return i.PausedByChain
+                ? new(MechaJoinStep.Wait, MechaJoinReason.None)
+                : new(MechaJoinStep.Skip, MechaJoinReason.MissionInProgress);
+        if (i.OtherPluginBusy)
+            return new(MechaJoinStep.Wait, MechaJoinReason.OtherPluginBusy);
+        if (!i.NearNpc)
+            return new(MechaJoinStep.GoToNpc, MechaJoinReason.None);
+
+        return IsTeleportOpen(i.NowServer, i.EvStart, i.TeleportFlag, i.TeleportStart)
+            ? new(MechaJoinStep.TalkNow, MechaJoinReason.None)
+            : new(MechaJoinStep.Wait, MechaJoinReason.None);
+    }
+
+    /// <summary>傳送窗開著＝旗標亮且已過 TeleportStart，或事件已開始（遲到上限由呼叫端另判）。</summary>
+    public static bool IsTeleportOpen(long now, int evStart, bool flag, int teleportStart)
+    {
+        if (now <= 0 || evStart <= 0)
+            return false;
+        if (now >= evStart)
+            return true;
+        return flag && teleportStart > 0 && now > teleportStart;
+    }
+
+    /// <summary>ICE 現在才走到安全點時還值得暫停：距遲到上限至少留 <see cref="TravelBudgetSec"/>。</summary>
+    public static bool WorthPausing(long now, int evStart, int lateLimitSec)
+        => now > 0 && evStart > 0 && now - evStart <= ClampLateLimit(lateLimitSec) - TravelBudgetSec;
+
+    /// <summary>
+    /// 這一場結束了沒：排程裡已沒有這一場、到了結束時刻，或開始 5 秒後 IsEventActive 不亮（駕駛員提前打完）。
+    /// </summary>
+    public static bool IsEventOver(long now, int evStart, int evEnd, bool stillScheduled, bool activeFlag)
+    {
+        if (!stillScheduled)
+            return true;
+        if (now <= 0)
+            return false;
+        if (evEnd > 0 && now >= evEnd)
+            return true;
+        return evStart > 0 && now >= evStart + JoinNoticeDelaySec && !activeFlag;
+    }
+
+    /// <summary>「請按加入行動」提示的時刻：開始後 5 秒；遲到（落地晚於開始）改落地後 5 秒。</summary>
+    public static bool JoinNoticeDue(long now, int evStart, long landedServer, bool joined)
+    {
+        if (joined || now <= 0 || evStart <= 0)
+            return false;
+        var basis = Math.Max(evStart, landedServer);
+        return now >= basis + JoinNoticeDelaySec;
+    }
+
+    public static bool TeleportTimedOut(long msSincePress, bool sawBetweenAreas)
+        => !sawBetweenAreas && msSincePress > TeleportTimeoutMs;
+
+    public static bool UnavailableTooLong(long msUnavailable) => msUnavailable > UnavailableToleranceMs;
+
+    /// <summary>AutoRetainer 壓制：整串讓 ICE 停著時一直壓，否則只在傳送窗前 60 秒到事件結束。</summary>
+    public static bool HoldAutoRetainer(long now, int evStart, int evEnd, bool pausedByChain)
+    {
+        if (pausedByChain)
+            return true;
+        if (now <= 0 || evStart <= 0)
+            return false;
+        var end = evEnd > 0 ? evEnd : evStart + 600;
+        return now >= evStart - AutoRetainerLeadSec && now < end;
+    }
+
+    /// <summary>確認框／選單／對話文字的比對：兩邊都去掉換行，其餘逐字比；任一邊空＝不相符。</summary>
+    public static bool TextEquals(string? onScreen, string? expected)
+    {
+        if (string.IsNullOrEmpty(onScreen) || string.IsNullOrEmpty(expected))
+            return false;
+        return string.Equals(onScreen.ReplaceLineEndings(""), expected.ReplaceLineEndings(""), StringComparison.Ordinal);
+    }
+
+    /// <summary>選單裡文字等於 <paramref name="expected"/> 的那一項；沒有或不只一項回 -1（不猜）。</summary>
+    public static int FindEntry(IReadOnlyList<string> entries, string? expected)
+    {
+        var found = -1;
+        for (var k = 0; k < entries.Count; k++)
+        {
+            if (!TextEquals(entries[k], expected))
+                continue;
+            if (found >= 0)
+                return -1;
+            found = k;
+        }
+        return found;
+    }
+}

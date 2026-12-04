@@ -8,6 +8,7 @@ using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.GatheringHelper;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 using ICE.IPC;
+using ICE.Utilities.MechaOps;
 
 namespace ICE.Scheduler.Tasks
 {
@@ -66,6 +67,10 @@ namespace ICE.Scheduler.Tasks
                 {
                     IceLogging.Debug($"Stop after current was enabled. Stopping now", "[Task Turnin]");
                     SchedulerMain.StopWithNotice("使用者選了跑完這輪就停", StopReasons.StopAfterCurrent);
+                    return true;
+                }
+                else if (MechaJoinIcePause.TryPauseHere("交件後"))
+                {
                     return true;
                 }
                 else
@@ -375,6 +380,10 @@ namespace ICE.Scheduler.Tasks
                 IceLogging.Info("We're stopping after this mission", "[Gold Check Task]");
                 Mission_Settings.StopAfterCurrent = false;
                 SchedulerMain.StopWithNotice("使用者選了跑完這輪就停", StopReasons.StopAfterCurrent, playSound: true);
+            }
+            else if (MechaJoinIcePause.TryPauseHere("金星檢查後"))
+            {
+                // 交件那一步已經停過；這裡只是不要把狀態設回 Start。
             }
             else
             {

@@ -193,7 +193,7 @@ internal static unsafe class PlayerHandlers
         //    不見得掛在 ICE 認得的那幾個生產職上，要求職業會把協助員整個擋掉。
         // ⚠️ 條件只放到「總開關 + 在宇宙區域」為止；要不要真的畫、畫哪幾段，
         //    仍然完全由 MechaOpsWindow.DrawConditions() 決定。
-        if (!P.mechaOpsWindow.IsOpen && PlayerHelper.IsInCosmicZone() && C.ShowMechaAoeOverlay)
+        if (!P.mechaOpsWindow.IsOpen && PlayerHelper.IsInCosmicZone() && (C.ShowMechaAoeOverlay || C.MechaHelperAutoJoin))
             P.mechaOpsWindow.IsOpen = true;
 
         // 宇宙衝刺在 StellarSprintHandler：先試「宇宙衝刺」，用不了時退回一般衝刺（GeneralAction 4）。

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using YamlDotNet.Core.Tokens;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 using ICE.IPC;
+using ICE.Utilities.MechaOps;
 
 namespace ICE.Scheduler.Tasks
 {
@@ -118,6 +119,10 @@ namespace ICE.Scheduler.Tasks
                             if (Mission_Settings.StopAfterCurrent)
                             {
                                 SchedulerMain.StopWithNotice("使用者選了跑完這輪就停（放棄任務之後）", StopReasons.StopAfterCurrent);
+                                P.TaskManager.Tasks.Clear();
+                            }
+                            else if (MechaJoinIcePause.TryPauseHere("放棄任務後"))
+                            {
                                 P.TaskManager.Tasks.Clear();
                             }
                             else if (SchedulerMain.State != IceState.Idle)

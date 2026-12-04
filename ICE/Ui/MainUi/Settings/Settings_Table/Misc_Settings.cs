@@ -972,6 +972,49 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     ImGui.SetTooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
                                       "until then it waits in the area it is in. 0 = same as Min Targets While Moving. " +
                                       "Near the end of the event (85% or more) one target is enough.").Loc());
+
+                // 協助員自動參加（整串）：自己的總開關，預設關；細項只在開著時可改。
+                bool autoJoin = C.MechaHelperAutoJoin;
+                if (ImGui.Checkbox("Enable Ground Support Auto-Join (whole chain)".Loc() + "###ICEMechaHelperAutoJoin", ref autoJoin))
+                {
+                    C.MechaHelperAutoJoin = autoJoin;
+                    C.Save();
+                    if (!autoJoin)
+                        MechaJoinChain.Stop("Turned off in settings".Loc());
+                }
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(MechaJoinRow.About());
+
+                using (ImRaii.Disabled(!C.MechaHelperAutoJoin))
+                {
+                    int late = C.MechaJoinLateLimitSec;
+                    ImGui.SetNextItemWidth(UiScale.Px(150));
+                    if (ImGui.SliderInt("Latest Join After Start (seconds)".Loc() + "###ICEMechaJoinLate", ref late, 0, MechaJoinDecision.MaxLateLimitSec))
+                    {
+                        C.MechaJoinLateLimitSec = MechaJoinDecision.ClampLateLimit(late);
+                        C.SaveDebounced();
+                    }
+                    JoinHint("The NPC still sent people at +49 seconds in past events; how much later it works is unknown. Later than this, the event is skipped.".Loc());
+
+                    bool pauseIce = C.MechaJoinPauseIce;
+                    if (ImGui.Checkbox("When ICE Is Running: Pause After the Current Mission".Loc() + "###ICEMechaJoinPauseIce", ref pauseIce))
+                    {
+                        C.MechaJoinPauseIce = pauseIce;
+                        C.Save();
+                    }
+                    JoinHint(("On (default): about 3 minutes before an event ICE finishes the mission it is on and pauses, then auto-join takes you there. " +
+                              "If that mission is not done in time, the event is skipped.\nOff: auto-join only goes while ICE is not running; otherwise it skips the event.").Loc());
+
+                    bool resumeIce = C.MechaJoinResumeIce;
+                    if (ImGui.Checkbox("Resume ICE After the Event".Loc() + "###ICEMechaJoinResumeIce", ref resumeIce))
+                    {
+                        C.MechaJoinResumeIce = resumeIce;
+                        C.Save();
+                    }
+                    JoinHint("Only when auto-join was the one that paused ICE. If you stopped ICE yourself it stays stopped.".Loc());
+                }
             }
 
             // ── ⑤ 診斷與錄製 ──────────────────────────────────────────────────
@@ -1022,6 +1065,15 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 // 📌 錄製旗標刻意不寫進設定檔（見 Ui_MechaRecorder 的註解），重開遊戲一律回到關閉。
                 Ui_MechaRecorder.Draw();
             }
+        }
+
+        /// <summary>自動參加細項的「?」說明；停用中也看得到。</summary>
+        private static void JoinHint(string text)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("?");
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui_Tools.TooltipInDisabled(text);
         }
     }
 }

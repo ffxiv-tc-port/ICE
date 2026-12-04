@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using ICE.IPC;
+using ICE.Utilities.MechaOps;
 
 namespace ICE.Scheduler.Tasks
 {
@@ -22,6 +23,10 @@ namespace ICE.Scheduler.Tasks
                 {
                     SchedulerMain.StopWithNotice("使用者選了跑完這輪就停（手動模式）", StopReasons.StopAfterCurrent);
                     Mission_Settings.StopAfterCurrent = false;
+                    P.TaskManager.Tasks.Clear();
+                }
+                else if (MechaJoinIcePause.TryPauseHere("手動模式"))
+                {
                     P.TaskManager.Tasks.Clear();
                 }
                 else

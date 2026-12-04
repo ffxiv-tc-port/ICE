@@ -214,13 +214,18 @@ public sealed partial class ICE : IDalamudPlugin
             MechaEventRecorder.Tick();
             // 協助員自動施放：沒按開始時第一行就 return。排在錄製之後，CAST 的 src 欄才對得上。
             MechaAutoCast.Tick();
+            // 協助員自動參加（整串）：沒按開始時第一行就回去。排在自動施放之後，才看得到它這一幀停了沒。
+            MechaJoinChain.Tick();
         }
         else
         {
             if (SchedulerMain.State != IceState.Idle)
                 PlayerHandlers.DisablePlugin(StopReasons.LeftZone);
             MechaAutoCast.OnPlayerUnavailable();
+            MechaJoinChain.OnPlayerUnavailable();
         }
+        // 放在 Player.Available 外面：傳送讀取那幾秒也要看得到 BetweenAreas 的起訖。沒在記錄時第一行就回去。
+        MechaJoinProbe.Tick();
         GenericManager.Tick();
         TextAdvancedManager.Tick();
         YesAlreadyManager.Tick();
@@ -229,7 +234,7 @@ public sealed partial class ICE : IDalamudPlugin
         //    而登出／跨區載入正是 AutoRetainer 最想接手的時機，那幾十秒不能停止續租。
         // 📌 冪等：該不該壓著只看 SchedulerMain.State，所以任何沒有走 Enable/DisablePlugin
         //    的狀態變化（例如錯誤路徑直接把 State 設回 Idle）也會在下一幀被對齊。
-        AutoRetainer?.Sync(SchedulerMain.State != IceState.Idle);
+        AutoRetainer?.Sync(SchedulerMain.State != IceState.Idle || MechaJoinChain.HoldAutoRetainer);
         // 🔴 同樣放在 Player.Available 的判斷**外面**：登出／跨區正是排程停下來、
         //    該把 AutoHook 還回去的時機。📌 沒借用時第一行就回去，不做任何 IPC。
         AutoHook?.SyncBorrow(SchedulerMain.State != IceState.Idle);
@@ -270,7 +275,9 @@ public sealed partial class ICE : IDalamudPlugin
         // 🔴 Artisan 可能已經先卸載了 —— ClearAll 內部逐筆攔 IpcNotReadyError。
         GenericHelpers.Safe(() => CosmicSolverOverride.ClearAll("ICE 正在卸載"));
         GenericHelpers.Safe(() => FinalQualityTarget.ClearAll("ICE 正在卸載"));
+        GenericHelpers.Safe(() => MechaJoinChain.Stop("ICE 正在卸載"));
         GenericHelpers.Safe(() => MechaAutoCast.Stop("ICE 正在卸載"));
+        GenericHelpers.Safe(MechaJoinProbe.Disable);
         GenericHelpers.Safe(() => Svc.Framework.Update -= Tick);
         GenericHelpers.Safe(() => Svc.ClientState.TerritoryChanged -= OnTerritoryChange);
         GenericHelpers.Safe(() => Svc.PluginInterface.UiBuilder.Draw -= windowSystem.Draw);

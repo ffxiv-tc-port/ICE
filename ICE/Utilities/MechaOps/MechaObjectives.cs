@@ -292,7 +292,7 @@ internal static unsafe class MechaObjectiveTracker
         //    不強制的話（顯示開關預設關）錄出來的 log 缺掉目的指示這一整塊。
         //    ⚠️ 只影響取樣，不影響繪製。
         // 協助員自動移動要讀區域圈與探測器：走下面同一套取樣（預設是掃描、不解任何指標）。
-        if (!MechaEventRecorder.ForceSampling && !MechaMoveController.WantsMarkers
+        if (!MechaEventRecorder.ForceSampling && !MechaMoveController.WantsMarkers && !MechaJoinChain.WantsMarkers
             && (!C.ShowMechaAoeOverlay || !C.ShowMechaObjectives))
         {
             ResetMarkers();

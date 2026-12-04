@@ -56,7 +56,8 @@ namespace ICE.Scheduler
         {
             IceLogging.Debug("Stopping the plugin state", "[Schedular - Disable Plugin]");
             RecordStop(stopReason);
-            // 🔴 ICE.Disable（TCToolbox 急停）也走這裡：排程是不是 Idle 都要停機甲協助員自動施放。
+            // 🔴 ICE.Disable（TCToolbox 急停）也走這裡：排程是不是 Idle 都要停機甲協助員自動施放與自動參加（整串）。
+            MechaJoinChain.Stop("Stopped by ICE stop or emergency stop".Loc(), chat: true);
             MechaAutoCast.Stop("Stopped by ICE stop or emergency stop".Loc(), chat: true);
             P.TaskManager.Abort();
             State = IceState.Idle;

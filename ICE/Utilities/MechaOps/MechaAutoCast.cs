@@ -43,6 +43,9 @@ internal static unsafe class MechaAutoCast
     public static string LastStopText { get; private set; } = "";
 
     public static int CastCount => casts;
+
+    /// <summary>這一場（上一次按開始以來）自我檢查有沒有觸發；整串用它判「要整串停」。</summary>
+    public static bool SelfCheckTriggered => selfCheckTriggered;
     public static int PredictedHits => predictedHits;
     public static int Gained => gained;
     public static int EmptyCasts => emptyCasts;
@@ -148,6 +151,20 @@ internal static unsafe class MechaAutoCast
         if (TrialSession)
             Svc.Chat.Print("[I.C.E.] " + "Ground support auto-cast: this event is supported as a trial (not verified by recordings yet). If one of your targets nearby vanishes without your cast, it stops by itself.".Loc());
         MechaMoveController.Begin(narrow, d.PersonalProgress, d.PersonalProgressMax, Environment.TickCount64);
+    }
+
+    /// <summary>整串（MechaJoinChain）用的開始入口：條件與使用者按開始完全相同；回 false 時 <paramref name="why"/> 是原因。</summary>
+    public static bool StartForChain(out string why)
+    {
+        if (Running)
+        {
+            why = "";
+            return true;
+        }
+        if (!CanStart(out why))
+            return false;
+        Start();
+        return Running;
     }
 
     /// <summary>

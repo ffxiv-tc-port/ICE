@@ -1,0 +1,871 @@
+using Dalamud.Game.ClientState.Conditions;
+using ECommons.GameHelpers;
+using ICE.IPC;
+using FFXIVClientStructs.FFXIV.Client.Game.WKS;
+using ICE.Utilities.Cosmic_Helper;
+using System.Collections.Generic;
+using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
+
+namespace ICE.Utilities.MechaOps;
+
+// 本檔契約（紅線例外：協助員整串 報名→傳送→等待→加入→開始，使用者裁決）：
+//  - 每次手動開始／停止、設定預設關、Running 不持久化；中選駕駛員就整串停並提示；DisablePlugin（含 ICE.Disable 急停）一律停。
+//  - 只按這個 NPC 的 Talk 翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不按 _ToDoList。
+//  - 對話期間 YesAlready／TextAdvance 被 YesAlreadyManager 暫停；YesAlready 有載入卻鎖不到就不對話。
+//  - 不跨幀保存原生指標：NPC 只存 GameObjectId、每次照 id 重找；視窗每次照名字重找。時機判斷在 MechaJoinDecision。
+
+internal enum MechaJoinPhase
+{
+    Off = 0,
+    WaitNext = 1,
+    Travel = 2,
+    Ready = 3,
+    Dialog = 4,
+    Teleport = 5,
+    AtSite = 6,
+    Joined = 7,
+    Leaving = 8,
+}
+
+/// <summary>機甲行動協助員「自動參加（整串）」的執行期狀態機。只在框架執行緒呼叫。</summary>
+internal static class MechaJoinChain
+{
+    private const string Prefix = "[MechaJoin]";
+    private const long TickIntervalMs = 100;
+    private const long InteractRetryMs = 8_000;
+    private const int MaxInteracts = 3;
+    private const long NpcSearchTimeoutMs = 10_000;
+    private const long CastStartGraceMs = 15_000;
+    private const float NpcNearRange = 8f;
+    private const float NpcWalkFromRange = 80f;
+    private const float ApproachOffset = 3f;
+    private const long LeavingTimeoutMs = 60_000;
+    private const long AfterChooseMs = 5_000;
+    private const int DialogGraceSec = 15;
+    private const long RoleUnknownJoinMs = 10_000;
+
+    public static bool Running { get; private set; }
+    public static MechaJoinPhase Phase { get; private set; }
+    public static string LastStopText { get; private set; } = "";
+    public static MechaJoinReason LastSkip { get; private set; }
+
+    /// <summary>目前盯的那一場（開始時刻、事件列）；0＝沒有。</summary>
+    public static int TargetStart => target.Start;
+    public static uint TargetRow => target.Row;
+    public static long ServerNow => serverNow;
+
+    public static int EventsSeen => eventsSeen;
+    public static int Joins => joins;
+
+    private readonly record struct Target(int Start, int End, uint Row);
+    private static Target target;
+    private static long serverNow;
+    private static ushort zoneAtStart;
+    private static long unavailableSince;
+    private static long lastTick;
+    private static int eventsSeen, joins;
+    private static readonly Dictionary<MechaJoinReason, int> skipCounts = [];
+    private static readonly HashSet<long> doneEvents = [];
+    private static readonly HashSet<string> spoken = [];
+
+    private static DutyReturnCaster? returner;
+    private static long travelStartTick, returnDoneTick, npcSearchSince;
+    private static ulong npcId;
+    private static int interacts;
+    private static long lastInteractTick, choseTick, yesTick;
+    private static bool sawWarpClosed, sawBetween, loggedMenu;
+    private static long landedServer;
+    private static bool joinNoticeSent, castStartedByChain, castNotified;
+    private static long joinedTick, leavingSince, participatingSince;
+
+    // ────────────────────────────────────────────────────────────────────
+    //  給其他模組讀的旗標
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>YesAlready／TextAdvance 要暫停：在 NPC 旁等窗、對話、傳送中。</summary>
+    public static bool WantsDialogLock => Running && Phase is MechaJoinPhase.Ready or MechaJoinPhase.Dialog or MechaJoinPhase.Teleport;
+
+    /// <summary>AutoRetainer 要壓住：整串讓 ICE 停著，或傳送窗前 60 秒到事件結束。</summary>
+    public static bool HoldAutoRetainer
+        => Running && target.Start > 0
+           && (MechaJoinDecision.HoldAutoRetainer(serverNow, target.Start, target.End, MechaJoinIcePause.PausedByChain)
+               || Phase is MechaJoinPhase.Travel or MechaJoinPhase.Ready or MechaJoinPhase.Dialog or MechaJoinPhase.Teleport
+                   or MechaJoinPhase.AtSite or MechaJoinPhase.Joined);
+
+    /// <summary>傳送落地前後要事件標記（算落點到標記距離）。</summary>
+    public static bool WantsMarkers => Running && Phase is MechaJoinPhase.Teleport or MechaJoinPhase.AtSite;
+
+    // ────────────────────────────────────────────────────────────────────
+    //  開始／停止
+    // ────────────────────────────────────────────────────────────────────
+
+    public static bool CanStart(out string why)
+    {
+        if (!C.MechaHelperAutoJoin)
+        {
+            why = "Turned off in settings".Loc();
+            return false;
+        }
+        if (!Player.Available || !PlayerHelper.IsInCosmicZone())
+        {
+            why = "Only in a cosmic exploration zone".Loc();
+            return false;
+        }
+        if (!MechaJoinNpc.EnsureLoaded())
+        {
+            why = "Cannot find the mecha ops NPC in the game data".Loc();
+            return false;
+        }
+        why = "";
+        return true;
+    }
+
+    public static void Start()
+    {
+        if (Running || !CanStart(out _))
+            return;
+
+        Running = true;
+        Phase = MechaJoinPhase.WaitNext;
+        zoneAtStart = (ushort)Player.Territory;
+        target = default;
+        eventsSeen = joins = 0;
+        skipCounts.Clear();
+        doneEvents.Clear();
+        spoken.Clear();
+        LastSkip = MechaJoinReason.None;
+        unavailableSince = 0;
+        ResetEventState();
+
+        IceLogging.Info(
+            $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
+            + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
+            + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒",
+            Prefix);
+        Chat("Ground support auto-join started. It waits for each mecha event, takes you there and joins; press Stop to end.".Loc());
+    }
+
+    /// <summary>停止並清理（暫停旗標、對話鎖、AR 租約、自己的導航、自己開的自動施放）。沒在跑時什麼都不做。</summary>
+    public static void Stop(string reasonText, bool chat = false)
+    {
+        if (!Running)
+            return;
+        Running = false;
+        var phase = Phase;
+        Phase = MechaJoinPhase.Off;
+        LastStopText = reasonText;
+
+        MechaJoinIcePause.Withdraw("整串停止", forgetPause: true);
+        if (castStartedByChain)
+            MechaAutoCast.Stop(reasonText, chat: false);
+        StopOwnNav("整串停止");
+        YesAlreadyManager.Tick();
+        TextAdvancedManager.Tick();
+        P.AutoRetainer?.Sync(SchedulerMain.State != IceState.Idle);
+
+        IceLogging.Info(
+            $"停止：原因={reasonText}；停在 {phase}；看過 {eventsSeen} 場、加入 {joins} 場"
+            + $"；略過={(skipCounts.Count == 0 ? "-" : string.Join(",", skipCounts.Select(kv => $"{kv.Key}:{kv.Value}")))}",
+            Prefix);
+        if (chat)
+            Svc.Chat.Print("[I.C.E.] " + "Ground support auto-join stopped: ??".Loc(reasonText));
+        ResetEventState();
+        target = default;
+    }
+
+    /// <summary>角色不可用（讀取中、登出）：傳送造成的短暫讀取不算，超過 30 秒才停。</summary>
+    public static void OnPlayerUnavailable()
+    {
+        if (!Running)
+            return;
+        var now = Environment.TickCount64;
+        if (Phase == MechaJoinPhase.Teleport)
+            sawBetween = true;
+        if (unavailableSince == 0)
+            unavailableSince = now;
+        else if (MechaJoinDecision.UnavailableTooLong(now - unavailableSince))
+            Stop(ReasonText(MechaJoinReason.PlayerUnavailable), chat: true);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  排程安全點用
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>ICE 走到安全點時還值不值得停：整串還在、目標還在、離遲到上限還夠走過去。</summary>
+    public static bool PauseStillWorthIt(out string why)
+    {
+        if (!Running || target.Start == 0)
+        {
+            why = "整串沒在等這一場";
+            return false;
+        }
+        if (!MechaJoinDecision.WorthPausing(serverNow, target.Start, LateLimit()))
+        {
+            why = $"已經太晚（相對開始 {serverNow - target.Start:+0;-0;0} 秒）";
+            return false;
+        }
+        why = "";
+        return true;
+    }
+
+    public static void NotePauseTooLate(string why)
+    {
+        if (target.Start == 0)
+            return;
+        SkipEvent(MechaJoinReason.IceNotIdleInTime, why);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  每幀
+    // ────────────────────────────────────────────────────────────────────
+
+    public static void Tick()
+    {
+        if (!Running)
+            return;
+        unavailableSince = 0;
+        var now = Environment.TickCount64;
+        if (now - lastTick < TickIntervalMs)
+            return;
+        lastTick = now;
+
+        try
+        {
+            TickInner(now);
+        }
+        catch (Exception ex)
+        {
+            IceLogging.Error($"整串這一輪失敗，已停止（ICE 其他功能不受影響）：{ex}", Prefix);
+            Stop("Game function unavailable".Loc(), chat: true);
+        }
+    }
+
+    private static void TickInner(long now)
+    {
+        if (!C.MechaHelperAutoJoin)
+        {
+            Stop(ReasonText(MechaJoinReason.SettingOff));
+            return;
+        }
+        if (!PlayerHelper.IsInCosmicZone() || Player.Territory != zoneAtStart)
+        {
+            Stop(ReasonText(MechaJoinReason.LeftZone), chat: true);
+            return;
+        }
+        if (MechaOpsMonitor.EventFlagsValid
+            && ((MechaOpsMonitor.EventFlags & WKSEventModuleFlag.PilotApplicationAccepted) != 0 || MechaOpsMonitor.Role == MechaRole.Pilot))
+        {
+            Stop(ReasonText(MechaJoinReason.PilotSelected), chat: true);
+            return;
+        }
+        if (castStartedByChain && !MechaAutoCast.Running && MechaAutoCast.SelfCheckTriggered)
+        {
+            Stop(ReasonText(MechaJoinReason.SelfCheck), chat: true);
+            return;
+        }
+
+        RefreshTarget();
+        if (target.Start == 0)
+            return;
+
+        if (SchedulerMain.State != IceState.Idle && Phase >= MechaJoinPhase.Travel && Phase <= MechaJoinPhase.Joined)
+        {
+            MechaJoinIcePause.Withdraw("ICE 被啟動", forgetPause: true);
+            SkipEvent(MechaJoinReason.IceStartedByUser, "");
+            return;
+        }
+
+        switch (Phase)
+        {
+            case MechaJoinPhase.WaitNext:
+            case MechaJoinPhase.Travel:
+            case MechaJoinPhase.Ready:
+                TickBeforeTeleport(now);
+                break;
+            case MechaJoinPhase.Dialog:
+                TickDialog(now);
+                break;
+            case MechaJoinPhase.Teleport:
+                TickTeleport(now);
+                break;
+            case MechaJoinPhase.AtSite:
+            case MechaJoinPhase.Joined:
+                TickAtSite(now);
+                break;
+            case MechaJoinPhase.Leaving:
+                TickLeaving();
+                break;
+        }
+    }
+
+    /// <summary>挑排程裡最早、還沒結束、還沒處理過的一場；目標換了就重設這一場的狀態。</summary>
+    private static void RefreshTarget()
+    {
+        var schedule = MechaOpsMonitor.Schedule;
+        serverNow = schedule.Count > 0 ? schedule[0].ServerTimeNow : 0;
+
+        if (target.Start != 0)
+        {
+            var entry = schedule.FirstOrDefault(e => e.EventStart == target.Start && e.DataRowId == target.Row);
+            var stillScheduled = entry != null;
+            var active = entry != null && (entry.Flags & WKSMechaEventFlag.IsEventActive) != 0;
+            if (Phase != MechaJoinPhase.Leaving && serverNow > 0
+                && MechaJoinDecision.IsEventOver(serverNow, target.Start, target.End, stillScheduled, active))
+                OnEventOver();
+            return;
+        }
+
+        if (serverNow <= 0)
+            return;
+        MechaScheduleEntry? best = null;
+        foreach (var e in schedule)
+        {
+            var end = e.EventEnd > 0 ? e.EventEnd : e.EventStart + 600;
+            if (end <= serverNow || doneEvents.Contains(Key(e.EventStart, e.DataRowId)))
+                continue;
+            if (best == null || e.EventStart < best.EventStart)
+                best = e;
+        }
+        if (best == null)
+            return;
+
+        target = new Target(best.EventStart, best.EventEnd > 0 ? best.EventEnd : best.EventStart + 600, best.DataRowId);
+        eventsSeen++;
+        ResetEventState();
+        Phase = MechaJoinPhase.WaitNext;
+        IceLogging.Info(
+            $"下一場：evRow={target.Row}（{MechaObjectNames.EventName(target.Row) ?? "?"}）；離開始 {target.Start - serverNow} 秒；離傳送窗約 {target.Start - MechaJoinDecision.TeleportWindowLeadSec - serverNow} 秒",
+            Prefix);
+    }
+
+    private static void TickBeforeTeleport(long now)
+    {
+        // 申請窗開始之前沒有任何事要做（中選駕駛員已在 TickInner 判過）；省掉每 100 ms 的物件表掃描與 IPC。
+        if (serverNow > 0 && serverNow - target.Start < -MechaJoinDecision.PauseLeadSec)
+            return;
+        var entry = MechaOpsMonitor.Schedule.FirstOrDefault(e => e.EventStart == target.Start && e.DataRowId == target.Row);
+        var flags = MechaOpsMonitor.EventFlagsValid ? MechaOpsMonitor.EventFlags : 0;
+        var nearNpc = MechaJoinNpc.TryFind(out var foundId, out var npcPos, out var npcDist) && npcDist <= NpcNearRange;
+        var input = new MechaJoinInput
+        {
+            NowServer = serverNow,
+            EvStart = target.Start,
+            RegistrationEnd = entry?.RegistrationEnd ?? 0,
+            TeleportFlag = entry != null && (entry.Flags & WKSMechaEventFlag.GroundSupportTeleportOpen) != 0,
+            TeleportStart = entry?.TeleportStart ?? 0,
+            LateLimitSec = LateLimit(),
+            PauseIceMode = C.MechaJoinPauseIce,
+            IceRunning = SchedulerMain.State != IceState.Idle,
+            HasMission = CosmicHelper.CurrentLunarMission != 0,
+            PausedByChain = MechaJoinIcePause.PausedByChain,
+            PilotSubmitted = (flags & WKSEventModuleFlag.PilotApplicationSubmitted) != 0,
+            PilotAccepted = (flags & WKSEventModuleFlag.PilotApplicationAccepted) != 0,
+            Role = MechaOpsMonitor.Role,
+            JobEligible = Player.JobId is >= 8 and <= 18,
+            NearNpc = nearNpc && Phase == MechaJoinPhase.Ready,
+            AlreadyThere = MechaOpsMonitor.GetParticipation(out _) == MechaParticipation.Participating
+                           || MechaJoinProbe.ArrivedEventStart == target.Start,
+            OtherPluginBusy = OtherPluginBusy(out _),
+        };
+        var r = MechaJoinDecision.Decide(input);
+
+        switch (r.Step)
+        {
+            case MechaJoinStep.StopChain:
+                Stop(ReasonText(r.Reason), chat: true);
+                return;
+            case MechaJoinStep.Skip:
+                SkipEvent(r.Reason, "");
+                return;
+            case MechaJoinStep.RequestIcePause:
+                MechaJoinIcePause.Request($"evRow {target.Row}，相對開始 {serverNow - target.Start} 秒");
+                return;
+            case MechaJoinStep.AlreadyThere:
+                landedServer = serverNow;
+                Phase = MechaJoinPhase.AtSite;
+                IceLogging.Info($"已經在現場（相對開始 {serverNow - target.Start} 秒），直接等加入", Prefix);
+                return;
+            case MechaJoinStep.Wait:
+                if (Phase == MechaJoinPhase.Ready && !nearNpc)
+                    Phase = MechaJoinPhase.Travel;
+                if (Phase == MechaJoinPhase.Travel && r.Reason == MechaJoinReason.None)
+                    StepTravel(now, foundId, npcPos, npcDist);
+                return;
+            case MechaJoinStep.GoToNpc:
+                if (travelStartTick == 0)
+                {
+                    travelStartTick = now;
+                    IceLogging.Info($"前往 NPC：相對開始 {serverNow - target.Start} 秒；距離 {(foundId != 0 ? npcDist.ToString("F0") + " m" : "不在附近")}", Prefix);
+                }
+                Phase = MechaJoinPhase.Travel;
+                StepTravel(now, foundId, npcPos, npcDist);
+                return;
+            case MechaJoinStep.TalkNow:
+                BeginDialog(now);
+                return;
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  回據點、走到 NPC
+    // ────────────────────────────────────────────────────────────────────
+
+    private static void StepTravel(long now, ulong foundId, Vector3 npcPos, float npcDist)
+    {
+        if (foundId != 0 && npcDist <= NpcWalkFromRange)
+        {
+            returner = null;
+            npcSearchSince = 0;
+            if (returnDoneTick == 0)
+                returnDoneTick = now;
+            var arrived = npcDist <= NpcApproach.ArrivedRange && !(P.Navmesh.Installed && P.Navmesh.IssuedPathfind);
+            if (!arrived)
+            {
+                if (!P.Navmesh.Installed)
+                {
+                    SkipEvent(MechaJoinReason.NoNavmesh, "");
+                    return;
+                }
+                if (OtherPluginBusy(out _))
+                    return;
+                arrived = NpcApproach.Step(ApproachInfo(npcPos)) && npcDist <= NpcNearRange;
+            }
+            if (arrived)
+            {
+                npcId = foundId;
+                Phase = MechaJoinPhase.Ready;
+                IceLogging.Info(
+                    $"到 NPC 旁：回據點 {(returnDoneTick - travelStartTick) / 1000.0:F1} 秒＋走路 {(now - returnDoneTick) / 1000.0:F1} 秒；相對開始 {serverNow - target.Start} 秒",
+                    Prefix);
+            }
+            return;
+        }
+
+        if (Task_Repair.TryGetHubCenter(out var center) && Player.DistanceTo(new Vector2(center.X, center.Z)) < Task_Repair.HubRadius)
+        {
+            if (npcSearchSince == 0)
+                npcSearchSince = now;
+            else if (now - npcSearchSince > NpcSearchTimeoutMs)
+                SkipEvent(MechaJoinReason.NpcNotFound, "");
+            return;
+        }
+
+        if (returner == null)
+        {
+            returner = new DutyReturnCaster();
+            returner.Start();
+            IceLogging.Info("回據點：用宇宙返回", Prefix);
+        }
+        switch (returner.Step(out var giveUp))
+        {
+            case DutyReturnCaster.Outcome.Arrived:
+                IceLogging.Info($"回據點完成：{returner.ElapsedSec:F1} 秒、施放 {returner.Casts} 次", Prefix);
+                returnDoneTick = now;
+                returner = null;
+                break;
+            case DutyReturnCaster.Outcome.GaveUp:
+                returner = null;
+                SkipEvent(MechaJoinReason.ReturnFailed, giveUp);
+                break;
+        }
+    }
+
+    /// <summary>NPC 前方 3 公尺（朝自己這側）當走路終點；只在這一幀用。</summary>
+    private static NpcData.NPCInfo ApproachInfo(Vector3 npcPos)
+    {
+        var self = Player.Object?.Position ?? npcPos;
+        var dir = new Vector3(self.X - npcPos.X, 0, self.Z - npcPos.Z);
+        var len = dir.Length();
+        var point = len > 0.1f ? npcPos + dir / len * ApproachOffset : npcPos;
+        return new NpcData.NPCInfo
+        {
+            Name = "機甲行動 NPC",
+            NpcLocation = npcPos,
+            Corner1 = point,
+            Corner2 = point,
+            Corner3 = point,
+            Corner4 = point,
+        };
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  對話
+    // ────────────────────────────────────────────────────────────────────
+
+    private static void BeginDialog(long now)
+    {
+        if (!DialogLocksHeld(out var lockWhy))
+        {
+            SkipEvent(MechaJoinReason.LockUnavailable, lockWhy);
+            return;
+        }
+        Phase = MechaJoinPhase.Dialog;
+        interacts = 0;
+        lastInteractTick = 0;
+        choseTick = yesTick = 0;
+        sawWarpClosed = false;
+        loggedMenu = false;
+        IceLogging.Info($"對話開始：相對開始 {serverNow - target.Start} 秒；任務={CosmicHelper.CurrentLunarMission}", Prefix);
+        TickDialog(now);
+    }
+
+    private static void TickDialog(long now)
+    {
+        if (!DialogLocksHeld(out var lockWhy))
+        {
+            SkipEvent(MechaJoinReason.LockUnavailable, lockWhy);
+            return;
+        }
+        if (serverNow > 0 && serverNow - target.Start > LateLimit() + DialogGraceSec)
+        {
+            SkipEvent(MechaJoinReason.TooLate, "對話拖太久");
+            return;
+        }
+
+        if (interacts > 0 && GenericHelpers.TryGetAddonMaster<SelectYesno>("SelectYesno", out var yesno) && yesno.IsAddonReady)
+        {
+            if (YesnoPressGuard.IsHeld(yesno))
+                return;
+            var text = yesno.Text;
+            if (AddonPressGuard.IsTextCorrupt("SelectYesno", text))
+                return;
+            if (!MechaJoinDecision.TextEquals(text, MechaJoinNpc.Question))
+            {
+                IceLogging.Info($"對話：確認框文字不符（{text.Length} 字），不按", Prefix);
+                SkipEvent(MechaJoinReason.TextMismatch, "");
+                return;
+            }
+            if (EzThrottler.Throttle("MechaJoin-Yes", 500) && YesnoPressGuard.MayPress("機甲行動傳送：確認前往", yesno))
+            {
+                yesno.Yes();
+                yesTick = now;
+                sawBetween = false;
+                Phase = MechaJoinPhase.Teleport;
+                IceLogging.Info($"對話：確認框相符，按「是」；相對開始 {serverNow - target.Start} 秒；任務={CosmicHelper.CurrentLunarMission}", Prefix);
+            }
+            return;
+        }
+
+        if (interacts > 0 && GenericHelpers.TryGetAddonMaster<SelectString>("SelectString", out var menu) && menu.IsAddonReady)
+        {
+            if (AddonPressGuard.IsHeld("SelectString", menu))
+                return;
+            var entries = menu.Entries;
+            var texts = entries.Select(e => e.Text).ToList();
+            var idx = MechaJoinDecision.FindEntry(texts, MechaJoinNpc.ChoiceHelper);
+            if (!loggedMenu)
+            {
+                loggedMenu = true;
+                IceLogging.Info($"對話：選單 {texts.Count} 項，協助員選項在第 {(idx >= 0 ? (idx + 1).ToString() : "?")} 項", Prefix);
+            }
+            if (idx < 0)
+            {
+                SkipEvent(MechaJoinReason.TextMismatch, "");
+                return;
+            }
+            if (EzThrottler.Throttle("MechaJoin-Choose", 500)
+                && AddonPressGuard.TryBeginPress("機甲行動傳送：選協助員", "SelectString", menu, AddonPressGuard.BuildPressKey(true, idx)))
+            {
+                entries[idx].Select();
+                choseTick = now;
+            }
+            return;
+        }
+
+        if (interacts > 0 && GenericHelpers.TryGetAddonMaster<Talk>("Talk", out var talk) && talk.IsAddonReady)
+        {
+            if (AddonPressGuard.IsHeld("Talk", talk, "Click"))
+                return;
+            var cls = MechaJoinNpc.ClassifyTalk(MechaJoinNpc.ReadTalk(talk));
+            if (cls == 2 && !sawWarpClosed)
+            {
+                sawWarpClosed = true;
+                IceLogging.Info($"對話：NPC 說窗還沒開（WARP_TALK2）；相對開始 {serverNow - target.Start} 秒", Prefix);
+            }
+            if (EzThrottler.Throttle("MechaJoin-Talk", 100)
+                && AddonPressGuard.TryBeginPress("機甲行動傳送：對話翻頁", "Talk", talk, "Click", AddonPressGuard.RoutineRePressEscapeFrames))
+                talk.Click();
+            return;
+        }
+
+        var inEvent = Svc.Condition[ConditionFlag.OccupiedInQuestEvent] || Svc.Condition[ConditionFlag.OccupiedInEvent];
+        if (!inEvent && (sawWarpClosed || (choseTick != 0 && now - choseTick > AfterChooseMs)))
+        {
+            SkipEvent(MechaJoinReason.WindowNotOpen, sawWarpClosed ? "" : "選完沒有確認框");
+            return;
+        }
+        if (choseTick != 0)
+            return;
+
+        if (Player.IsBusy || (lastInteractTick != 0 && now - lastInteractTick < InteractRetryMs))
+            return;
+        if (interacts >= MaxInteracts)
+        {
+            SkipEvent(MechaJoinReason.NpcNoResponse, "");
+            return;
+        }
+
+        var found = MechaJoinNpc.WithObject(npcId, obj =>
+        {
+            var inRange = MechaJoinNpc.InInteractRange(obj) ?? Player.DistanceTo(obj.Position) <= NpcApproach.ArrivedRange;
+            if (!inRange)
+            {
+                Phase = MechaJoinPhase.Travel;
+                return;
+            }
+            interacts++;
+            lastInteractTick = now;
+            Utils.TargetgameObject(obj);
+            Utils.InteractWithObject(obj);
+            IceLogging.Info($"對話：送出互動（第 {interacts} 次），距離 {Player.DistanceTo(obj.Position):F1}", Prefix);
+        });
+        if (!found)
+            Phase = MechaJoinPhase.Travel;
+    }
+
+    /// <summary>YesAlready／TextAdvance 有載入時，暫停清單裡一定要有 ICE；沒載入就不需要。</summary>
+    private static bool DialogLocksHeld(out string why)
+    {
+        if (Utils.HasPlugin("YesAlready") && !YesAlreadyManager.IsLockHeld())
+        {
+            why = "YesAlready";
+            return false;
+        }
+        if (Utils.HasPlugin("TextAdvance") && !TextAdvancedManager.IsLockHeld())
+        {
+            why = "TextAdvance";
+            return false;
+        }
+        why = "";
+        return true;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  傳送、到場、加入
+    // ────────────────────────────────────────────────────────────────────
+
+    private static void TickTeleport(long now)
+    {
+        var between = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
+        if (between)
+        {
+            if (!sawBetween)
+                IceLogging.Info($"傳送：開始讀取（按下後 {now - yesTick} ms）", Prefix);
+            sawBetween = true;
+            return;
+        }
+        if (!sawBetween)
+        {
+            if (MechaJoinDecision.TeleportTimedOut(now - yesTick, sawBetween))
+                SkipEvent(MechaJoinReason.TeleportFailed, "");
+            return;
+        }
+
+        landedServer = serverNow;
+        Phase = MechaJoinPhase.AtSite;
+        IceLogging.Info($"抵達：相對開始 {serverNow - target.Start} 秒；按下到落地 {(now - yesTick) / 1000.0:F1} 秒", Prefix);
+    }
+
+    private static void TickAtSite(long now)
+    {
+        var participating = MechaOpsMonitor.GetParticipation(out _) == MechaParticipation.Participating;
+        var groundSupport = MechaOpsMonitor.Role == MechaRole.GroundSupport;
+
+        if (Phase == MechaJoinPhase.AtSite)
+        {
+            if (!participating)
+                participatingSince = 0;
+            else if (participatingSince == 0)
+                participatingSince = now;
+            // 身分判不出來（技能不在已驗證清單）但已參與一陣子也算加入；駕駛員在 TickInner 已整串停。
+            if (participating && (groundSupport || now - participatingSince > RoleUnknownJoinMs))
+            {
+                Phase = MechaJoinPhase.Joined;
+                joinedTick = now;
+                joins++;
+                IceLogging.Info(
+                    $"加入：相對開始 {serverNow - target.Start} 秒；落地後 {(landedServer > 0 ? serverNow - landedServer : 0)} 秒"
+                    + $"；身分={MechaOpsMonitor.Role}；方式={(joinNoticeSent ? "提示之後" : "自動")}（最近一次 _ToDoList 按下 {(MechaJoinProbe.LastToDoTick == 0 ? "從未" : (now - MechaJoinProbe.LastToDoTick) + " ms 前")}）",
+                    Prefix);
+            }
+            else if (!joinNoticeSent && MechaJoinDecision.JoinNoticeDue(serverNow, target.Start, landedServer, participating))
+            {
+                joinNoticeSent = true;
+                IceLogging.Info($"還沒加入：相對開始 {serverNow - target.Start} 秒，提示使用者按「加入行動」", Prefix);
+                Chat("Not joined yet - press \"Join\" in the duty list (mission info). ICE keeps waiting.".Loc());
+            }
+            return;
+        }
+
+        if (MechaAutoCast.Running)
+        {
+            castStartedByChain = true;
+            return;
+        }
+        if (castStartedByChain || castNotified)
+            return;
+
+        if (MechaAutoCast.StartForChain(out var why))
+        {
+            castStartedByChain = true;
+            IceLogging.Info("施放開始：交給協助員自動施放（[MechaAuto] 記本場總結）", Prefix);
+            return;
+        }
+        if (C.MechaHelperAutoCast && now - joinedTick < CastStartGraceMs)
+            return;
+
+        castNotified = true;
+        IceLogging.Info($"自動施放沒有開始：{why}", Prefix);
+        if (why == "This event's ground support skill is not supported".Loc())
+            Chat("Auto-cast does not support this event - auto-join only took you there.".Loc());
+        else
+            Chat("Auto-cast did not start (??) - auto-join only took you there.".Loc(why));
+    }
+
+    private static void OnEventOver()
+    {
+        IceLogging.Info($"本場結束：evRow={target.Row}；階段 {Phase}；{(Phase == MechaJoinPhase.Joined ? "有加入" : "沒加入")}", Prefix);
+        doneEvents.Add(Key(target.Start, target.Row));
+        MechaJoinIcePause.Withdraw("本場結束", forgetPause: false);
+        StopOwnNav("本場結束");
+        Phase = MechaJoinPhase.Leaving;
+        leavingSince = Environment.TickCount64;
+    }
+
+    /// <summary>事件結束後等技能離開熱鍵列（不在參與狀態），再決定要不要接回 ICE。</summary>
+    private static void TickLeaving()
+    {
+        if (MechaOpsMonitor.GetParticipation(out var why) != MechaParticipation.NotParticipating)
+        {
+            if (Environment.TickCount64 - leavingSince < LeavingTimeoutMs)
+                return;
+            IceLogging.Info($"本場結束後 {LeavingTimeoutMs / 1000} 秒仍判不出已離開事件（{why}），照常往下", Prefix);
+        }
+        ResumeIceIfOurs();
+        ResetEventState();
+        target = default;
+        Phase = MechaJoinPhase.WaitNext;
+    }
+
+    private static void ResumeIceIfOurs()
+    {
+        if (!MechaJoinIcePause.ConsumePaused())
+            return;
+        if (!C.MechaJoinResumeIce || SchedulerMain.State != IceState.Idle)
+        {
+            IceLogging.Info("ICE 是整串停的，但打完接回沒開（或 ICE 已經在跑），不接回", Prefix);
+            return;
+        }
+        IceLogging.Info("接回 ICE 任務", Prefix);
+        SchedulerMain.EnablePlugin();
+        ChatOnce("resume", "Resumed ICE missions.".Loc());
+    }
+
+    private static void SkipEvent(MechaJoinReason reason, string detail)
+    {
+        LastSkip = reason;
+        skipCounts[reason] = skipCounts.GetValueOrDefault(reason) + 1;
+        IceLogging.Info($"略過本場：{reason}{(detail.Length > 0 ? "（" + detail + "）" : "")}；evRow={target.Row}；相對開始 {serverNow - target.Start} 秒；階段 {Phase}", Prefix);
+        ChatOnce(reason.ToString(), "Skipping this mecha event: ??".Loc(ReasonText(reason)) + (detail.Length > 0 ? $"（{detail}）" : ""));
+
+        doneEvents.Add(Key(target.Start, target.Row));
+        MechaJoinIcePause.Withdraw("略過本場", forgetPause: false);
+        StopOwnNav("略過本場");
+        Phase = MechaJoinPhase.Leaving;
+        leavingSince = Environment.TickCount64;
+    }
+
+    private static void ResetEventState()
+    {
+        returner = null;
+        travelStartTick = returnDoneTick = npcSearchSince = 0;
+        npcId = 0;
+        interacts = 0;
+        lastInteractTick = choseTick = yesTick = 0;
+        sawWarpClosed = sawBetween = loggedMenu = false;
+        landedServer = 0;
+        joinNoticeSent = castStartedByChain = castNotified = false;
+        joinedTick = participatingSince = 0;
+    }
+
+    private static bool OtherPluginBusy(out string who)
+    {
+        if (Utils.HasPlugin(LifestreamIPC.Name) && P.Lifestream.IsBusy?.Invoke() == true)
+        {
+            who = "Lifestream";
+            return true;
+        }
+        if (P.Navmesh.Installed && P.Navmesh.IsRunning() && !P.Navmesh.IssuedPathfind)
+        {
+            who = "vnavmesh";
+            return true;
+        }
+        who = "";
+        return false;
+    }
+
+    /// <summary>只停整串自己送的導航；ICE 排程在跑時那條路是 ICE 的，不碰。</summary>
+    private static void StopOwnNav(string why)
+    {
+        if (!P.Navmesh.Installed || SchedulerMain.State != IceState.Idle)
+            return;
+        var r = P.Navmesh.StopOwn();
+        if (r.HadIssued)
+            IceLogging.Info($"停下自己的導航（{why}）：{r.Why}（{r.Kind}）", Prefix);
+    }
+
+    private static int LateLimit() => MechaJoinDecision.ClampLateLimit(C.MechaJoinLateLimitSec);
+
+    private static long Key(int start, uint row) => ((long)start << 32) | row;
+
+    private static void Chat(string text) => Svc.Chat.Print("[I.C.E.] " + text);
+
+    /// <summary>同一原因整串只講一次（停止前不重複）。</summary>
+    private static void ChatOnce(string key, string text)
+    {
+        if (spoken.Add(key))
+            Chat(text);
+    }
+
+    public static string ReasonText(MechaJoinReason r) => r switch
+    {
+        MechaJoinReason.TooLate => "Too late (past the late-join limit)".Loc(),
+        MechaJoinReason.IceBusy => "ICE is running (set to join only while idle)".Loc(),
+        MechaJoinReason.IceNotIdleInTime => "ICE's current mission did not finish in time".Loc(),
+        MechaJoinReason.MissionInProgress => "You have a mission in progress".Loc(),
+        MechaJoinReason.JobNotEligible => "Current job is not a crafter or gatherer".Loc(),
+        MechaJoinReason.WindowNotOpen => "Teleport window not open".Loc(),
+        MechaJoinReason.TextMismatch => "NPC text did not match - nothing pressed".Loc(),
+        MechaJoinReason.TeleportFailed => "Teleport did not happen".Loc(),
+        MechaJoinReason.NpcNotFound => "Mecha ops NPC not found nearby".Loc(),
+        MechaJoinReason.OtherPluginBusy => "Another plugin is moving or teleporting you".Loc(),
+        MechaJoinReason.LockUnavailable => "Could not pause the auto-click plugin - no automatic talking this time".Loc(),
+        MechaJoinReason.IceStartedByUser => "ICE was started".Loc(),
+        MechaJoinReason.ReturnFailed => "Could not return to the base".Loc(),
+        MechaJoinReason.NoNavmesh => "vnavmesh is needed to walk to the NPC".Loc(),
+        MechaJoinReason.NpcNoResponse => "The NPC did not respond".Loc(),
+        MechaJoinReason.EventOver => "Event ended".Loc(),
+        MechaJoinReason.PilotSelected => "You were picked as a pilot - pilots are never automated".Loc(),
+        MechaJoinReason.SettingOff => "Turned off in settings".Loc(),
+        MechaJoinReason.LeftZone => "Left the zone".Loc(),
+        MechaJoinReason.PlayerUnavailable => "Logged out or loading".Loc(),
+        MechaJoinReason.SelfCheck => "Auto-cast self-check triggered".Loc(),
+        _ => "",
+    };
+
+    /// <summary>目前狀態的短句（UI 用，已在地化）。</summary>
+    public static string PhaseText() => Phase switch
+    {
+        MechaJoinPhase.WaitNext when MechaJoinIcePause.Requested => "Waiting for ICE to finish the current mission".Loc(),
+        MechaJoinPhase.WaitNext when MechaJoinIcePause.PausedByChain => "ICE paused - waiting for the event".Loc(),
+        MechaJoinPhase.WaitNext => "Waiting for the next event".Loc(),
+        MechaJoinPhase.Travel => "Heading to the mecha ops NPC".Loc(),
+        MechaJoinPhase.Ready => "At the NPC - waiting for the teleport window".Loc(),
+        MechaJoinPhase.Dialog => "Talking to the NPC".Loc(),
+        MechaJoinPhase.Teleport => "Teleporting".Loc(),
+        MechaJoinPhase.AtSite => "At the site - waiting to join".Loc(),
+        MechaJoinPhase.Joined => MechaAutoCast.Running ? "Joined - auto-casting".Loc() : "Joined".Loc(),
+        MechaJoinPhase.Leaving => "Event over".Loc(),
+        _ => "Stopped".Loc(),
+    };
+}

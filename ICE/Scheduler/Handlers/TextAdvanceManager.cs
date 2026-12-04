@@ -35,6 +35,10 @@ namespace ICE.Scheduler.Handlers
             }
         }
 
+        /// <summary>暫停清單現在有沒有 ICE（共享資料不存在＝false）。</summary>
+        internal static bool IsLockHeld()
+            => EzSharedData.TryGet<HashSet<string>>("TextAdvance.StopRequests", out var data) && data.Contains(Name);
+
         internal static void UnlockTA()
         {
             if (EzSharedData.TryGet<HashSet<string>>("TextAdvance.StopRequests", out var data))
