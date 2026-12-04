@@ -81,6 +81,9 @@ internal static class MechaJoinChain
     private static long lastPressTick;
     private static bool joinableLogged;
     private static MechaPressReason pressFallbackLogged;
+    private static bool teleportedByChain;
+    private static DutyReturnCaster? leaveReturner;
+    private static MechaReturnReason returnWaitLogged;
 
     // ────────────────────────────────────────────────────────────────────
     //  給其他模組讀的旗標
@@ -94,7 +97,8 @@ internal static class MechaJoinChain
         => Running && target.Start > 0
            && (MechaJoinDecision.HoldAutoRetainer(serverNow, target.Start, target.End, MechaJoinIcePause.PausedByChain)
                || Phase is MechaJoinPhase.Travel or MechaJoinPhase.Ready or MechaJoinPhase.Dialog or MechaJoinPhase.Teleport
-                   or MechaJoinPhase.AtSite or MechaJoinPhase.Joined);
+                   or MechaJoinPhase.AtSite or MechaJoinPhase.Joined
+               || leaveReturner != null);
 
     /// <summary>傳送落地前後要事件標記（算落點到標記距離）。</summary>
     public static bool WantsMarkers => Running && Phase is MechaJoinPhase.Teleport or MechaJoinPhase.AtSite;
@@ -143,7 +147,7 @@ internal static class MechaJoinChain
 
         IceLogging.Info(
             $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
-            + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
+            + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；打完宇宙返回={(C.MechaJoinReturnToBase ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
             + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
             + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）",
             Prefix);
@@ -667,6 +671,7 @@ internal static class MechaJoinChain
         }
 
         landedServer = serverNow;
+        teleportedByChain = true;
         Phase = MechaJoinPhase.AtSite;
         IceLogging.Info($"抵達：相對開始 {serverNow - target.Start} 秒；按下到落地 {(now - yesTick) / 1000.0:F1} 秒", Prefix);
     }
@@ -835,20 +840,151 @@ internal static class MechaJoinChain
         leavingSince = Environment.TickCount64;
     }
 
-    /// <summary>事件結束後等技能離開熱鍵列（不在參與狀態），再決定要不要接回 ICE。</summary>
+    /// <summary>
+    /// 事件結束後等技能離開熱鍵列（不在參與狀態），視設定先宇宙返回回基地，回到（或放棄）才決定要不要接回 ICE。
+    /// 回基地期間 ICE 一定還停著；整串任何停止路徑都經 <see cref="Stop"/>→<see cref="ResetEventState"/> 清掉施放迴圈。
+    /// </summary>
     private static void TickLeaving()
     {
-        if (MechaOpsMonitor.GetParticipation(out var why) != MechaParticipation.NotParticipating)
+        if (leaveReturner != null)
+        {
+            TickReturn();
+            return;
+        }
+        var left = MechaOpsMonitor.GetParticipation(out var why) == MechaParticipation.NotParticipating;
+        if (!left)
         {
             if (Environment.TickCount64 - leavingSince < LeavingTimeoutMs)
                 return;
             IceLogging.Info($"本場結束後 {LeavingTimeoutMs / 1000} 秒仍判不出已離開事件（{why}），照常往下", Prefix);
         }
+        if (TryBeginReturn(left))
+            return;
+        FinishLeaving();
+    }
+
+    private static void FinishLeaving()
+    {
+        leaveReturner = null;
         ResumeIceIfOurs();
         ResetEventState();
         target = default;
         Phase = MechaJoinPhase.WaitNext;
     }
+
+    private static MechaReturnInput ReturnInput(bool leftEvent)
+    {
+        var flags = MechaOpsMonitor.EventFlagsValid ? MechaOpsMonitor.EventFlags : 0;
+        var hubKnown = Task_Repair.TryGetHubCenter(out var center);
+        return new MechaReturnInput
+        {
+            Running = Running,
+            Enabled = C.MechaJoinReturnToBase,
+            LeftEvent = leftEvent,
+            Teleported = teleportedByChain,
+            Role = MechaOpsMonitor.Role,
+            PilotAccepted = (flags & WKSEventModuleFlag.PilotApplicationAccepted) != 0,
+            HubKnown = hubKnown,
+            AtBase = hubKnown && Player.DistanceTo(new Vector2(center.X, center.Z)) < Task_Repair.HubRadius,
+            NowServer = serverNow,
+            NextStart = NextEventStart(),
+            IceRunning = SchedulerMain.State != IceState.Idle,
+            OtherPluginBusy = OtherPluginBusy(out _),
+            AutoCastRunning = MechaAutoCast.Running,
+        };
+    }
+
+    /// <summary>排程裡比這一場晚、還沒處理過的最早一場的開始時刻；沒有＝0。</summary>
+    private static int NextEventStart()
+    {
+        var next = 0;
+        foreach (var e in MechaOpsMonitor.Schedule)
+        {
+            if (e.EventStart <= target.Start || doneEvents.Contains(Key(e.EventStart, e.DataRowId)))
+                continue;
+            if (next == 0 || e.EventStart < next)
+                next = e.EventStart;
+        }
+        return next;
+    }
+
+    private static bool TryBeginReturn(bool leftEvent)
+    {
+        var input = ReturnInput(leftEvent);
+        var r = MechaJoinDecision.DecideReturn(input);
+        var nextText = input.NextStart > 0 && serverNow > 0 ? $"{input.NextStart - serverNow} 秒" : "?";
+        if (r.Step == MechaReturnStep.None)
+        {
+            IceLogging.Info($"事件後不回基地：{ReturnReasonLog(r.Reason)}；evRow={target.Row}；下一場離開始 {nextText}", Prefix);
+            return false;
+        }
+        leaveReturner = new DutyReturnCaster();
+        leaveReturner.Start();
+        returnWaitLogged = MechaReturnReason.None;
+        IceLogging.Info($"事件後回基地：用宇宙返回；evRow={target.Row}；相對開始 {serverNow - target.Start} 秒；下一場離開始 {nextText}", Prefix);
+        TickReturn();
+        return true;
+    }
+
+    private static void TickReturn()
+    {
+        var caster = leaveReturner!;
+        var r = MechaJoinDecision.ReturnTick(ReturnInput(true));
+        if (r.Step == MechaReturnStep.None)
+        {
+            IceLogging.Info($"事件後回基地中止：{ReturnReasonLog(r.Reason)}；已過 {caster.ElapsedSec:F1} 秒、施放 {caster.Casts} 次", Prefix);
+            FinishLeaving();
+            return;
+        }
+        if (r.Step == MechaReturnStep.Wait)
+        {
+            if (returnWaitLogged != r.Reason)
+            {
+                returnWaitLogged = r.Reason;
+                IceLogging.Info($"事件後回基地：先等（{ReturnReasonLog(r.Reason)}）", Prefix);
+            }
+            if (caster.ElapsedSec * 1000 > DutyReturnCaster.GiveUpMs)
+                GiveUpReturn(ReturnReasonLog(r.Reason),
+                    r.Reason == MechaReturnReason.OtherPluginBusy ? ReasonText(MechaJoinReason.OtherPluginBusy) : "Ground support auto-cast did not stop".Loc());
+            return;
+        }
+        switch (caster.Step(out var giveUp))
+        {
+            case DutyReturnCaster.Outcome.Arrived:
+                IceLogging.Info(
+                    $"事件後回基地完成：{caster.ElapsedSec:F1} 秒、施放 {caster.Casts} 次{(caster.Casts == 0 ? "（沒有施放：已被你自己或遊戲傳回基地）" : "")}",
+                    Prefix);
+                FinishLeaving();
+                break;
+            case DutyReturnCaster.Outcome.GaveUp:
+                GiveUpReturn(giveUp, giveUp);
+                break;
+        }
+    }
+
+    private static void GiveUpReturn(string logWhy, string chatWhy)
+    {
+        var caster = leaveReturner;
+        IceLogging.Info($"事件後回基地放棄：{logWhy}；已過 {caster?.ElapsedSec ?? 0:F1} 秒、施放 {caster?.Casts ?? 0} 次；留在原地", Prefix);
+        Chat("Could not return to the base after the event (??) - staying where you are.".Loc(chatWhy));
+        FinishLeaving();
+    }
+
+    private static string ReturnReasonLog(MechaReturnReason r) => r switch
+    {
+        MechaReturnReason.Stopped => "整串已停",
+        MechaReturnReason.Pilot => "駕駛員",
+        MechaReturnReason.SettingOff => "打完宇宙返回沒開",
+        MechaReturnReason.NotTeleported => "這一場不是整串傳送過去的",
+        MechaReturnReason.StillInEvent => "判不出已離開事件",
+        MechaReturnReason.HubUnknown => $"目前區域 {Player.Territory} 沒有登記基地座標",
+        MechaReturnReason.AtBase => "已經在基地",
+        MechaReturnReason.NextEventSoon => $"下一場 {MechaJoinDecision.ReturnHandOverSec} 秒內開始，交給前往 NPC 那一步回基地",
+        MechaReturnReason.IceStarted => "ICE 被啟動",
+        MechaReturnReason.OtherPluginBusy => OtherPluginBusy(out var who) ? $"{who} 在移動你" : "別的插件在移動你",
+        MechaReturnReason.AutoCastRunning => "協助員自動施放還沒停",
+        _ => r.ToString(),
+    };
 
     private static void ResumeIceIfOurs()
     {
@@ -893,6 +1029,9 @@ internal static class MechaJoinChain
         lastPressTick = 0;
         joinableLogged = false;
         pressFallbackLogged = MechaPressReason.None;
+        teleportedByChain = false;
+        leaveReturner = null;
+        returnWaitLogged = MechaReturnReason.None;
     }
 
     private static bool OtherPluginBusy(out string who)
@@ -972,6 +1111,7 @@ internal static class MechaJoinChain
         MechaJoinPhase.Teleport => "Teleporting".Loc(),
         MechaJoinPhase.AtSite => "At the site - waiting to join".Loc(),
         MechaJoinPhase.Joined => MechaAutoCast.Running ? "Joined - auto-casting".Loc() : "Joined".Loc(),
+        MechaJoinPhase.Leaving when leaveReturner != null => "Event over - returning to the base".Loc(),
         MechaJoinPhase.Leaving => "Event over".Loc(),
         _ => "Stopped".Loc(),
     };

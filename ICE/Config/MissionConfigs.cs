@@ -336,6 +336,8 @@ namespace ICE.Config
         public bool MechaJoinPauseIce { get; set; } = true;
         // 打完自動接回 ICE（只在暫停是整串造成時）。
         public bool MechaJoinResumeIce { get; set; } = true;
+        // 打完先用宇宙返回回基地，回到（或放棄）才接回 ICE；只對整串傳送過去的那幾場。預設開（使用者要求）。
+        public bool MechaJoinReturnToBase { get; set; } = true;
         // 到場後自動按任務情報的「加入行動」（呼叫按鈕最後走到的遊戲加入函式，Utilities/MechaOps/MechaJoinPress.cs）。
         // 整串本身預設關，這個子開關預設開（使用者明說要自動加入）；關＝照舊提示你自己按。
         public bool MechaJoinAutoPress { get; set; } = true;

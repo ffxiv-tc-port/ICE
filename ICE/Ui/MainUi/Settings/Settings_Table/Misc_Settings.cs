@@ -1014,6 +1014,17 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     }
                     JoinHint("Only when auto-join was the one that paused ICE. If you stopped ICE yourself it stays stopped.".Loc());
 
+                    bool returnToBase = C.MechaJoinReturnToBase;
+                    if (ImGui.Checkbox("Return to the Base After the Event (Cosmic Return)".Loc() + "###ICEMechaJoinReturnToBase", ref returnToBase))
+                    {
+                        C.MechaJoinReturnToBase = returnToBase;
+                        C.Save();
+                    }
+                    JoinHint(("On (default): after an event, it uses Cosmic Return to go back to the base, and only then resumes ICE. " +
+                              "Only for events auto-join teleported you to; never as a pilot. It waits while you are moving or casting, " +
+                              "and skips it if you are already at the base or the next event starts within ?? seconds (getting to the NPC for that one returns anyway).\n" +
+                              "If it cannot return within 30 seconds, it says why in chat and leaves you where you are.").Loc(MechaJoinDecision.ReturnHandOverSec));
+
                     bool autoPress = C.MechaJoinAutoPress;
                     if (ImGui.Checkbox("Press \"Join\" Automatically at the Site".Loc() + "###ICEMechaJoinAutoPress", ref autoPress))
                     {

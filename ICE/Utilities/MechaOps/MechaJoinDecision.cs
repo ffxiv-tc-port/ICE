@@ -129,6 +129,56 @@ internal enum MechaJoinMethod
     AutoPress = 2,
 }
 
+/// <summary>事件結束後「宇宙返回回基地」這一輪該做什麼。</summary>
+internal enum MechaReturnStep
+{
+    /// <summary>不回（或不再回）：直接往下接回 ICE。</summary>
+    None = 0,
+    /// <summary>開始或繼續施放宇宙返回。</summary>
+    Return = 1,
+    /// <summary>先不施放，下一輪再看（別的插件或自動施放還在動）。</summary>
+    Wait = 2,
+}
+
+internal enum MechaReturnReason
+{
+    None = 0,
+    Stopped = 1,
+    Pilot = 2,
+    SettingOff = 3,
+    NotTeleported = 4,
+    HubUnknown = 5,
+    AtBase = 6,
+    NextEventSoon = 7,
+    IceStarted = 8,
+    OtherPluginBusy = 9,
+    AutoCastRunning = 10,
+    StillInEvent = 11,
+}
+
+/// <summary>事件結束後回基地的判斷輸入（純值）。未設定的欄位維持預設＝不回的一邊。</summary>
+internal sealed class MechaReturnInput
+{
+    public bool Running { get; init; }
+    public bool Enabled { get; init; }
+    /// <summary>已判到不在參與狀態（判不出來＝false）。</summary>
+    public bool LeftEvent { get; init; }
+    /// <summary>這一場是整串按「是」傳送過去並落地的（已經在現場直接等加入的不算）。</summary>
+    public bool Teleported { get; init; }
+    public MechaRole Role { get; init; }
+    public bool PilotAccepted { get; init; }
+    public bool HubKnown { get; init; }
+    public bool AtBase { get; init; }
+    public long NowServer { get; init; }
+    /// <summary>下一場的開始時刻；0＝排程裡沒有或取不到。</summary>
+    public int NextStart { get; init; }
+    public bool IceRunning { get; init; }
+    public bool OtherPluginBusy { get; init; }
+    public bool AutoCastRunning { get; init; }
+}
+
+internal readonly record struct MechaReturnResult(MechaReturnStep Step, MechaReturnReason Reason);
+
 internal static class MechaJoinDecision
 {
     public const int DefaultLateLimitSec = 60;
@@ -307,6 +357,58 @@ internal static class MechaJoinDecision
         if (user && (!auto || msSinceUserPress <= msSinceAutoPress))
             return MechaJoinMethod.Manual;
         return auto ? MechaJoinMethod.AutoPress : MechaJoinMethod.NoPress;
+    }
+
+    /// <summary>
+    /// 下一場離開始不到這麼多秒就不自己回：那一場的前往 NPC（開始前 <see cref="TravelLeadSec"/> 秒起）本來就會先宇宙返回，
+    /// 自己回最多花 30 秒（放棄上限），會把它往後推。
+    /// </summary>
+    public const int ReturnHandOverSec = TravelLeadSec + 30;
+
+    /// <summary>
+    /// 事件結束、已判到不在參與狀態後，要不要開始回基地。不變式：整串已停或駕駛員永遠 None（絕不施放）；
+    /// 只回整串傳送過去的那幾場；判不出已離開事件、已在基地或判不出基地也 None。
+    /// </summary>
+    public static MechaReturnResult DecideReturn(MechaReturnInput i)
+    {
+        if (!i.Running)
+            return new(MechaReturnStep.None, MechaReturnReason.Stopped);
+        if (i.PilotAccepted || i.Role == MechaRole.Pilot)
+            return new(MechaReturnStep.None, MechaReturnReason.Pilot);
+        if (!i.Enabled)
+            return new(MechaReturnStep.None, MechaReturnReason.SettingOff);
+        if (!i.Teleported)
+            return new(MechaReturnStep.None, MechaReturnReason.NotTeleported);
+        if (!i.LeftEvent)
+            return new(MechaReturnStep.None, MechaReturnReason.StillInEvent);
+        if (!i.HubKnown)
+            return new(MechaReturnStep.None, MechaReturnReason.HubUnknown);
+        if (i.AtBase)
+            return new(MechaReturnStep.None, MechaReturnReason.AtBase);
+        if (i.NextStart > 0 && i.NowServer > 0 && i.NextStart - i.NowServer <= ReturnHandOverSec)
+            return new(MechaReturnStep.None, MechaReturnReason.NextEventSoon);
+        return ReturnTick(i);
+    }
+
+    /// <summary>
+    /// 回基地途中每一輪：整串停了／駕駛員／設定被關／ICE 被啟動＝None（不再施放）；
+    /// 自動施放或別的插件還在動＝Wait；否則 Return（施放迴圈自己等讀條、移動、冷卻）。
+    /// </summary>
+    public static MechaReturnResult ReturnTick(MechaReturnInput i)
+    {
+        if (!i.Running)
+            return new(MechaReturnStep.None, MechaReturnReason.Stopped);
+        if (i.PilotAccepted || i.Role == MechaRole.Pilot)
+            return new(MechaReturnStep.None, MechaReturnReason.Pilot);
+        if (!i.Enabled)
+            return new(MechaReturnStep.None, MechaReturnReason.SettingOff);
+        if (i.IceRunning)
+            return new(MechaReturnStep.None, MechaReturnReason.IceStarted);
+        if (i.AutoCastRunning)
+            return new(MechaReturnStep.Wait, MechaReturnReason.AutoCastRunning);
+        if (i.OtherPluginBusy)
+            return new(MechaReturnStep.Wait, MechaReturnReason.OtherPluginBusy);
+        return new(MechaReturnStep.Return, MechaReturnReason.None);
     }
 
     public static bool TeleportTimedOut(long msSincePress, bool sawBetweenAreas)
