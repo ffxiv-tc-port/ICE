@@ -8,7 +8,7 @@ using System.Collections.Generic;
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：只限協助員、只打不會跟其他玩家搶的目標）：
-//  - 只自動按宇宙鑽頭／宇宙吸取器：本檔不移動、不轉向、不繳交、不報名、不碰駕駛員；
+//  - 只自動按協助員的宇宙工具（法恩娜兩招；渴望灣兩招為試行）：本檔不移動、不轉向、不繳交、不報名、不碰駕駛員；
 //    「自動移動」開著時移動與繳交由 MechaMoveController 做，它只能擋施放、不能多放。
 //  - 每場手動開始；總開關預設關；載入、進區、登入都不會自己開始（Running 不持久化）。
 //  - SchedulerMain.DisablePlugin（ICE.Disable／TCToolbox 急停）一律停；決策在 MechaAutoDecision（純函式）。
@@ -49,6 +49,9 @@ internal static unsafe class MechaAutoCast
 
     private static uint armedEvRow;
     private static uint armedAction;
+
+    /// <summary>這一場是試行場次（渴望灣）：開始時聊天欄提示一次，停下時的聊天欄提示註明試行。</summary>
+    public static bool TrialSession { get; private set; }
     private static long lastTick;
     private static int casts, predictedHits, gained, emptyCasts, rejected, manualCasts;
     private static bool selfCheckTriggered;
@@ -130,14 +133,20 @@ internal static unsafe class MechaAutoCast
         lastPers = d.PersonalProgress;
         SeedOwnCastFromRecast(Environment.TickCount64);
         Running = true;
+        TrialSession = MechaAutoDecision.IsTrialAxis(MechaObjectNames.PersonalAxisIds(armedEvRow));
 
         var (narrow, wide) = ShapesFor(armedAction);
         IceLogging.Info(
-            $"開始：evRow={armedEvRow}；技能={armedAction}；已驗證 DataId=[{string.Join(",", MechaAutoDecision.VerifiedPersonalIds.Order())}]"
+            $"開始：evRow={armedEvRow}；技能={armedAction}；試行={(TrialSession ? "是" : "否")}"
+            + $"；已驗證 DataId=[{string.Join(",", MechaAutoDecision.VerifiedPersonalIds.Order())}]"
+            + $"；試行 DataId=[{string.Join(",", MechaAutoDecision.TrialPersonalIds.Order())}]"
             + $"；物件列軸=[{string.Join(",", MechaObjectNames.PersonalAxisIds(armedEvRow).Order())}]"
             + $"；窄形狀={ShapeText(narrow)}；寬形狀={ShapeText(wide)}；pers={d.PersonalProgress}/{d.PersonalProgressMax}"
-            + $"；移動中門檻={MovingMinTargets()}（水平速度 >{MovingSpeed:F1} m/s 算移動）",
+            + $"；移動中門檻={MovingMinTargets()}（水平速度 >{MovingSpeed:F1} m/s 算移動）"
+            + $"；待消失逾時={MechaHitTracker.TimeoutMs(armedAction)} ms",
             Prefix);
+        if (TrialSession)
+            Svc.Chat.Print("[I.C.E.] " + "Ground support auto-cast: this event is supported as a trial (not verified by recordings yet). If one of your targets nearby vanishes without your cast, it stops by itself.".Loc());
         MechaMoveController.Begin(narrow, d.PersonalProgress, d.PersonalProgressMax, Environment.TickCount64);
     }
 
@@ -160,10 +169,17 @@ internal static unsafe class MechaAutoCast
             + $"；預測命中={predictedHits}；實得={gained}；5 秒內沒加分的施放={emptyCasts}；施放被拒={rejected}"
             + $"；略過={(skipEpisodes.Count == 0 ? "-" : string.Join(",", skipEpisodes.Select(kv => $"{kv.Key}:{kv.Value}")))}"
             + $"；自我檢查={(selfCheckTriggered ? "觸發" : "未觸發")}"
-            + $"；逾時重算={hits.Recounts} 次",
+            + $"；逾時重算={hits.Recounts} 次；試行={(TrialSession ? "是" : "否")}",
+            Prefix);
+        IceLogging.Info(
+            $"消失延遲：evRow={armedEvRow}；技能={armedAction}；逾時={MechaHitTracker.TimeoutMs(armedAction)} ms"
+            + $"；逾時前消失 {MechaHitTracker.Describe(hits.Latencies)}；逾時後才消失 {MechaHitTracker.Describe(hits.LateLatencies)}"
+            + $"；自我檢查視窗={MechaAutoDecision.OwnCastWindowMs} ms",
             Prefix);
 
-        if (chat)
+        if (chat && TrialSession)
+            Svc.Chat.Print("[I.C.E.] " + "Ground support auto-cast (trial) stopped - back to casting by hand: ??".Loc(reasonText));
+        else if (chat)
             Svc.Chat.Print("[I.C.E.] " + "Ground support auto-cast stopped: ??".Loc(reasonText));
 
         pendingVerify.Clear();
@@ -449,8 +465,8 @@ internal static unsafe class MechaAutoCast
     private static (MechaAutoShape Narrow, MechaAutoShape Wide) ShapesFor(uint actionId)
     {
         C.MechaShapeOverrides.TryGetValue(actionId, out var ov);
-        var narrow = MechaAutoDecision.NarrowShapeFor(actionId, ov?.Primary, ov?.AngleDeg) ?? default;
-        var wide = MechaAutoDecision.WideShapeFor(actionId, ov?.Primary, ov?.AngleDeg) ?? default;
+        var narrow = MechaAutoDecision.NarrowShapeFor(actionId, ov?.Primary, ov?.AngleDeg, ov?.HalfWidth) ?? default;
+        var wide = MechaAutoDecision.WideShapeFor(actionId, ov?.Primary, ov?.AngleDeg, ov?.HalfWidth) ?? default;
         return (narrow, wide);
     }
 
@@ -651,7 +667,7 @@ internal static unsafe class MechaAutoCast
 
             selfCheckTriggered = true;
             IceLogging.Info(
-                $"自我檢查觸發：已驗證個人目標 {v.DataId} 在 {v.LastDistance:F1} 公尺處消失，前 {MechaAutoDecision.OwnCastWindowMs / 1000} 秒內沒有自己施放、"
+                $"自我檢查觸發{(TrialSession ? "（試行場次）" : "")}：個人目標 {v.DataId} 在 {v.LastDistance:F1} 公尺處消失，前 {MechaAutoDecision.OwnCastWindowMs / 1000} 秒內沒有自己施放、"
                 + $"前後也沒有事件轉換（距上次自己施放 {(v.OwnCastTick == 0 ? "-" : (v.Tick - v.OwnCastTick) + " ms")}）",
                 Prefix);
             Stop("One of your targets nearby vanished without your cast".Loc(), chat: true);
@@ -668,7 +684,9 @@ internal static unsafe class MechaAutoCast
     }
 
     private static string ShapeText(MechaAutoShape s)
-        => s.IsCone ? $"扇形 {s.Radius:F1}m/{s.FullAngleDeg:F0}°+{s.Margin:F0}" : $"圓 {s.Radius:F1}m+{s.Margin:F0}";
+        => s.IsCone ? $"扇形 {s.Radius:F1}m/{s.FullAngleDeg:F0}°+{s.Margin:F0}"
+            : s.IsRect ? $"矩形 長 {s.Radius:F1}m×半寬 {s.HalfWidth:F1}m+{s.Margin:F0}"
+            : $"圓 {s.Radius:F1}m+{s.Margin:F0}";
 
     /// <summary>原因的短句（已在地化），UI 與聊天欄共用。</summary>
     public static string ReasonText(MechaAutoReason r) => r switch

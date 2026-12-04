@@ -620,8 +620,9 @@ internal sealed class MechaMoveMachine(Action<string> log)
         log($"計畫（{why}）：站位；距離 {MechaMovePlanner.Flat(o.Position, b.Position):F1}m；預期命中 {b.Hits}；門檻 {CurrentThreshold}；"
             + $"分數 {b.Score:F2}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
 
-        standFace = o.Shape.IsCone && o.FaceAvailable && !FaceBroken;
-        if (!o.Shape.IsCone || standFace)
+        var facing = MechaMovePlanner.NeedsFacing(o.Shape);
+        standFace = facing && o.FaceAvailable && !FaceBroken;
+        if (!facing || standFace)
         {
             leg = 1;
             return Send(o, MechaMoveCmdKind.PathTo, b.Position, StandRange, true);
@@ -716,10 +717,10 @@ internal sealed class MechaMoveMachine(Action<string> log)
             var used = now - legStartAt;
             var ratio = legStraightSec > 0.05f ? used / 1000f / legStraightSec : float.NaN;
             log($"到站：用時 {used} ms；對直線估計比值 {(float.IsFinite(ratio) ? ratio.ToString("F2") : "-")}；"
-                + $"面向差 {(o.Shape.IsCone ? MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading).ToString("F0") + "°" : "-（圓形）")}；"
+                + $"面向差 {(MechaMovePlanner.NeedsFacing(o.Shape) ? MechaMovePlanner.HeadingDiffDeg(o.Rotation, stand.Heading).ToString("F0") + "°" : "-（圓形）")}；"
                 + $"離站位 {d:F2}m；實際面向內 {MechaMovePlanner.HitCount(o.Shape, o.Position, o.Rotation, o.Targets)} 個；"
-                + $"轉向={(!o.Shape.IsCone ? "不必（圓形）" : standFace ? "接著用遊戲函式" : "走路帶出")}");
-            if (!o.Shape.IsCone)
+                + $"轉向={(!MechaMovePlanner.NeedsFacing(o.Shape) ? "不必（圓形）" : standFace ? "接著用遊戲函式" : "走路帶出")}");
+            if (!MechaMovePlanner.NeedsFacing(o.Shape))
             {
                 LastFaceMode = "圓形不必轉";
                 return null;

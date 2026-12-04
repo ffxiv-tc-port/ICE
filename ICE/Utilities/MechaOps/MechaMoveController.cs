@@ -33,6 +33,7 @@ internal static unsafe class MechaMoveController
     private static bool armed;
     private static bool sessionArmed;
     private static bool markersLogged;
+    private static bool censusLogged;
 
     /// <summary>這一場有自動移動（含已退回）。標記取樣靠它強制開著。</summary>
     public static bool WantsMarkers => armed;
@@ -56,7 +57,7 @@ internal static unsafe class MechaMoveController
     /// <summary>MechaAutoCast.Start 成功之後呼叫；設定關著就什麼都不做。</summary>
     public static void Begin(MechaAutoShape narrow, int pers, int persMax, long now)
     {
-        armed = sessionArmed = markersLogged = faceChatted = false;
+        armed = sessionArmed = markersLogged = faceChatted = censusLogged = false;
         chatted.Clear();
         faceWhyLogged.Clear();
         if (!C.MechaHelperAutoMove)
@@ -68,7 +69,8 @@ internal static unsafe class MechaMoveController
         var face = GameFaceUsable(out var faceWhy);
         Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}；巡邏最近 {PatrolZones()} 區；換區門檻={(ZoneMinTargets() > 0 ? ZoneMinTargets().ToString() : $"跟門檻（{MinTargets()}）")}"
             + $"；轉向={(face ? "遊戲函式（遊戲設定開著）" : $"走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走；{faceWhy}）")}"
-            + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : $"圓 {narrow.Radius:F1}m")}"
+            + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : narrow.IsRect ? $"矩形 長 {narrow.Radius:F1}m×半寬 {narrow.HalfWidth:F1}m" : $"圓 {narrow.Radius:F1}m")}"
+            + $"；繳交門檻={MechaMovePlanner.ScaledPers(MechaMovePlanner.FullPers, persMax)}/{MechaMovePlanner.ScaledPers(MechaMovePlanner.OnTheWayPers, persMax)}/{MechaMovePlanner.ScaledPers(MechaMovePlanner.FinalPers, persMax)}（個人上限 {persMax}）"
             + $"；區域={zones.Count}；探測器={probes.Count}（標記從這一刻起才強制取樣，0 會在 1 秒內補上）；pers={pers}/{persMax}");
     }
 
@@ -101,7 +103,8 @@ internal static unsafe class MechaMoveController
         if (!markersLogged && zones.Count > 0 && probes.Count > 0)
         {
             markersLogged = true;
-            Log($"讀到地圖標記：區域 {zones.Count} 個（半徑 {string.Join("/", zones.Select(z => z.Radius.ToString("F0")))}m）、探測器 {probes.Count} 個");
+            Log($"讀到地圖標記：區域 {zones.Count} 個（半徑 {string.Join("/", zones.Select(z => z.Radius.ToString("F0")))}m）、探測器 {probes.Count} 個；{MarkerCensus()}");
+            censusLogged = true;
         }
 
         var obs = new MechaMoveObs
@@ -197,6 +200,11 @@ internal static unsafe class MechaMoveController
                     machine.NoteFaceRejected(why);
                 return;
             case MechaMoveCmdKind.Fallback:
+                if (machine.FallbackReason == MechaMoveFallback.NoMarkers && !censusLogged)
+                {
+                    censusLogged = true;
+                    Log($"讀不到區域或探測器標記；{MarkerCensus()}（認得的：區域 type {ZoneMarkerType}/icon {ZoneMarkerIcon}、探測器 type {ProbeMarkerType}/icon {ProbeMarkerIcon}）");
+                }
                 ReleaseNav(nav, "退回只自動施放");
                 if (chatted.Add(machine.FallbackReason))
                     Svc.Chat.Print("[I.C.E.] " + FallbackChat(machine.FallbackReason));
@@ -302,6 +310,18 @@ internal static unsafe class MechaMoveController
             return MathF.Max(0f, c.RecastRemaining - MathF.Max(0f, elapsed));
         }
         return float.NaN;
+    }
+
+    /// <summary>這一場看到的地圖標記 type／icon 清單（含隱藏的；校準區域與探測器的辨認用）。</summary>
+    private static string MarkerCensus()
+    {
+        var groups = MechaObjectiveTracker.Markers
+            .GroupBy(m => (m.MarkerType, m.MarkerIcon, m.Hidden))
+            .OrderBy(g => g.Key.MarkerType).ThenBy(g => g.Key.MarkerIcon)
+            .Select(g => $"{g.Key.MarkerType}/{g.Key.MarkerIcon}{(g.Key.Hidden ? "(隱藏)" : "")}×{g.Count()}"
+                + $"（半徑 {string.Join("/", g.Select(m => m.Radius.ToString("F0")).Distinct())}）");
+        var list = string.Join("、", groups);
+        return $"標記 type/icon：{(list.Length == 0 ? "無" : list)}";
     }
 
     /// <summary>地圖標記裡的生成區域（type 3）與野外探測器（type 5）；遊戲拆事件時設的隱藏旗標一律略過。</summary>

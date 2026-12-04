@@ -113,8 +113,8 @@ internal static class MechaAutoCastRow
             "only once it can see enough of your targets there (see Targets Needed to Switch Area) - otherwise it waits where it is. " +
             "It casts only once you stand still with at least " +
             "the minimum number of your targets in range (Min Targets While Moving), turns you to face them (see the auto-face option), " +
-            "and hands in at the nearest field probe when you carry 17 or more (8 or more with a probe within 15 m; " +
-            "near the end of the event 3 or more, then anything).\n" +
+            "and hands in at the nearest field probe when you carry 17 of 20 or more (8 or more with a probe within 15 m; " +
+            "near the end of the event 3 or more, then anything; scaled to the event's own limit).\n" +
             "It never mounts or dismounts, never changes your game settings, and never touches pilot actions.\n" +
             "Press a movement key, push the stick or hold both mouse buttons and it steps aside; " +
             "1.5 seconds after you stop it carries on from where you are.\n" +
@@ -131,12 +131,14 @@ internal static class MechaAutoCastRow
     private static string RunningDetail()
         => "Casts ?? / predicted hits ?? / gained ?? / casts that gained nothing within 5 s ??".Loc(
                MechaAutoCast.CastCount, MechaAutoCast.PredictedHits, MechaAutoCast.Gained, MechaAutoCast.EmptyCasts)
+           + (MechaAutoCast.TrialSession ? "\n" + "Trial: this event's targets are not verified by recordings yet.".Loc() : "")
            + "\n\n" + About();
 
     private static string About()
-        => ("Casts Cosmic Drill / Cosmic Suction for you as ground support, only when one of your own small " +
+        => ("Casts your ground support tool for you (Phaenna: Cosmic Drill / Cosmic Suction; Sinus Ardorum, as a trial: " +
+            "Cosmic Drill / Cosmic Flamethrower), only when one of your own small " +
             "targets is inside the range and nothing else is. You still walk and turn yourself.\n" +
-            "It holds off while you are full (20) until you hand in.\n" +
+            "It holds off while you are full until you hand in.\n" +
             "It stops on its own when the event ends, you leave, your role changes, ICE is stopped, " +
             "or one of your own targets nearby vanishes while you had not cast.\n" +
             "Press Start again for every event.").Loc()

@@ -5,7 +5,8 @@ namespace ICE.Utilities.MechaOps;
 // 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針反射呼叫回放錄製，改這裡要一起改探針。
 //  - 輸入只有數值快照：目標只收「已驗證個人目標」（呼叫端先用 MechaAutoDecision.IsVerifiedPersonal 篩）。
 //  - 命中判定一律走 MechaAutoDecision.NarrowHit（與實際施放同一把尺）。
-//  - 扇形站位的面向＝從站位往錨點目標的方向；遊戲轉向可用時直接到站再轉，否則最後 1.2 公尺直走進站位帶出面向。
+//  - 扇形與矩形站位的面向＝從站位往錨點目標的方向；遊戲轉向可用時直接到站再轉，否則最後 1.2 公尺直走進站位帶出面向。
+//  - 繳交門檻以 20 個為基準按個人上限等比換算（上限 20 時與原本的 17／8／3 相同）。
 
 /// <summary>一個已驗證個人目標的純值快照。</summary>
 internal readonly record struct MechaMoveTarget(Vector3 Position, float Hitbox);
@@ -45,6 +46,9 @@ internal static class MechaMovePlanner
 
     public const int ConeDirections = 16;
     private static readonly float[] ConeOffsets = [1.5f, 4.0f, 6.5f];
+
+    /// <summary>矩形站位離錨點的距離＝規劃形狀長度的這幾個比例（錨點在矩形正前方）。</summary>
+    private static readonly float[] RectOffsetFractions = [0.3f, 0.6f, 0.9f];
     private static readonly float[] CircleOffsets = [1.5f, 3.0f];
     private const int CircleDirections = 8;
 
@@ -72,6 +76,23 @@ internal static class MechaMovePlanner
     public const int OnTheWayPers = 8;
     public const float OnTheWayProbeDistance = 15f;
     public const int FinalPers = 3;
+
+    /// <summary>上面三個門檻的基準個人上限（法恩娜實機是 20）。</summary>
+    public const int PersBasis = 20;
+
+    /// <summary>以 <see cref="PersBasis"/> 為基準的門檻換算到這一場的個人上限（無條件進位、至少 1）；上限不明照原值。</summary>
+    public static int ScaledPers(int basisValue, int persMax)
+        => persMax <= 0 ? basisValue : Math.Max(1, (basisValue * persMax + PersBasis - 1) / PersBasis);
+
+    /// <summary>這個形狀放之前要不要面向目標（扇形與矩形要、自身圓不必）。</summary>
+    public static bool NeedsFacing(MechaAutoShape shape) => shape.IsCone || shape.IsRect;
+
+    /// <summary>目標中心離自己多遠以內才可能在形狀內（給預先過濾用；矩形要算到角落）。</summary>
+    public static float Reach(MechaAutoShape shape, float hitbox)
+    {
+        var len = shape.Radius + MathF.Max(0f, hitbox);
+        return shape.IsRect ? MathF.Sqrt(len * len + shape.HalfWidth * shape.HalfWidth) : len;
+    }
 
     /// <summary>已經在區域圓心這個比例的半徑內，巡區域時就不再選它。</summary>
     public const float ZoneHereFraction = 0.6f;
@@ -101,7 +122,7 @@ internal static class MechaMovePlanner
         var n = 0;
         foreach (var t in targets)
         {
-            var reach = shape.Radius + MathF.Max(0f, t.Hitbox);
+            var reach = Reach(shape, t.Hitbox);
             var dx = t.Position.X - origin.X;
             var dz = t.Position.Z - origin.Z;
             if (dx * dx + dz * dz > reach * reach)
@@ -112,12 +133,13 @@ internal static class MechaMovePlanner
         return n;
     }
 
-    /// <summary>規劃用的形狀：半徑與扇形角各縮一點（見 <see cref="PlanRadiusMargin"/>）。</summary>
+    /// <summary>規劃用的形狀：半徑（矩形長度與半寬）與扇形角各縮一點（見 <see cref="PlanRadiusMargin"/>）。</summary>
     public static MechaAutoShape PlanningShape(MechaAutoShape shape)
         => shape with
         {
             Radius = MathF.Max(0.5f, shape.Radius - PlanRadiusMargin),
             FullAngleDeg = shape.IsCone ? MathF.Max(10f, shape.FullAngleDeg - PlanAngleMarginDeg) : shape.FullAngleDeg,
+            HalfWidth = shape.IsRect ? MathF.Max(0.3f, shape.HalfWidth - PlanRadiusMargin) : shape.HalfWidth,
         };
 
     /// <summary>每秒預期命中：目標數 ÷（定身＋max(走路時間, 冷卻剩餘)）。</summary>
@@ -174,20 +196,20 @@ internal static class MechaMovePlanner
     }
 
     /// <summary>
-    /// 繳交觸發：pers ≥17（或滿）；pers ≥8 且探測器 ≤15m；進度 ≥85% 時 pers ≥3；進度 ≥90% 時 pers &gt;0。
-    /// pers 或探測器不明＝不觸發。
+    /// 繳交觸發（上限 20 時的數字；其他上限等比換算）：pers ≥17（或滿）；pers ≥8 且探測器 ≤15m；
+    /// 進度 ≥85% 時 pers ≥3；進度 ≥90% 時 pers &gt;0。pers 或探測器不明＝不觸發。
     /// </summary>
     public static MechaDeliverWhy ShouldDeliver(int pers, int persMax, float probeDistance, float progress)
     {
         if (pers <= 0 || !float.IsFinite(probeDistance))
             return MechaDeliverWhy.None;
-        if (pers >= FullPers || (persMax > 0 && pers >= persMax))
+        if (pers >= ScaledPers(FullPers, persMax) || (persMax > 0 && pers >= persMax))
             return MechaDeliverWhy.Full;
-        if (pers >= OnTheWayPers && probeDistance <= OnTheWayProbeDistance)
+        if (pers >= ScaledPers(OnTheWayPers, persMax) && probeDistance <= OnTheWayProbeDistance)
             return MechaDeliverWhy.OnTheWay;
         if (progress >= LastCallProgress)
             return MechaDeliverWhy.LastCall;
-        if (progress >= FinalProgress && pers >= FinalPers)
+        if (progress >= FinalProgress && pers >= ScaledPers(FinalPers, persMax))
             return MechaDeliverWhy.FinalPhase;
         return MechaDeliverWhy.None;
     }
@@ -203,13 +225,13 @@ internal static class MechaMovePlanner
         => BestStandCore(shape, player, targets, minHits, cooldownSec, avoid, avoidRadius, false);
 
     /// <summary>
-    /// 同 <see cref="BestStand"/>，但扇形站位的面向不限「朝錨點」：遊戲轉向可用時面向可以任意，
-    /// 每個站位另試「朝形狀內每個目標」與「該目標貼扇形左右邊」三種面向，取命中最多的（同數保留朝錨點）。
+    /// 同 <see cref="BestStand"/>，但扇形與矩形站位的面向不限「朝錨點」：遊戲轉向可用時面向可以任意，
+    /// 每個站位另試「朝形狀內每個目標」與「該目標貼左右邊」三種面向，取命中最多的（同數保留朝錨點）。
     /// </summary>
     public static MechaMoveStand? BestStandAnyHeading(
         MechaAutoShape shape, Vector3 player, IReadOnlyList<MechaMoveTarget> targets, int minHits, float cooldownSec,
         Vector3 avoid, float avoidRadius)
-        => BestStandCore(shape, player, targets, minHits, cooldownSec, avoid, avoidRadius, shape.IsCone);
+        => BestStandCore(shape, player, targets, minHits, cooldownSec, avoid, avoidRadius, NeedsFacing(shape));
 
     private static MechaMoveStand? BestStandCore(
         MechaAutoShape shape, Vector3 player, IReadOnlyList<MechaMoveTarget> targets, int minHits, float cooldownSec,
@@ -235,6 +257,20 @@ internal static class MechaMovePlanner
                     var (s, c) = (MathF.Sin(h), MathF.Cos(h));
                     foreach (var d in ConeOffsets)
                     {
+                        var stand = new Vector3(anchor.Position.X - s * d, anchor.Position.Y, anchor.Position.Z - c * d);
+                        Consider(stand, h, WalkInSec);
+                    }
+                }
+            }
+            else if (shape.IsRect)
+            {
+                for (var i = 0; i < ConeDirections; i++)
+                {
+                    var h = i * 2f * MathF.PI / ConeDirections;
+                    var (s, c) = (MathF.Sin(h), MathF.Cos(h));
+                    foreach (var f in RectOffsetFractions)
+                    {
+                        var d = plan.Radius * f;
                         var stand = new Vector3(anchor.Position.X - s * d, anchor.Position.Y, anchor.Position.Z - c * d);
                         Consider(stand, h, WalkInSec);
                     }
@@ -277,7 +313,7 @@ internal static class MechaMovePlanner
         near.Clear();
         foreach (var t in targets)
         {
-            var reach = plan.Radius + MathF.Max(0f, t.Hitbox);
+            var reach = Reach(plan, t.Hitbox);
             var dx = t.Position.X - stand.X;
             var dz = t.Position.Z - stand.Z;
             if (dx * dx + dz * dz <= reach * reach)
@@ -289,6 +325,12 @@ internal static class MechaMovePlanner
         foreach (var t in near)
         {
             var b = HeadingTo(stand, t.Position);
+            if (plan.IsRect)
+            {
+                // 矩形：讓這個目標貼左右邊的面向＝偏 asin(半寬/距離)。
+                var dist = Flat(stand, t.Position);
+                half = dist > 1e-3f ? MathF.Asin(Math.Clamp((plan.HalfWidth - 0.05f) / dist, 0f, 1f)) : 0f;
+            }
             for (var k = 0; k < 3; k++)
             {
                 var h = k == 0 ? b : k == 1 ? b - half + 0.01f : b + half - 0.01f;

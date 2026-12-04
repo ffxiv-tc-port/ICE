@@ -3,14 +3,16 @@ using System.Collections.Generic;
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針反射呼叫這些方法回放錄製，改這裡要一起改探針。
-//  - 「個人目標」要兩軸都同意：資料表物件列軸（AxisPersonalIds）＋已驗證清單，再加執行期
+//  - 「個人目標」要兩軸都同意：資料表物件列軸（AxisPersonalIds）＋已驗證或試行清單，再加執行期
 //    CardStand 與 EntityId＝0xE0000000。只過物件列軸的不打，也算避讓對象。
+//  - 試行清單（渴望灣）沒有錄製驗證：判定規則與已驗證完全相同，差別只在呼叫端的提示與自我檢查的說明。
 //  - 協助員一場只有一個技能、只對一種目標有效 ⇒ 只看 DataId 在物件列軸的物件，其餘一律不看。
 //  - 不變式：放＝窄形狀內有已驗證個人目標且寬形狀內同類型未驗證為 0；物件列軸空＝永遠不放。
 //    移動門檻只會把「放」改成「不放」，永遠不會讓原本不放的變成放。
 //  - 刻意不用 MechaObjectiveTracker.OwnerOf：evRow 6 的身份分流永遠走後備，判不出歸屬。
 //  - 已打中待消失（HitPending）的目標不算個人目標數：打中後要 2～5.5 秒才消失，冷卻 3 秒就好會原地空放。
 //    只會讓「放」變「不放」；逾時還在由 MechaHitTracker 重新算回。
+//  - 形狀三種：自身圓、扇形、前方矩形（IsRect；Radius＝長度、HalfWidth＝半寬）。寬形狀一律完整包住窄形狀再加餘裕。
 
 /// <summary>決策結果的大類。</summary>
 internal enum MechaAutoVerdict
@@ -61,10 +63,16 @@ internal readonly record struct MechaAutoObject(
     bool Ignorable);
 
 /// <summary>
-/// 判定用形狀。<paramref name="IsCone"/> 為 false 時是以自己為圓心的圓；
+/// 判定用形狀。<paramref name="IsCone"/> 為 false 且 <see cref="HalfWidth"/> 為 0 時是以自己為圓心的圓；
+/// <see cref="HalfWidth"/> &gt; 0（非扇形）是從自己沿面向延伸的矩形，<paramref name="Radius"/> 是長度。
 /// <paramref name="Margin"/> 只有避讓判定用（目標圓再外擴的公尺數）。
 /// </summary>
-internal readonly record struct MechaAutoShape(bool IsCone, float Radius, float FullAngleDeg, float Margin);
+internal readonly record struct MechaAutoShape(bool IsCone, float Radius, float FullAngleDeg, float Margin)
+{
+    public float HalfWidth { get; init; }
+
+    public bool IsRect => !IsCone && HalfWidth > 0f;
+}
 
 /// <summary>一輪決策的全部輸入。全部是純值；未設定的欄位維持預設＝最保守的一邊。</summary>
 internal sealed class MechaAutoInput
@@ -138,20 +146,51 @@ internal static class MechaAutoDecision
     /// <summary>錄製驗證過「不會被別人打掉」的協助員個人目標（法恩娜兩場）。</summary>
     public static readonly IReadOnlySet<uint> VerifiedPersonalIds = new HashSet<uint> { 2014941, 2014943 };
 
+    /// <summary>
+    /// 試行：渴望灣兩場的協助員個人目標（2014721 水晶、2014723 菌床）。物件列特徵與法恩娜兩個相同，但沒有錄製驗證；
+    /// 判定照同一套，呼叫端開始時要提示「試行」。
+    /// </summary>
+    public static readonly IReadOnlySet<uint> TrialPersonalIds = new HashSet<uint> { 2014721, 2014723 };
+
+    /// <summary>這一場的物件列軸含試行目標（而且沒有已驗證目標）＝試行場次。</summary>
+    public static bool IsTrialAxis(IReadOnlySet<uint> axisPersonalIds)
+        => axisPersonalIds.Overlaps(TrialPersonalIds) && !axisPersonalIds.Overlaps(VerifiedPersonalIds);
+
     /// <summary>執行期的「沒有伺服器實體」值；個人目標一律是它。</summary>
     public const uint InvalidEntityId = 0xE0000000;
 
     public const uint CosmicDrillActionId = MechaActionShapes.CosmicDrill73ActionId;
     public const uint CosmicSuctionActionId = MechaActionShapes.CosmicSuctionActionId;
 
-    /// <summary>自動施放只做這兩招（7.3 法恩娜兩場的協助員技能）；7.2 兩場刻意不做（沒有錄製可驗證）。</summary>
+    /// <summary>渴望灣（7.2）兩場的協助員技能：宇宙鑽頭（前方矩形）、宇宙火焰噴射器（扇形）。試行。</summary>
+    public const uint RectDrillActionId = MechaActionShapes.CosmicDrillActionId;
+    public const uint FlamethrowerActionId = MechaActionShapes.CosmicFlamethrowerActionId;
+
+    /// <summary>自動施放支援的協助員技能：法恩娜兩招（錄製驗證）＋渴望灣兩招（試行）。</summary>
     public static bool IsSupportedAction(uint actionId)
-        => actionId is CosmicDrillActionId or CosmicSuctionActionId;
+        => actionId is CosmicDrillActionId or CosmicSuctionActionId or RectDrillActionId or FlamethrowerActionId;
 
     /// <summary>表上射程（Action.EffectRange）與「目標當點」時的扇形全角。避讓判定以它為底。</summary>
     private const float DrillTableRange = 4f;
     private const float SuctionTableRange = 8f;
     private const float SuctionPointAngleDeg = 90f;
+
+    /// <summary>
+    /// 42150 表上矩形 7×5（全寬 5）；實機量到打得到約 3.5～4 公尺。窄形狀長度取 4−0.5（判定會再加目標 hitbox），
+    /// 半寬沿用表上 2.5（沒有校準值）。寬形狀用表上 7×5：校準只說明「看得到被打掉」，伺服器判定範圍可能到表上那麼大。
+    /// </summary>
+    private const float RectDrillTableLength = 7f;
+    private const float RectDrillTableHalfWidth = 2.5f;
+    private const float RectDrillNarrowLength = 3.5f;
+
+    /// <summary>
+    /// 42258 表上扇形半徑 7、沒有角度（Omen=0）。窄形狀＝半徑 7−0.5、全角 90°（目測校準）；
+    /// 寬形狀全角取繪圖預設 240°：真角度沒有量測，避讓寧寬（只會少放）。
+    /// </summary>
+    private const float FlamethrowerTableRange = 7f;
+    private const float FlamethrowerNarrowRange = 6.5f;
+    private const float FlamethrowerNarrowAngleDeg = 90f;
+    private const float FlamethrowerWideAngleDeg = 240f;
 
     /// <summary>放完會定身約 2.0～2.6 秒 ⇒ 移動中只為 1 個目標停下不划算。設定的預設與範圍。</summary>
     public const int DefaultMovingMinTargets = 2;
@@ -163,9 +202,9 @@ internal static class MechaAutoDecision
 
     /// <summary>
     /// 命中判定用的窄形狀：使用者覆蓋與內建校準值取小（目標中心在形狀內、距離加目標 hitbox）。
-    /// 不支援的技能回 <c>null</c>。
+    /// 不支援的技能回 <c>null</c>。<paramref name="overrideHalfWidth"/> 只有矩形用。
     /// </summary>
-    public static MechaAutoShape? NarrowShapeFor(uint actionId, float? overridePrimary, float? overrideAngleDeg)
+    public static MechaAutoShape? NarrowShapeFor(uint actionId, float? overridePrimary, float? overrideAngleDeg, float? overrideHalfWidth = null)
     {
         switch (actionId)
         {
@@ -175,6 +214,15 @@ internal static class MechaAutoDecision
                 return new MechaAutoShape(true,
                     Min(MechaActionShapes.CosmicSuctionCalibratedRadius, overridePrimary),
                     Min(MechaActionShapes.CosmicSuctionConeAngleDeg, overrideAngleDeg), 0f);
+            case RectDrillActionId:
+                return new MechaAutoShape(false, Min(RectDrillNarrowLength, overridePrimary), 0f, 0f)
+                {
+                    HalfWidth = Min(RectDrillTableHalfWidth, overrideHalfWidth),
+                };
+            case FlamethrowerActionId:
+                return new MechaAutoShape(true,
+                    Min(FlamethrowerNarrowRange, overridePrimary),
+                    Min(FlamethrowerNarrowAngleDeg, overrideAngleDeg), 0f);
             default:
                 return null;
         }
@@ -183,7 +231,7 @@ internal static class MechaAutoDecision
     }
 
     /// <summary>避讓判定用的寬形狀：表上射程與使用者覆蓋取大，再加 <see cref="WideMargin"/>。</summary>
-    public static MechaAutoShape? WideShapeFor(uint actionId, float? overridePrimary, float? overrideAngleDeg)
+    public static MechaAutoShape? WideShapeFor(uint actionId, float? overridePrimary, float? overrideAngleDeg, float? overrideHalfWidth = null)
     {
         switch (actionId)
         {
@@ -192,6 +240,14 @@ internal static class MechaAutoDecision
             case CosmicSuctionActionId:
                 return new MechaAutoShape(true, Max(SuctionTableRange, overridePrimary),
                     Max(SuctionPointAngleDeg, overrideAngleDeg), WideMargin);
+            case RectDrillActionId:
+                return new MechaAutoShape(false, Max(RectDrillTableLength, overridePrimary), 0f, WideMargin)
+                {
+                    HalfWidth = Max(RectDrillTableHalfWidth, overrideHalfWidth),
+                };
+            case FlamethrowerActionId:
+                return new MechaAutoShape(true, Max(FlamethrowerTableRange, overridePrimary),
+                    Max(FlamethrowerWideAngleDeg, overrideAngleDeg), WideMargin);
             default:
                 return null;
         }
@@ -199,9 +255,9 @@ internal static class MechaAutoDecision
         static float Max(float table, float? ov) => ov is { } v ? MathF.Max(table, v) : table;
     }
 
-    /// <summary>兩軸＋執行期特徵都同意才算「已驗證個人目標」。</summary>
+    /// <summary>兩軸＋執行期特徵都同意才算「已驗證個人目標」（試行清單同一套條件）。</summary>
     public static bool IsVerifiedPersonal(in MechaAutoObject o, IReadOnlySet<uint> axisPersonalIds)
-        => VerifiedPersonalIds.Contains(o.DataId)
+        => (VerifiedPersonalIds.Contains(o.DataId) || TrialPersonalIds.Contains(o.DataId))
         && axisPersonalIds.Contains(o.DataId)
         && o.IsCardStand
         && o.EntityId == InvalidEntityId;
@@ -301,11 +357,16 @@ internal static class MechaAutoDecision
     public static bool NeedsActionStatus(MechaAutoResult r, MechaAutoInput i)
         => r.Reason == MechaAutoReason.ActionNotReady && i.ActionStatus == uint.MaxValue;
 
-    /// <summary>目標中心在窄形狀內（距離加目標 hitbox；扇形只看中心的角度）。</summary>
+    /// <summary>目標中心在窄形狀內（距離加目標 hitbox；扇形只看中心的角度；矩形只在前緣加 hitbox、側邊看中心）。</summary>
     public static bool NarrowHit(MechaAutoShape s, Vector3 origin, float rotation, Vector3 pos, float hitbox)
     {
         var v = new Vector2(pos.X - origin.X, pos.Z - origin.Z);
         var h = MathF.Max(0f, hitbox);
+        if (s.IsRect)
+        {
+            var (fwd, side) = Local(v, rotation);
+            return fwd >= -1e-6f && fwd <= s.Radius + h && MathF.Abs(side) <= s.HalfWidth + 1e-6f;
+        }
         var lenSq = v.LengthSquared();
         if (lenSq > Sq(s.Radius + h))
             return false;
@@ -324,6 +385,13 @@ internal static class MechaAutoDecision
     {
         var p = new Vector2(pos.X - origin.X, pos.Z - origin.Z);
         var r = MathF.Max(0f, hitbox) + MathF.Max(0f, s.Margin);
+        if (s.IsRect)
+        {
+            var (fwd, side) = Local(p, rotation);
+            var dx = MathF.Max(0f, MathF.Max(-fwd, fwd - s.Radius));
+            var dy = MathF.Max(0f, MathF.Abs(side) - s.HalfWidth);
+            return dx * dx + dy * dy <= r * r;
+        }
         var lenSq = p.LengthSquared();
         if (lenSq > Sq(s.Radius + r))
             return false;
@@ -385,6 +453,13 @@ internal static class MechaAutoDecision
 
     private static float Sq(float v) => v * v;
 
+    /// <summary>相對位置轉成（沿面向的前後距離, 往右的側向距離）；面向與 Rotation 同一套（sin→X、cos→Z）。</summary>
+    private static (float Forward, float Side) Local(Vector2 v, float rotation)
+    {
+        var (sin, cos) = (MathF.Sin(rotation), MathF.Cos(rotation));
+        return (v.X * sin + v.Y * cos, v.X * cos - v.Y * sin);
+    }
+
     private static float SegDistSq(Vector2 p, Vector2 b)
     {
         var lenSq = b.LengthSquared();
@@ -398,31 +473,47 @@ internal static class MechaAutoDecision
 /// <summary>
 /// 「已打中、待消失」清單（純邏輯，只在框架執行緒用）。施放那一刻把窄形狀內的已驗證個人目標記進來；
 /// 之後每輪：消失的移除、逾時還在的移除並計一次重算（可能沒打中，重新算回個人目標）。
-/// 逾時＝研究量到的消失延遲上緣加約 1 秒：44925 3.5～5.5 秒→6.5 秒、44926 1.75～4.0 秒→5 秒。
+/// 逾時＝研究量到的消失延遲上緣加約 1 秒：44925 3.5～5.5 秒→6.5 秒、44926 1.75～4.0 秒→5 秒；
+/// 渴望灣兩招沒有量測，取 8 秒（比法恩娜最長的還長＝只會少放）。實際消失延遲記在 <see cref="Latencies"/> 供校準。
 /// </summary>
 internal sealed class MechaHitTracker
 {
     public const float MatchTolerance = 0.5f;
     public const long DrillTimeoutMs = 6500;
     public const long SuctionTimeoutMs = 5000;
+    public const long TrialTimeoutMs = 8000;
+
+    /// <summary>逾時重算之後還繼續看這麼久：之後才消失的也記下延遲（標成逾時後），供校準逾時。</summary>
+    public const long LateWatchMs = 20_000;
 
     private readonly List<MechaHitPending> pending = [];
+    private readonly List<MechaHitPending> late = [];
+    private readonly List<long> latencies = [];
+    private readonly List<long> lateLatencies = [];
 
     public IReadOnlyList<MechaHitPending> Pending => pending;
 
     /// <summary>這一場逾時重算的總個數。</summary>
     public int Recounts { get; private set; }
 
+    /// <summary>這一場「施放→消失」的延遲（毫秒）：逾時前消失的、逾時後才消失的。</summary>
+    public IReadOnlyList<long> Latencies => latencies;
+    public IReadOnlyList<long> LateLatencies => lateLatencies;
+
     public static long TimeoutMs(uint actionId) => actionId switch
     {
         MechaAutoDecision.CosmicDrillActionId => DrillTimeoutMs,
         MechaAutoDecision.CosmicSuctionActionId => SuctionTimeoutMs,
+        MechaAutoDecision.RectDrillActionId or MechaAutoDecision.FlamethrowerActionId => TrialTimeoutMs,
         _ => 0,
     };
 
     public void Clear()
     {
         pending.Clear();
+        late.Clear();
+        latencies.Clear();
+        lateLatencies.Clear();
         Recounts = 0;
     }
 
@@ -439,6 +530,11 @@ internal sealed class MechaHitTracker
                 || !MechaAutoDecision.NarrowHit(i.Narrow, i.Origin, i.Rotation, o.Position, o.Hitbox))
                 continue;
             Remove(o);
+            for (var k = late.Count - 1; k >= 0; k--)
+            {
+                if (SameTarget(late[k], o))
+                    late.RemoveAt(k);
+            }
             pending.Add(new MechaHitPending(o.DataId, o.Position, now, now + timeout));
             n++;
         }
@@ -452,24 +548,55 @@ internal sealed class MechaHitTracker
         for (var k = pending.Count - 1; k >= 0; k--)
         {
             var p = pending[k];
-            var present = false;
-            foreach (var o in objects)
-            {
-                if (o.DataId == p.DataId && MechaAutoDecision.IsVerifiedPersonal(o, axisPersonalIds)
-                    && SameTarget(p, o))
-                {
-                    present = true;
-                    break;
-                }
-            }
+            var present = Present(p, objects, axisPersonalIds);
             if (present && now < p.ExpireTick)
                 continue;
             pending.RemoveAt(k);
             if (present)
+            {
                 recounted++;
+                late.Add(p);
+            }
+            else
+            {
+                latencies.Add(now - p.CastTick);
+            }
+        }
+        for (var k = late.Count - 1; k >= 0; k--)
+        {
+            var p = late[k];
+            if (Present(p, objects, axisPersonalIds))
+            {
+                if (now - p.CastTick > LateWatchMs)
+                    late.RemoveAt(k);
+                continue;
+            }
+            late.RemoveAt(k);
+            lateLatencies.Add(now - p.CastTick);
         }
         Recounts += recounted;
         return recounted;
+    }
+
+    private static bool Present(in MechaHitPending p, IReadOnlyList<MechaAutoObject> objects, IReadOnlySet<uint> axisPersonalIds)
+    {
+        foreach (var o in objects)
+        {
+            if (o.DataId == p.DataId && MechaAutoDecision.IsVerifiedPersonal(o, axisPersonalIds) && SameTarget(p, o))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>延遲分佈的一行摘要（筆數、最小／中位／90%／最大，與每 0.5 秒一格的直方圖）。</summary>
+    public static string Describe(IReadOnlyList<long> ms)
+    {
+        if (ms.Count == 0)
+            return "0 筆";
+        var s = ms.Order().ToArray();
+        long Q(double q) => s[Math.Clamp((int)Math.Ceiling(q * s.Length) - 1, 0, s.Length - 1)];
+        var hist = s.GroupBy(v => v / 500).OrderBy(g => g.Key).Select(g => $"{g.Key * 0.5:F1}～{(g.Key + 1) * 0.5:F1}s:{g.Count()}");
+        return $"{s.Length} 筆 最小 {s[0]} / 中位 {Q(0.5)} / 90% {Q(0.9)} / 最大 {s[^1]} ms；{string.Join(" ", hist)}";
     }
 
     /// <summary>同 DataId、水平距離在 <see cref="MatchTolerance"/> 內＝同一個目標。</summary>

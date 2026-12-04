@@ -873,8 +873,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.SetTooltip(("Off by default. When on, the mecha ops window gets a Start button while you are " +
-                                      "ground support in a mecha event (Phaenna's two events only).\n" +
-                                      "After you press Start, ICE presses Cosmic Drill / Cosmic Suction for you whenever one " +
+                                      "ground support in a mecha event (Phaenna's two events; Sinus Ardorum's two events as a trial).\n" +
+                                      "After you press Start, ICE presses the event's ground support tool for you whenever one " +
                                       "of your own small targets is in range - those are spawned for you alone, so nobody " +
                                       "else can lose them to you. If anything else is in range (a pilot's target, or " +
                                       "anything it cannot identify) it holds off.\n" +
