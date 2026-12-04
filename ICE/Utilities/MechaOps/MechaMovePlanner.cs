@@ -6,7 +6,7 @@ namespace ICE.Utilities.MechaOps;
 //  - 輸入只有數值快照：目標只收「已驗證個人目標」（呼叫端先用 MechaAutoDecision.IsVerifiedPersonal 篩）。
 //  - 命中判定一律走 MechaAutoDecision.NarrowHit（與實際施放同一把尺）。
 //  - 扇形與矩形站位的面向＝從站位往錨點目標的方向；遊戲轉向可用時直接到站再轉，否則最後 1.2 公尺直走進站位帶出面向。
-//  - 繳交門檻以 20 個為基準按個人上限等比換算（上限 20 時是 17）。
+//  - 繳交門檻以 20 個為基準按個人上限等比換算（上限 20 時是 17；順路繳交的最低 pers 是 5）。
 
 /// <summary>一個已驗證個人目標的純值快照。</summary>
 internal readonly record struct MechaMoveTarget(Vector3 Position, float Hitbox);
@@ -169,7 +169,8 @@ internal static class MechaMovePlanner
     }
 
     /// <summary>
-    /// 只在快滿時繳交（pers ≥17，上限 20 時、其他等比換算；或滿），pers 或探測器不明＝不觸發；刻意不順路交、不依進度提早交：繳交只加個人貢獻、不推進度。
+    /// 只在快滿時繳交（pers ≥17，上限 20 時、其他等比換算；或滿），pers 或探測器不明＝不觸發；不依進度提早交：繳交只加個人貢獻、不推進度。
+    /// 換區途中順路交是另一條（<see cref="DetourProbe"/>），只在出發往別的巡邏區時判。
     /// </summary>
     public static MechaDeliverWhy ShouldDeliver(int pers, int persMax, float probeDistance)
     {
@@ -178,6 +179,47 @@ internal static class MechaMovePlanner
         if (pers >= ScaledPers(FullPers, persMax) || (persMax > 0 && pers >= persMax))
             return MechaDeliverWhy.Full;
         return MechaDeliverWhy.None;
+    }
+
+    /// <summary>換區途中順路繳交的繞路上限（公尺）設定範圍；0＝關。</summary>
+    public const int MinDetourMeters = 0;
+    public const int MaxDetourMeters = 30;
+    public const int DefaultDetourMeters = 15;
+
+    /// <summary>順路繳交至少要帶這麼多（以 <see cref="PersBasis"/> 為基準等比換算）。</summary>
+    public const int DetourMinPers = 5;
+
+    /// <summary>離這幾個位置這麼近的探測器不選（剛順路交失敗過的）。</summary>
+    public const float DetourSkipRadius = 1f;
+
+    /// <summary>從 <paramref name="from"/> 經 <paramref name="probe"/> 到 <paramref name="dest"/> 比直接去多走的公尺數（水平直線）。</summary>
+    public static float Detour(Vector3 from, Vector3 probe, Vector3 dest)
+        => MathF.Max(0f, Flat(from, probe) + Flat(probe, dest) - Flat(from, dest));
+
+    /// <summary>
+    /// 往別的巡邏區出發時要不要順路繳交：回繞路最少、而且 ≤ <paramref name="maxDetour"/> 公尺的探測器索引，沒有回 -1。
+    /// <paramref name="maxDetour"/> ≤0（關）、pers 不明或少於 <paramref name="minPersBasis"/>（等比換算）、
+    /// 離 <paramref name="skipped"/> 任一點 <see cref="DetourSkipRadius"/> 內的探測器都不選。
+    /// </summary>
+    public static int DetourProbe(Vector3 from, Vector3 dest, IReadOnlyList<Vector3> probes, int pers, int persMax,
+        int maxDetour, int minPersBasis, IReadOnlyList<Vector3> skipped, out float detour)
+    {
+        detour = float.PositiveInfinity;
+        if (maxDetour <= 0 || pers <= 0 || pers < ScaledPers(Math.Max(1, minPersBasis), persMax))
+            return -1;
+        var best = -1;
+        for (var i = 0; i < probes.Count; i++)
+        {
+            var skip = false;
+            foreach (var s in skipped)
+                skip |= Flat(s, probes[i]) <= DetourSkipRadius;
+            if (skip)
+                continue;
+            var d = Detour(from, probes[i], dest);
+            if (d <= maxDetour && d < detour)
+                (best, detour) = (i, d);
+        }
+        return best;
     }
 
     /// <summary>

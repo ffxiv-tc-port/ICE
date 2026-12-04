@@ -30,6 +30,7 @@ internal static unsafe class MechaMoveController
     private static readonly HashSet<MechaMoveFallback> chatted = [];
     private static readonly HashSet<string> faceWhyLogged = [];
     private static bool faceChatted;
+    private static bool detourChatted;
     private static bool armed;
     private static bool sessionArmed;
     private static bool markersLogged;
@@ -48,6 +49,7 @@ internal static unsafe class MechaMoveController
     public static int Deliveries => machine.Deliveries;
     public static int Delivered => machine.Delivered;
     public static int Yields => machine.Yields;
+    public static bool Detouring => machine.Detouring;
 
     /// <summary>到站停妥時面向怎麼來的（給施放與 5 秒驗證的 log 對照）；沒接手移動時是空字串。</summary>
     public static string FaceModeForCast => machine.Phase == MechaMovePhase.AtStand && armed ? machine.LastFaceMode : "";
@@ -57,7 +59,7 @@ internal static unsafe class MechaMoveController
     /// <summary>MechaAutoCast.Start 成功之後呼叫；設定關著就什麼都不做。</summary>
     public static void Begin(MechaAutoShape narrow, int pers, int persMax, long now)
     {
-        armed = sessionArmed = markersLogged = faceChatted = censusLogged = false;
+        armed = sessionArmed = markersLogged = faceChatted = censusLogged = detourChatted = false;
         chatted.Clear();
         faceWhyLogged.Clear();
         if (!C.MechaHelperAutoMove)
@@ -70,7 +72,9 @@ internal static unsafe class MechaMoveController
         Log($"開始：模式=巡區域＋湊到門檻才放＋自動繳交；門檻={MinTargets()}；巡邏最近 {PatrolZones()} 區；換區門檻={(ZoneMinTargets() > 0 ? ZoneMinTargets().ToString() : $"跟門檻（{MinTargets()}）")}；換區差距={(ZoneLead() > 0 ? ZoneLead().ToString() : "關")}"
             + $"；轉向={(face ? "遊戲函式（遊戲設定開著）" : $"走路帶出（最後 {MechaMovePlanner.ApproachBack:F1}m 直走；{faceWhy}）")}"
             + $"；形狀={(narrow.IsCone ? $"扇形 {narrow.Radius:F1}m/{narrow.FullAngleDeg:F0}°" : narrow.IsRect ? $"矩形 長 {narrow.Radius:F1}m×半寬 {narrow.HalfWidth:F1}m" : $"圓 {narrow.Radius:F1}m")}"
-            + $"；繳交門檻=快滿 {MechaMovePlanner.ScaledPers(MechaMovePlanner.FullPers, persMax)}（不順路交；個人上限 {persMax}）"
+            + $"；繳交門檻=快滿 {MechaMovePlanner.ScaledPers(MechaMovePlanner.FullPers, persMax)}；換區途中順路交="
+            + (DetourMeters() > 0 ? $"繞路 ≤{DetourMeters()}m 且 pers ≥{MechaMovePlanner.ScaledPers(MechaMovePlanner.DetourMinPers, persMax)}" : "關")
+            + $"（個人上限 {persMax}）"
             + $"；區域={zones.Count}；探測器={probes.Count}（標記從這一刻起才強制取樣，0 會在 1 秒內補上）；pers={pers}/{persMax}");
     }
 
@@ -129,11 +133,17 @@ internal static unsafe class MechaMoveController
             PatrolZones = PatrolZones(),
             ZoneMinTargets = ZoneMinTargets(),
             ZoneLead = ZoneLead(),
+            DetourMeters = DetourMeters(),
             Nav = navState,
             FaceAvailable = FaceAvailableLogged(),
         };
 
         Execute(machine.Step(obs), nav, lastOwnCastTick, now, 0);
+        if (machine.TakeDetourNotice() is var dn && dn != MechaDetourFail.None && !detourChatted)
+        {
+            detourChatted = true;
+            Svc.Chat.Print("[I.C.E.] " + "Ground support auto-move: handing in at a field probe on the way to the next area did not work (??) - went on to that area as planned and skips that probe for 60 seconds. Further misses this event are only logged.".Loc(DetourFailText(dn)));
+        }
         if (machine.FaceBroken && !faceChatted)
         {
             faceChatted = true;
@@ -150,7 +160,8 @@ internal static unsafe class MechaMoveController
         armed = false;
 
         Log($"停止總結：原因={reasonText}；施放={casts}；打掉={gained}；每發={(casts > 0 ? (gained / (float)casts).ToString("F2") : "-")}"
-            + $"；繳交={machine.Delivered}（{machine.Deliveries} 次）；結束未交={(persLeft >= 0 ? persLeft.ToString() : "?")}"
+            + $"；繳交={machine.Delivered}（{machine.Deliveries} 次；其中換區途中順路 {machine.DetourDelivered} 個 {machine.DetourDeliveries} 次、放棄 {machine.DetourFailures} 次）"
+            + $"；結束未交={(persLeft >= 0 ? persLeft.ToString() : "?")}"
             + $"；步行={machine.WalkMeters:F0}m；換區={machine.ZoneSwitches}（差距 {machine.LeadSwitches}）；到站={machine.Arrivals}；讓位={machine.Yields}；卡住={machine.StuckTotal}；退回={machine.Fallbacks}"
             + $"{(machine.FallbackReason != MechaMoveFallback.None ? $"（{machine.FallbackReason}）" : "")}"
             + $"；遊戲轉向={machine.Aligns} 次{(machine.FaceBroken ? "（本場判定無效）" : "")}");
@@ -224,6 +235,14 @@ internal static unsafe class MechaMoveController
         _ => "Ground support auto-move stopped - auto-cast only from now on.".Loc(),
     };
 
+    /// <summary>順路繳交放棄原因（已在地化，聊天欄用）。</summary>
+    private static string DetourFailText(MechaDetourFail f) => f switch
+    {
+        MechaDetourFail.NoHandIn => "stood by the probe for 3 seconds but nothing was handed in".Loc(),
+        MechaDetourFail.Timeout => "took longer than 15 seconds".Loc(),
+        _ => "could not reach the probe".Loc(),
+    };
+
     /// <summary>這一輪能不能規劃遊戲轉向；不能的原因每場每種只記一次 Information（不在聊天欄提示）。</summary>
     private static bool FaceAvailableLogged()
     {
@@ -288,6 +307,9 @@ internal static unsafe class MechaMoveController
 
     private static int ZoneLead()
         => Math.Clamp(C.MechaHelperZoneLead, MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead);
+
+    private static int DetourMeters()
+        => Math.Clamp(C.MechaHelperDetourHandIn, MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters);
 
     private static List<MechaMoveTarget> Targets(MechaAutoInput input)
     {

@@ -994,6 +994,28 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                                       "Either this or Targets Needed to Switch Area is enough. Until it has walked into that area it only goes after " +
                                       "targets there, and for 10 seconds after arriving it prefers that area and does not switch again this way. 0 = off.").Loc());
 
+                int detour = C.MechaHelperDetourHandIn;
+                using (ImRaii.Disabled(!moveOn))
+                {
+                    ImGui.SetNextItemWidth(UiScale.Px(150));
+                    if (ImGui.SliderInt("Hand In on the Way (max detour, m)".Loc() + "###ICEMechaHelperDetourHandIn", ref detour,
+                            MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters,
+                            detour <= 0 ? "Off".Loc() : "%d"))
+                    {
+                        C.MechaHelperDetourHandIn = Math.Clamp(detour, MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters);
+                        C.SaveDebounced();
+                    }
+                }
+                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(("When auto-move sets off for another patrol area and a field probe is close to the way there, it hands in at that probe " +
+                                      "first if going past it adds no more than this many meters to the walk and you carry 5 of 20 or more (scaled to the event's own limit). " +
+                                      "If the hand-in does not go through it carries on to that area as planned, says so in chat once, and skips that probe for 60 seconds. " +
+                                      "Hand-ins when you are nearly full work as before. 0 = off.").Loc());
+
                 // 協助員自動參加（整串）：自己的總開關，預設關；細項只在開著時可改。
                 bool autoJoin = C.MechaHelperAutoJoin;
                 if (ImGui.Checkbox("Enable Ground Support Auto-Join (whole chain)".Loc() + "###ICEMechaHelperAutoJoin", ref autoJoin))

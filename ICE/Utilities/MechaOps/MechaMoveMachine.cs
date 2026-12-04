@@ -12,6 +12,8 @@ namespace ICE.Utilities.MechaOps;
 //  - 巡邏只在開始時最近的 2～3 區；站位也只看這幾區裡的目標；換區要目的地看得到 ≥ 門檻個目標，沒有就原地等。
 //  - 換區差距 D>0 時另有一條（或的關係）：別區 ≥ 目前區 + D 就換，目前區還有目標也會換；走進目的地前站位只看那一區，
 //    抵達後 LeadHoldMs 內優先那一區、不再依差距換區。D=0 時行為與沒有這條完全相同。
+//  - 順路繳交只在出發往「不是目前站著那一區」的巡邏區時判（GoZone）；失敗不退回，照原計畫去那一區、
+//    那個探測器 DetourSkipMs 內不再順路交。繞路上限 0 時行為與沒有這條完全相同。
 
 internal enum MechaMovePhase
 {
@@ -34,6 +36,15 @@ internal enum MechaMoveFallback
     Stuck = 3,
     DeliverFailed = 4,
     NoMarkers = 5,
+}
+
+/// <summary>順路繳交為什麼放棄；<see cref="None"/>＝沒有。</summary>
+internal enum MechaDetourFail
+{
+    None = 0,
+    NoHandIn = 1,
+    Timeout = 2,
+    Route = 3,
 }
 
 internal enum MechaMoveCmdKind
@@ -99,6 +110,12 @@ internal sealed class MechaMoveObs
 
     /// <summary>換區差距：別區看得到的目標 ≥ 目前區 + 這個數就換過去；≤0＝關。</summary>
     public int ZoneLead { get; init; } = MechaMovePlanner.DefaultZoneLead;
+
+    /// <summary>換區途中順路繳交的繞路上限（公尺）；≤0＝關。</summary>
+    public int DetourMeters { get; init; } = MechaMovePlanner.DefaultDetourMeters;
+
+    /// <summary>順路繳交的最低 pers（以 20 為基準）。</summary>
+    public int DetourMinPers { get; init; } = MechaMovePlanner.DetourMinPers;
     public MechaNavState Nav { get; init; }
 
     /// <summary>這一輪遊戲轉向的前置檢查全部成立（設定開著、函式解得到、遊戲設定本來就是開）。</summary>
@@ -160,6 +177,10 @@ internal sealed class MechaMoveMachine(Action<string> log)
     /// <summary>巡邏集合的區域中心和這一輪讀到的區域中心差這麼多以內算同一區。</summary>
     public const float PatrolMatchTolerance = 1f;
 
+    /// <summary>順路繳交從出發起這麼久還沒交到就放棄；失敗過的探測器這麼久內不再順路交。</summary>
+    public const long DetourTimeoutMs = 15_000;
+    public const long DetourSkipMs = 60_000;
+
     private enum GoalKind { None, Stand, Zone }
 
     public MechaMovePhase Phase { get; private set; }
@@ -182,6 +203,14 @@ internal sealed class MechaMoveMachine(Action<string> log)
 
     /// <summary>其中由換區差距觸發的次數。</summary>
     public int LeadSwitches { get; private set; }
+
+    /// <summary>換區途中順路繳交成功的次數與個數（也算進 Deliveries／Delivered）、放棄的次數。</summary>
+    public int DetourDeliveries { get; private set; }
+    public int DetourDelivered { get; private set; }
+    public int DetourFailures { get; private set; }
+
+    /// <summary>正在順路繳交（Deliver 階段裡的那一種）。</summary>
+    public bool Detouring => detourActive && Phase == MechaMovePhase.Deliver;
 
     /// <summary>遊戲轉向這一場判定無效（呼叫後面向沒動），之後一律走路帶出。</summary>
     public bool FaceBroken { get; private set; }
@@ -245,6 +274,13 @@ internal sealed class MechaMoveMachine(Action<string> log)
     /// <summary>抵達差距目的地（或放棄前往）的時刻；0＝還沒有，不擋差距換區。</summary>
     private long leadArrivedAt;
 
+    private bool detourActive;
+    private Vector3 detourProbe;
+    private Vector3 detourDest;
+    private float detourMeters;
+    private MechaDetourFail detourNotice;
+    private readonly List<(Vector3 Probe, long Until)> detourSkips = [];
+
     public void Begin(long now)
     {
         Phase = MechaMovePhase.Plan;
@@ -263,6 +299,10 @@ internal sealed class MechaMoveMachine(Action<string> log)
         patrol.Clear();
         patrolIdx = [];
         ZoneSwitches = LeadSwitches = 0;
+        DetourDeliveries = DetourDelivered = DetourFailures = 0;
+        detourActive = false;
+        detourNotice = MechaDetourFail.None;
+        detourSkips.Clear();
         leadSlot = -1;
         leadAt = leadArrivedAt = 0;
         waitLogged = false;
@@ -275,6 +315,14 @@ internal sealed class MechaMoveMachine(Action<string> log)
     }
 
     public void End() => Phase = MechaMovePhase.Off;
+
+    /// <summary>上一次順路繳交放棄的原因（取了就清掉）；Controller 據此在聊天欄提示。</summary>
+    public MechaDetourFail TakeDetourNotice()
+    {
+        var n = detourNotice;
+        detourNotice = MechaDetourFail.None;
+        return n;
+    }
 
     /// <summary>Controller 執行 Face 指令時前置檢查沒過（沒有呼叫遊戲函式）：這個站位改走路帶出。</summary>
     public void NoteFaceRejected(string why)
@@ -364,6 +412,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             quietSince = 0;
             ClearGoal();
             leadSlot = -1;
+            detourActive = false;
             return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
         }
         if (Phase == MechaMovePhase.Yield)
@@ -510,7 +559,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             var fz = o.Zones[zoneIndex];
             log($"計畫：巡區域 #{zoneIndex}（前往差距換區的目的地，那區暫時沒有合格站位）；距離 {MechaMovePlanner.Flat(o.Position, fz.Center):F1}m；"
                 + $"那區看得到 {MechaMovePlanner.ZoneTargetCount(fz, targets)} 個；站位門檻 {CurrentThreshold}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
-            return Send(o, MechaMoveCmdKind.PathTo, fz.Center, ZoneRange, true);
+            return GoZone(o, zoneIndex);
         }
 
         var k = MechaMovePlanner.ZoneThreshold(o.ZoneMinTargets, o.MinTargets);
@@ -546,7 +595,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         log($"計畫：巡區域 #{zone}（{why}；半徑 {z.Radius:F0}m）；距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；"
             + $"那區看得到 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個（換區門檻 {k}）；站位門檻 {CurrentThreshold}；"
             + $"可見目標 {targets.Count}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
-        return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
+        return GoZone(o, zone);
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -569,7 +618,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         zoneIndex = dest;
         log($"換區（差距）：#{dest} 有 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個、目前 #{from} 有 {MechaMovePlanner.ZoneTargetCount(o.Zones[from], targets)} 個（差距門檻 {lead}）；"
             + $"距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；走進那區前站位只看那一區；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
-        return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
+        return GoZone(o, dest);
     }
 
     /// <summary>走進差距目的地區（或前往逾時）就開始計抵達後的保持期；保持期過了清掉。</summary>
@@ -905,6 +954,126 @@ internal sealed class MechaMoveMachine(Action<string> log)
     }
 
     // ────────────────────────────────────────────────────────────────────
+    //  往巡邏區出發（換區途中順路繳交）
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>出發往巡邏區 <paramref name="zone"/>（goal／zoneIndex 已設好）；不是目前站著那一區、路上有探測器就先順路交。</summary>
+    private MechaMoveCommand GoZone(MechaMoveObs o, int zone)
+    {
+        var dest = o.Zones[zone].Center;
+        if (zone != ZoneHere(o))
+        {
+            detourSkips.RemoveAll(s => o.Now >= s.Until);
+            var skipped = detourSkips.Select(s => s.Probe).ToList();
+            var p = MechaMovePlanner.DetourProbe(o.Position, dest, o.Probes, o.Pers, o.PersMax, o.DetourMeters, o.DetourMinPers, skipped, out var extra);
+            if (p >= 0)
+                return BeginDetour(o, o.Probes[p], dest, extra);
+        }
+        return Send(o, MechaMoveCmdKind.PathTo, dest, ZoneRange, true);
+    }
+
+    private MechaMoveCommand BeginDetour(MechaMoveObs o, Vector3 probe, Vector3 dest, float extra)
+    {
+        Phase = MechaMovePhase.Deliver;
+        detourActive = true;
+        detourProbe = probe;
+        detourDest = dest;
+        detourMeters = extra;
+        deliverPersBefore = o.Pers;
+        deliverStartAt = o.Now;
+        deliverArrivedAt = 0;
+        var dist = MechaMovePlanner.Flat(o.Position, probe);
+        log($"順路繳交開始：目的地 #{zoneIndex}（{MechaMovePlanner.Flat(o.Position, dest):F1}m）；探測器 {dist:F1}m；繞路 {extra:F1}m（上限 {o.DetourMeters}m）；"
+            + $"pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+        if (dist <= DeliverPathRange)
+        {
+            deliverArrivedAt = o.Now;
+            return MechaMoveCommand.StopOwn;
+        }
+        return Send(o, MechaMoveCmdKind.PathTo, probe, DeliverPathRange, true);
+    }
+
+    private MechaMoveCommand StepDetour(MechaMoveObs o, bool ownActive)
+    {
+        var now = o.Now;
+        var dist = MechaMovePlanner.Flat(o.Position, detourProbe);
+        if (o.Pers >= 0 && o.Pers < deliverPersBefore)
+        {
+            Deliveries++;
+            Delivered += deliverPersBefore - o.Pers;
+            DetourDeliveries++;
+            DetourDelivered += deliverPersBefore - o.Pers;
+            stuck = 0;
+            log($"順路繳交結束：pers {deliverPersBefore}→{o.Pers}；繞路 {detourMeters:F1}m；離探測器 {dist:F1}m；用時 {now - deliverStartAt} ms；接著前往目的地");
+            return ResumeZone(o);
+        }
+        if (now - deliverStartAt >= DetourTimeoutMs)
+            return DetourGiveUp(o, MechaDetourFail.Timeout, $"{DetourTimeoutMs / 1000} 秒還沒交到（離探測器 {dist:F1}m）");
+        if (!o.Probes.Any(p => MechaMovePlanner.Flat(p, detourProbe) <= MechaMovePlanner.DetourSkipRadius))
+            return DetourGiveUp(o, MechaDetourFail.Route, "探測器標記消失");
+
+        if (dist <= DeliverReach)
+        {
+            deliverArrivedAt = deliverArrivedAt == 0 ? now : deliverArrivedAt;
+            if (now - deliverArrivedAt >= DeliverWaitMs)
+                return DetourGiveUp(o, MechaDetourFail.NoHandIn, $"離探測器 {dist:F1}m 等了 {DeliverWaitMs / 1000} 秒 pers 仍是 {o.Pers}");
+            return MechaMoveCommand.Nothing;
+        }
+        deliverArrivedAt = 0;
+
+        if (ownActive)
+        {
+            if (!o.Nav.OwnedRunning && now - lastSendAt > ComputeTimeoutMs)
+                return DetourGiveUp(o, MechaDetourFail.Route, $"算路超過 {ComputeTimeoutMs / 1000} 秒");
+            if (dist < bestLegDist - StallProgress)
+            {
+                bestLegDist = dist;
+                stallAt = now;
+            }
+            else if (o.Nav.OwnedRunning && now - stallAt > StallMs)
+            {
+                return DetourGiveUp(o, MechaDetourFail.Route, $"{StallMs / 1000} 秒沒有進展（離探測器 {dist:F1}m）");
+            }
+            return MechaMoveCommand.Nothing;
+        }
+        if (now - lastSendAt >= SendGraceMs)
+            return DetourGiveUp(o, MechaDetourFail.Route, $"路線結束但離探測器還有 {dist:F1}m");
+        return MechaMoveCommand.Nothing;
+    }
+
+    /// <summary>順路繳交放棄：不退回、不算卡住，照原計畫去目的地；這個探測器 <see cref="DetourSkipMs"/> 內不再順路交。</summary>
+    private MechaMoveCommand DetourGiveUp(MechaMoveObs o, MechaDetourFail why, string detail)
+    {
+        DetourFailures++;
+        detourNotice = why;
+        detourSkips.Add((detourProbe, o.Now + DetourSkipMs));
+        log($"順路繳交放棄：原因={why}（{detail}）；用時 {o.Now - deliverStartAt} ms；改用=照原計畫前往目的地；這個探測器 {DetourSkipMs / 1000} 秒內不再順路交");
+        return ResumeZone(o);
+    }
+
+    /// <summary>回到出發時的巡邏區目的地；那一區已不在標記裡就重新規劃。</summary>
+    private MechaMoveCommand ResumeZone(MechaMoveObs o)
+    {
+        detourActive = false;
+        Phase = MechaMovePhase.Plan;
+        lastPlanAt = 0;
+        var zone = -1;
+        for (var i = 0; i < o.Zones.Count && zone < 0; i++)
+        {
+            if (MechaMovePlanner.Flat(o.Zones[i].Center, detourDest) <= PatrolMatchTolerance)
+                zone = i;
+        }
+        if (zone < 0)
+        {
+            ClearGoal();
+            return MechaMoveCommand.StopOwn;
+        }
+        goal = GoalKind.Zone;
+        zoneIndex = zone;
+        return Send(o, MechaMoveCmdKind.PathTo, o.Zones[zone].Center, ZoneRange, true);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
     //  繳交
     // ────────────────────────────────────────────────────────────────────
 
@@ -913,6 +1082,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         Phase = MechaMovePhase.Deliver;
         ClearGoal();
         leadSlot = -1;
+        detourActive = false;
         deliverPersBefore = o.Pers;
         deliverStartAt = o.Now;
         deliverArrivedAt = 0;
@@ -927,6 +1097,8 @@ internal sealed class MechaMoveMachine(Action<string> log)
 
     private MechaMoveCommand StepDeliver(MechaMoveObs o, int probe, float dist, bool ownActive)
     {
+        if (detourActive)
+            return StepDetour(o, ownActive);
         var now = o.Now;
         if (o.Pers >= 0 && o.Pers < deliverPersBefore)
         {
@@ -986,6 +1158,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     {
         stuck++;
         StuckTotal++;
+        detourActive = false;
         log($"卡住（連續第 {stuck} 次）：{why}");
         if (stuck >= StuckLimit)
             return EnterFallback(MechaMoveFallback.Stuck, $"連續 {stuck} 次導航失敗或卡住");

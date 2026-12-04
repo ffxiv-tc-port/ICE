@@ -101,6 +101,7 @@ internal static class MechaAutoCastRow
         MechaMovePhase.AtStand => ("At the stand".Loc(), ImGuiColors.HealerGreen),
         MechaMovePhase.Align => ("Turning to face targets".Loc(), ImGuiColors.HealerGreen),
         MechaMovePhase.Rooted => ("Rooted after the cast".Loc(), ImGuiColors.DalamudGrey),
+        MechaMovePhase.Deliver when MechaMoveController.Detouring => ("Handing in on the way".Loc(), ImGuiColors.TankBlue),
         MechaMovePhase.Deliver => ("Handing in".Loc(), ImGuiColors.TankBlue),
         MechaMovePhase.Yield => ("Stepping aside for you".Loc(), ImGuiColors.DalamudYellow),
         MechaMovePhase.Fallback => ("Fell back to auto-cast only".Loc(), ImGuiColors.DalamudOrange),
@@ -115,13 +116,14 @@ internal static class MechaAutoCastRow
             "the minimum number of your targets in range (Min Targets While Moving), turns you to face them (see the auto-face option), " +
             "and hands in at the nearest field probe only once you are nearly full (17 of 20 or more, scaled to the event's own limit), " +
             "and keeps going like this until the event ends.\n" +
-            "It does not hand in just because a probe is nearby: handing in only adds to your own contribution, not to the event's progress, " +
+            "When it walks to another patrol area and a field probe is on the way (see Hand In on the Way), it hands in there first if you carry 5 of 20 or more; " +
+            "otherwise it does not go out of its way to hand in early: handing in only adds to your own contribution, not to the event's progress, " +
             "so the time goes to hitting targets. Whatever you still carry when the event ends is not counted.\n" +
             "It never mounts or dismounts, never changes your game settings, and never touches pilot actions.\n" +
             "Press a movement key, push the stick or hold both mouse buttons and it steps aside; " +
             "1.5 seconds after you stop it carries on from where you are.\n" +
             "If vnavmesh is missing, another plugin takes over movement, it gets stuck 3 times in a row, " +
-            "or a hand-in does not register, it falls back to auto-cast only and says so in chat.").Loc();
+            "or a hand-in when you are nearly full does not register, it falls back to auto-cast only and says so in chat.").Loc();
 
     public static string GameFaceAbout()
         => ("On (default): if your game setting 'Face target when using an action' is already on, auto-move goes straight to the stand " +
