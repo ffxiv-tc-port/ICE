@@ -972,6 +972,28 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     ImGui.SetTooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
                                       "until then it waits in the area it is in. 0 = same as Min Targets While Moving.").Loc());
 
+                int zoneLead = C.MechaHelperZoneLead;
+                using (ImRaii.Disabled(!moveOn))
+                {
+                    ImGui.SetNextItemWidth(UiScale.Px(150));
+                    if (ImGui.SliderInt("Switch Area When Ahead By".Loc() + "###ICEMechaHelperZoneLead", ref zoneLead,
+                            MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead,
+                            zoneLead <= 0 ? "Off".Loc() : "%d"))
+                    {
+                        C.MechaHelperZoneLead = Math.Clamp(zoneLead, MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead);
+                        C.SaveDebounced();
+                    }
+                }
+                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+                ImGui.SameLine();
+                ImGui.TextDisabled("?");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(("A second way to switch area: auto-move also walks to another patrol area when it can see at least this many more " +
+                                      "of your targets there than in the area you are in - even if there are still targets where you are. " +
+                                      "Either this or Targets Needed to Switch Area is enough. Until it has walked into that area it only goes after " +
+                                      "targets there, and for 10 seconds after arriving it prefers that area and does not switch again this way. 0 = off.").Loc());
+
                 // 協助員自動參加（整串）：自己的總開關，預設關；細項只在開著時可改。
                 bool autoJoin = C.MechaHelperAutoJoin;
                 if (ImGui.Checkbox("Enable Ground Support Auto-Join (whole chain)".Loc() + "###ICEMechaHelperAutoJoin", ref autoJoin))

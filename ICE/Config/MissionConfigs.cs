@@ -327,6 +327,8 @@ namespace ICE.Config
         public int MechaHelperPatrolZones { get; set; } = global::ICE.Utilities.MechaOps.MechaMovePlanner.DefaultPatrolZones;
         // 換區門檻：目的地區域看得到至少幾個目標才去（0＝跟「移動中至少幾個目標」相同）。
         public int MechaHelperZoneMinTargets { get; set; } = global::ICE.Utilities.MechaOps.MechaMovePlanner.DefaultZoneTargets;
+        // 換區差距：別區看得到的目標比目前區多這麼多個以上也換（與換區門檻任一成立；0＝關）。
+        public int MechaHelperZoneLead { get; set; } = global::ICE.Utilities.MechaOps.MechaMovePlanner.DefaultZoneLead;
         // 協助員自動參加（整串：回據點→找 NPC 傳送→等開始→加入→開自動施放；Utilities/MechaOps/MechaJoinChain.cs）。
         // 🔴 紅線例外的總開關，預設關；開著也只是讓「開始」鈕出現，載入／進區／登入都不會自己開始。
         public bool MechaHelperAutoJoin { get; set; } = false;

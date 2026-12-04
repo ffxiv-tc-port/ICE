@@ -444,6 +444,82 @@ internal static class MechaMovePlanner
         return best;
     }
 
+    /// <summary>換區差距的設定範圍；0＝關（只用換區門檻）。預設 4 由錄製回放選出（理由在 commit body）。</summary>
+    public const int MinZoneLead = 0;
+    public const int MaxZoneLead = 6;
+    public const int DefaultZoneLead = 4;
+
+    /// <summary>差距換區後，抵達目的地區這麼久內不再依差距換區（防來回跳）。</summary>
+    public const long LeadHoldMs = 10_000;
+
+    /// <summary>差距換區後這麼久還沒走進目的地區，就不再只打那一區。</summary>
+    public const long LeadFocusMaxMs = 30_000;
+
+    /// <summary>「目前區」：站在圈內的巡邏區（多個取圓心最近）；不在任何一區取最近的巡邏區；集合空回 -1。</summary>
+    public static int CurrentPatrolZone(Vector3 player, IReadOnlyList<MechaMoveZone> zones, IReadOnlyList<int> patrol)
+    {
+        int inside = -1, nearest = -1;
+        float insideD = float.PositiveInfinity, nearestD = float.PositiveInfinity;
+        foreach (var i in patrol)
+        {
+            if (i < 0 || i >= zones.Count)
+                continue;
+            var d = Flat(player, zones[i].Center);
+            if (d <= zones[i].Radius && d < insideD)
+                (inside, insideD) = (i, d);
+            if (d < nearestD)
+                (nearest, nearestD) = (i, d);
+        }
+        return inside >= 0 ? inside : nearest;
+    }
+
+    /// <summary>差距換區這一刻能不能判：設定開著、沒有正在前往差距目的地、抵達後已過 <see cref="LeadHoldMs"/>。</summary>
+    public static bool LeadSwitchAllowed(int lead, bool focusing, long msSinceLeadArrival)
+        => lead > 0 && !focusing && msSinceLeadArrival >= LeadHoldMs;
+
+    /// <summary>
+    /// 差距換區：巡邏集合裡目前區 <paramref name="here"/> 以外、目標數 ≥ 目前區 + <paramref name="lead"/> 的區域取最多的（同數取近）；
+    /// 站在圓心 <see cref="ZoneHereFraction"/> 半徑內的不選。<paramref name="lead"/> ≤0 或 <paramref name="here"/> 無效回 -1。
+    /// </summary>
+    public static int ChooseLeadZone(Vector3 player, IReadOnlyList<MechaMoveZone> zones, IReadOnlyList<int> patrol,
+        IReadOnlyList<MechaMoveTarget> targets, int here, int lead)
+    {
+        if (lead <= 0 || here < 0 || here >= zones.Count)
+            return -1;
+        var need = ZoneTargetCount(zones[here], targets) + lead;
+        var best = -1;
+        var bestCount = 0;
+        var bestDist = 0f;
+        foreach (var i in patrol)
+        {
+            if (i < 0 || i >= zones.Count || i == here)
+                continue;
+            var z = zones[i];
+            var d = Flat(player, z.Center);
+            if (d <= z.Radius * ZoneHereFraction)
+                continue;
+            var n = ZoneTargetCount(z, targets);
+            if (n < need)
+                continue;
+            if (best < 0 || n > bestCount || (n == bestCount && d < bestDist))
+                (best, bestCount, bestDist) = (i, n, d);
+        }
+        return best;
+    }
+
+    /// <summary>只留落在區域 <paramref name="zone"/> 圈（加邊距）內的目標。</summary>
+    public static IReadOnlyList<MechaMoveTarget> InZone(IReadOnlyList<MechaMoveTarget> targets, MechaMoveZone zone)
+    {
+        var kept = new List<MechaMoveTarget>(targets.Count);
+        var r = zone.Radius + ZoneCountMargin;
+        foreach (var t in targets)
+        {
+            if (Flat(zone.Center, t.Position) <= r)
+                kept.Add(t);
+        }
+        return kept;
+    }
+
     /// <summary>只留落在巡邏集合任一區域圈（加邊距）內的目標。</summary>
     public static IReadOnlyList<MechaMoveTarget> InPatrolZones(IReadOnlyList<MechaMoveTarget> targets,
         IReadOnlyList<MechaMoveZone> zones, IReadOnlyList<int> patrol)

@@ -10,6 +10,8 @@ namespace ICE.Utilities.MechaOps;
 //  - 退回（Fallback）後本場不再移動，施放回到原本的自動施放規則。
 //  - 遊戲轉向（Face 指令）只在 FaceAvailable 時規劃；連續 2 次呼叫後 300 ms 面向沒動＝本場改走路帶出（FaceBroken）。
 //  - 巡邏只在開始時最近的 2～3 區；站位也只看這幾區裡的目標；換區要目的地看得到 ≥ 門檻個目標，沒有就原地等。
+//  - 換區差距 D>0 時另有一條（或的關係）：別區 ≥ 目前區 + D 就換，目前區還有目標也會換；走進目的地前站位只看那一區，
+//    抵達後 LeadHoldMs 內優先那一區、不再依差距換區。D=0 時行為與沒有這條完全相同。
 
 internal enum MechaMovePhase
 {
@@ -94,6 +96,9 @@ internal sealed class MechaMoveObs
 
     /// <summary>換區門檻設定；≤0＝跟 <see cref="MinTargets"/> 相同。</summary>
     public int ZoneMinTargets { get; init; } = MechaMovePlanner.DefaultZoneTargets;
+
+    /// <summary>換區差距：別區看得到的目標 ≥ 目前區 + 這個數就換過去；≤0＝關。</summary>
+    public int ZoneLead { get; init; } = MechaMovePlanner.DefaultZoneLead;
     public MechaNavState Nav { get; init; }
 
     /// <summary>這一輪遊戲轉向的前置檢查全部成立（設定開著、函式解得到、遊戲設定本來就是開）。</summary>
@@ -175,6 +180,9 @@ internal sealed class MechaMoveMachine(Action<string> log)
     /// <summary>從一個巡邏區走去另一個巡邏區的次數（開場第一趟、繳交後回來不算）。</summary>
     public int ZoneSwitches { get; private set; }
 
+    /// <summary>其中由換區差距觸發的次數。</summary>
+    public int LeadSwitches { get; private set; }
+
     /// <summary>遊戲轉向這一場判定無效（呼叫後面向沒動），之後一律走路帶出。</summary>
     public bool FaceBroken { get; private set; }
     public int Aligns { get; private set; }
@@ -230,6 +238,13 @@ internal sealed class MechaMoveMachine(Action<string> log)
     private bool waitLogged;
     private int faceNoMove;
 
+    /// <summary>差距換區的目的地（patrol 清單的位置，不是區域索引）；-1＝沒有。</summary>
+    private int leadSlot = -1;
+    private long leadAt;
+
+    /// <summary>抵達差距目的地（或放棄前往）的時刻；0＝還沒有，不擋差距換區。</summary>
+    private long leadArrivedAt;
+
     public void Begin(long now)
     {
         Phase = MechaMovePhase.Plan;
@@ -247,7 +262,9 @@ internal sealed class MechaMoveMachine(Action<string> log)
         lastPos = null;
         patrol.Clear();
         patrolIdx = [];
-        ZoneSwitches = 0;
+        ZoneSwitches = LeadSwitches = 0;
+        leadSlot = -1;
+        leadAt = leadArrivedAt = 0;
         waitLogged = false;
         faceNoMove = 0;
         FaceBroken = false;
@@ -346,6 +363,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
             yieldStartAt = now;
             quietSince = 0;
             ClearGoal();
+            leadSlot = -1;
             return ownActive ? MechaMoveCommand.StopOwn : MechaMoveCommand.Nothing;
         }
         if (Phase == MechaMovePhase.Yield)
@@ -402,6 +420,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     {
         var now = o.Now;
         var targets = MechaMovePlanner.InPatrolZones(o.Targets, o.Zones, patrolIdx);
+        UpdateLead(o, targets);
         CurrentThreshold = MechaMovePlanner.Threshold(o.MinTargets, now - lastGoodAt);
         var cd = float.IsFinite(o.CooldownRemaining) ? MathF.Max(0f, o.CooldownRemaining) : 0f;
 
@@ -435,7 +454,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
                     return MechaMoveCommand.Nothing;
                 lastPlanAt = now;
 
-                var best = Best(o, targets, cd);
+                var best = Pick(o, targets, cd);
                 var current = 0f;
                 if (goal == GoalKind.Stand)
                 {
@@ -468,11 +487,30 @@ internal sealed class MechaMoveMachine(Action<string> log)
     {
         var now = o.Now;
         lastPlanAt = now;
-        var best = Best(o, targets, cd);
+        var lead = Math.Max(0, o.ZoneLead);
+        if (MechaMovePlanner.LeadSwitchAllowed(lead, LeadFocusing, leadArrivedAt == 0 ? long.MaxValue : now - leadArrivedAt))
+        {
+            var from = MechaMovePlanner.CurrentPatrolZone(o.Position, o.Zones, patrolIdx);
+            var dest = MechaMovePlanner.ChooseLeadZone(o.Position, o.Zones, patrolIdx, targets, from, lead);
+            if (dest >= 0)
+                return LeadSwitch(o, targets, from, dest, lead);
+        }
+
+        var best = Pick(o, targets, cd);
         if (best is { } b)
         {
             lastGoodAt = now;
             return SetStand(o, b, "規劃");
+        }
+        if (LeadFocusing)
+        {
+            waitLogged = false;
+            goal = GoalKind.Zone;
+            zoneIndex = patrolIdx[leadSlot];
+            var fz = o.Zones[zoneIndex];
+            log($"計畫：巡區域 #{zoneIndex}（前往差距換區的目的地，那區暫時沒有合格站位）；距離 {MechaMovePlanner.Flat(o.Position, fz.Center):F1}m；"
+                + $"那區看得到 {MechaMovePlanner.ZoneTargetCount(fz, targets)} 個；站位門檻 {CurrentThreshold}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+            return Send(o, MechaMoveCmdKind.PathTo, fz.Center, ZoneRange, true);
         }
 
         var k = MechaMovePlanner.ZoneThreshold(o.ZoneMinTargets, o.MinTargets);
@@ -481,7 +519,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
         string why;
         if (zone >= 0)
         {
-            why = here >= 0 ? "換區" : "回巡邏區";
+            why = here >= 0 ? "換區（門檻）" : "回巡邏區";
             if (here >= 0)
                 ZoneSwitches++;
         }
@@ -495,7 +533,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
                 if (!waitLogged)
                 {
                     waitLogged = true;
-                    log($"等：巡邏區都不到換區門檻 {k}（各區看得到的目標 {PatrolCounts(o, targets)}）；站位門檻 {CurrentThreshold}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+                    log($"等：巡邏區都不到換區門檻 {k}{(lead > 0 ? $"、也沒有一區比目前區多 {lead} 個以上" : "")}（各區看得到的目標 {PatrolCounts(o, targets)}）；站位門檻 {CurrentThreshold}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
                 }
                 return MechaMoveCommand.Nothing;
             }
@@ -509,6 +547,66 @@ internal sealed class MechaMoveMachine(Action<string> log)
             + $"那區看得到 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個（換區門檻 {k}）；站位門檻 {CurrentThreshold}；"
             + $"可見目標 {targets.Count}；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
         return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  換區差距（D>0 才會有 leadSlot）
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>已決定差距換區、還沒走進目的地區。</summary>
+    private bool LeadFocusing => leadSlot >= 0 && leadArrivedAt < leadAt;
+
+    private MechaMoveCommand LeadSwitch(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, int from, int dest, int lead)
+    {
+        var now = o.Now;
+        var z = o.Zones[dest];
+        ZoneSwitches++;
+        LeadSwitches++;
+        leadSlot = Array.IndexOf(patrolIdx, dest);
+        leadAt = now;
+        waitLogged = false;
+        goal = GoalKind.Zone;
+        zoneIndex = dest;
+        log($"換區（差距）：#{dest} 有 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個、目前 #{from} 有 {MechaMovePlanner.ZoneTargetCount(o.Zones[from], targets)} 個（差距門檻 {lead}）；"
+            + $"距離 {MechaMovePlanner.Flat(o.Position, z.Center):F1}m；走進那區前站位只看那一區；pers={o.Pers}/{o.PersMax}；進度={ProgressText(o.Progress)}");
+        return Send(o, MechaMoveCmdKind.PathTo, z.Center, ZoneRange, true);
+    }
+
+    /// <summary>走進差距目的地區（或前往逾時）就開始計抵達後的保持期；保持期過了清掉。</summary>
+    private void UpdateLead(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets)
+    {
+        if (leadSlot < 0)
+            return;
+        var now = o.Now;
+        if (!LeadFocusing)
+        {
+            if (now - leadArrivedAt >= MechaMovePlanner.LeadHoldMs)
+                leadSlot = -1;
+            return;
+        }
+        var i = patrolIdx[leadSlot];
+        var z = o.Zones[i];
+        if (MechaMovePlanner.Flat(o.Position, z.Center) <= z.Radius)
+        {
+            leadArrivedAt = now;
+            log($"換區抵達：#{i}；用時 {now - leadAt} ms；那區看得到 {MechaMovePlanner.ZoneTargetCount(z, targets)} 個；"
+                + $"{MechaMovePlanner.LeadHoldMs / 1000} 秒內優先打這一區、不再依差距換區");
+        }
+        else if (now - leadAt >= MechaMovePlanner.LeadFocusMaxMs)
+        {
+            leadArrivedAt = now;
+            leadSlot = -1;
+            log($"換區（差距）：{MechaMovePlanner.LeadFocusMaxMs / 1000} 秒還沒走進 #{i}（離圓心 {MechaMovePlanner.Flat(o.Position, z.Center):F0}m），改回看全部巡邏區");
+        }
+    }
+
+    /// <summary>站位：差距目的地區優先（走進去之前只看那一區）；沒有差距換區時就是 <see cref="Best"/>。</summary>
+    private MechaMoveStand? Pick(MechaMoveObs o, IReadOnlyList<MechaMoveTarget> targets, float cd)
+    {
+        if (leadSlot < 0)
+            return Best(o, targets, cd);
+        var only = Best(o, MechaMovePlanner.InZone(targets, o.Zones[patrolIdx[leadSlot]]), cd);
+        return only is not null || LeadFocusing ? only : Best(o, targets, cd);
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -548,6 +646,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     {
         var n = Math.Clamp(o.PatrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones);
         patrolIdx = MechaMovePlanner.NearestZones(o.Position, o.Zones, n);
+        leadSlot = -1;
         patrol.Clear();
         foreach (var i in patrolIdx)
             patrol.Add(o.Zones[i].Center);
@@ -813,6 +912,7 @@ internal sealed class MechaMoveMachine(Action<string> log)
     {
         Phase = MechaMovePhase.Deliver;
         ClearGoal();
+        leadSlot = -1;
         deliverPersBefore = o.Pers;
         deliverStartAt = o.Now;
         deliverArrivedAt = 0;
