@@ -27,13 +27,8 @@ namespace ICE.Scheduler.Tasks
 
         public static bool? PathToRelicNPC()
         {
-            var zoneId = Player.Territory;
-            // MoonNpcs 只有月面兩個 key（1237／1291），而這裡的 key 是 Player.Territory —— 佇列排好之後玩家還是可能
-            // 被傳送走（機甲行動抽中駕駛員就會），所以一定要走 NpcData.TryGetMoonNpc，不可以直接索引。
-            if (!NpcData.TryGetMoonNpc(zoneId, NpcData.NpcType.Relic, out var npcEntry))
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Relic, out var npcEntry))
             {
-                if (EzThrottler.Throttle("ICE: moon npc missing Relic", 5000))
-                    IceLogging.Info($"目前區域 {zoneId} 沒有登記研究員 NPC 的資料（可能已經被傳送離開月面），中止這一步。", "[ICE]");
                 SchedulerMain.AbortToStateCheck();
                 return true;
             }
@@ -61,12 +56,8 @@ namespace ICE.Scheduler.Tasks
             // 台服的研究員 NPC DataId 與國際服不同，純靠 TryGetObjectByDataId 永遠找不到
             // （實機徵狀：人就站在 NPC 旁邊，狀態卻一直卡在 HubReturn）。
             // TryGetNpcObject 在 DataId 查不到時會退回「靠近設定座標」的判定。
-            // MoonNpcs 只有月面兩個 key（1237／1291），而這裡的 key 是 Player.Territory —— 佇列排好之後玩家還是可能
-            // 被傳送走（機甲行動抽中駕駛員就會），所以一定要走 NpcData.TryGetMoonNpc，不可以直接索引。
-            if (!NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Relic, out var npcEntry))
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Relic, out var npcEntry))
             {
-                if (EzThrottler.Throttle("ICE: moon npc missing Relic", 5000))
-                    IceLogging.Info($"目前區域 {Player.Territory} 沒有登記研究員 NPC 的資料（可能已經被傳送離開月面），中止這一步。", "[ICE]");
                 SchedulerMain.AbortToStateCheck();
                 return true;
             }

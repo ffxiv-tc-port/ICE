@@ -138,12 +138,8 @@ namespace ICE.Scheduler.Tasks
         public static unsafe bool? PathToRepair()
         {
             var zoneId = Player.Territory;
-            // MoonNpcs 只有月面兩個 key（1237／1291），而這裡的 key 是 Player.Territory —— 佇列排好之後玩家還是可能
-            // 被傳送走（機甲行動抽中駕駛員就會），所以一定要走 NpcData.TryGetMoonNpc，不可以直接索引。
-            if (!NpcData.TryGetMoonNpc(zoneId, NpcData.NpcType.Repair, out var npcEntry))
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Repair, out var npcEntry))
             {
-                if (EzThrottler.Throttle("ICE: moon npc missing Repair", 5000))
-                    IceLogging.Info($"目前區域 {zoneId} 沒有登記修理 NPC 的資料（可能已經被傳送離開月面），中止這一步。", "[ICE]");
                 SchedulerMain.AbortToStateCheck();
                 return true;
             }
@@ -157,13 +153,8 @@ namespace ICE.Scheduler.Tasks
         }
         public static unsafe bool? RepairAtNpc()
         {
-            var zoneId = Player.Territory;
-            // MoonNpcs 只有月面兩個 key（1237／1291），而這裡的 key 是 Player.Territory —— 佇列排好之後玩家還是可能
-            // 被傳送走（機甲行動抽中駕駛員就會），所以一定要走 NpcData.TryGetMoonNpc，不可以直接索引。
-            if (!NpcData.TryGetMoonNpc(zoneId, NpcData.NpcType.Repair, out var npcEntry))
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Repair, out var npcEntry))
             {
-                if (EzThrottler.Throttle("ICE: moon npc missing Repair", 5000))
-                    IceLogging.Info($"目前區域 {zoneId} 沒有登記修理 NPC 的資料（可能已經被傳送離開月面），中止這一步。", "[ICE]");
                 SchedulerMain.AbortToStateCheck();
                 return true;
             }

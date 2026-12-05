@@ -51,6 +51,29 @@ internal static class NpcData // Renamed the class to avoid conflict
         return npc != null;
     }
 
+    /// <summary>
+    /// 目前區域（<c>Player.Territory</c>）的這種 NPC；查不到就記一行 Information（同種每 5 秒最多一次）並回 false，
+    /// 呼叫端走自己的中止出口。佇列排好之後玩家仍可能被傳送走（機甲行動抽中駕駛員），所以每一步都要重查。
+    /// </summary>
+    public static bool TryGetHereOrLog(NpcType type, [MaybeNullWhen(false)] out NPCInfo npc)
+    {
+        var zoneId = ECommons.GameHelpers.Player.Territory;
+        if (TryGetMoonNpc(zoneId, type, out npc))
+            return true;
+        if (EzThrottler.Throttle($"ICE: moon npc missing {type}", 5000))
+            Cosmic_Helper.IceLogging.Info($"目前區域 {zoneId} 沒有登記{MissingLabel(type)} NPC 的資料（可能已經被傳送離開月面），中止這一步。", "[ICE]");
+        return false;
+    }
+
+    private static string MissingLabel(NpcType type) => type switch
+    {
+        NpcType.Repair => "修理",
+        NpcType.Credit => "兌換",
+        NpcType.Relic => "研究員",
+        NpcType.Gamba => "轉盤",
+        _ => type.ToString(),
+    };
+
     public static Dictionary<uint, List<NPCInfo>> MoonNpcs = new() // Use NPCInfo instead of NpcInfo
     {
         [CosmicZones.SinusArdorum] = new List<NPCInfo>
