@@ -1247,7 +1247,8 @@ internal static class MechaJoinChain
             who = "Lifestream";
             return true;
         }
-        if (P.Navmesh.Installed && P.Navmesh.IsRunning() && !P.Navmesh.IssuedPathfind)
+        // 帶擁有者送的路走完後 IssuedPathfind 不會自己放下，所以先問 vnavmesh「在走的是不是 ICE 的路」；舊版退回只看 IssuedPathfind。
+        if (P.Navmesh.Installed && P.Navmesh.IsRunning() && !(P.Navmesh.OwnRouteActive() ?? P.Navmesh.IssuedPathfind))
         {
             who = "vnavmesh";
             return true;

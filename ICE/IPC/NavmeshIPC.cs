@@ -124,6 +124,9 @@ public class NavmeshIPC
     /// <summary>ICE 送過移動、還沒被 <see cref="StopOwn"/> 結案（舊端點送的看到結束也會放）。</summary>
     internal bool IssuedPathfind => routing.HasIssued;
 
+    /// <summary>ICE 自己送的路此刻在不在算／走：新版 vnavmesh 問擁有者端點；沒送過回 false；舊版或問不到回 null。</summary>
+    internal bool? OwnRouteActive() => routing.OwnRouteActive(o => IsRunningOwnedRpc(o), o => PathfindInProgressOwnedRpc(o));
+
     /// <summary>給使用者停止用的舊旗標：ICE 送過尋路、而且 SimpleMove 從那之後一直在算（看到一次「沒在算」就放）。只在框架執行緒讀寫。</summary>
     private bool userStopIssuedPathfind;
 

@@ -122,6 +122,31 @@ internal sealed class VnavOwnedRouting
         }
     }
 
+    /// <summary>
+    /// 自己送的路此刻還在算或在走嗎（不改任何狀態）。沒送過＝false、不做 IPC；舊端點送的回 null（提供端不認擁有者，
+    /// 呼叫端照舊當成自己的）；擁有者端點擲 IpcError 照退回規則記一行並回 null；其他例外也回 null。
+    /// </summary>
+    internal bool? OwnRouteActive(Func<string, bool> isRunningOwned, Func<string, bool> pathfindInProgressOwned)
+    {
+        if (!issued)
+            return false;
+        if (lastSendLegacy || !TryOwned())
+            return null;
+        try
+        {
+            return isRunningOwned(owner) || pathfindInProgressOwned(owner);
+        }
+        catch (IpcError ex)
+        {
+            MarkUnavailable("Path.IsRunningOwned", ex);
+            return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>停自己送的移動（含排隊／算路中的那一筆），別人的不碰。這次決定不論結果都結案。</summary>
     internal StopResult StopOwn()
     {
