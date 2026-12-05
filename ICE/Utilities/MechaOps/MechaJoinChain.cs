@@ -119,23 +119,18 @@ internal static class MechaJoinChain
 
     public static bool CanStart(out string why)
     {
-        if (!C.MechaHelperAutoJoin)
+        var setting = C.MechaHelperAutoJoin;
+        var zone = setting && Player.Available && PlayerHelper.IsInCosmicZone();
+        var npc = zone && MechaJoinNpc.EnsureLoaded();
+        why = MechaJoinDecision.StartBlock(setting, zone, npc, MechaJoinPress.FlagsOffsetVerified) switch
         {
-            why = "Turned off in settings".Loc();
-            return false;
-        }
-        if (!Player.Available || !PlayerHelper.IsInCosmicZone())
-        {
-            why = "Only in a cosmic exploration zone".Loc();
-            return false;
-        }
-        if (!MechaJoinNpc.EnsureLoaded())
-        {
-            why = "Cannot find the mecha ops NPC in the game data".Loc();
-            return false;
-        }
-        why = "";
-        return true;
+            MechaStartBlock.SettingOff => "Turned off in settings".Loc(),
+            MechaStartBlock.NotInZone => "Only in a cosmic exploration zone".Loc(),
+            MechaStartBlock.NoNpcData => "Cannot find the mecha ops NPC in the game data".Loc(),
+            MechaStartBlock.PilotFlagsUnverified => "Cannot verify the pilot application flags against the game (the game may have been updated), so auto-join stays off".Loc(),
+            _ => "",
+        };
+        return why.Length == 0;
     }
 
     public static void Start()
@@ -161,6 +156,7 @@ internal static class MechaJoinChain
             $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
             + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；打完宇宙返回={(C.MechaJoinReturnToBase ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
             + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
+            + $"；駕駛申請／中選旗標位移={MechaJoinPress.FlagsCheckText}"
             + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）"
             + $"；等待期多解任務={(C.MechaJoinExtraMission ? $"開（容許晚到 {ExtraLate()} 秒）" : "關")}"
             + $"；依事件進度估結束＝線性外推（多解留金牌 {MechaJoinDecision.GoldNeedSec} 秒；出發前估在最快落地 {MechaJoinDecision.SkipTravelSec}＋{MechaJoinDecision.EndMarginSec} 秒內結束就略過）",

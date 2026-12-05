@@ -45,6 +45,14 @@ internal static unsafe class MechaJoinPress
 
     public static string AddressText { get; private set; } = "";
 
+    /// <summary>
+    /// 遊戲加入函式讀模組 Flags 的位移等於 CS 版面（只看特徵碼唯一命中＋這個位移，不依賴其餘形狀檢查）。
+    /// 駕駛申請／中選旗標都從這個 Flags 讀；整串開始前要求它成立。
+    /// </summary>
+    public static bool FlagsOffsetVerified { get; private set; }
+
+    public static string FlagsCheckText { get; private set; } = "還沒驗證";
+
     public static bool Resolve(ISigScanner scanner)
     {
         try
@@ -68,6 +76,7 @@ internal static unsafe class MechaJoinPress
         if (hits.Length != 1)
         {
             FailureReason = $"找不到遊戲的加入函式（特徵碼命中 {hits.Length} 個，遊戲改版後可能變了）";
+            FlagsCheckText = $"無法驗證（特徵碼命中 {hits.Length} 個）";
             return false;
         }
         var hit = hits[0];
@@ -77,6 +86,7 @@ internal static unsafe class MechaJoinPress
         if (hit < textBase || hit + BodyWindow > textEnd)
         {
             FailureReason = "加入函式位址不在遊戲程式碼區段內";
+            FlagsCheckText = "無法驗證（加入函式不在程式碼區段內）";
             return false;
         }
 
@@ -84,6 +94,10 @@ internal static unsafe class MechaJoinPress
         var codeCur = *(int*)(hit + CurrentEventDispAt);
         var codeFlags = *(int*)(hit + FlagsDispAt);
         var bit = *(byte*)(hit + JoinBitAt);
+        FlagsOffsetVerified = MechaJoinDecision.FlagsOffsetMatches(codeFlags, cs.Flags);
+        FlagsCheckText = FlagsOffsetVerified
+            ? $"一致（0x{cs.Flags:X}）"
+            : $"不一致（遊戲碼 0x{codeFlags:X}、CS 版面 0x{cs.Flags:X}）";
         if (codeCur != cs.Cur || codeFlags != cs.Flags || bit > 31)
         {
             FailureReason = $"加入函式讀的位移 0x{codeCur:X}／0x{codeFlags:X} 與 CS 版面 0x{cs.Cur:X}／0x{cs.Flags:X} 對不上";

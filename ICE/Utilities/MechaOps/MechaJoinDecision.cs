@@ -75,6 +75,16 @@ internal sealed class MechaJoinInput
 
 internal readonly record struct MechaJoinResult(MechaJoinStep Step, MechaJoinReason Reason);
 
+/// <summary>整串不能開始的原因；None＝可以開始。</summary>
+internal enum MechaStartBlock
+{
+    None = 0,
+    SettingOff = 1,
+    NotInZone = 2,
+    NoNpcData = 3,
+    PilotFlagsUnverified = 4,
+}
+
 /// <summary>到場後「自動按加入行動」這一輪該做什麼。</summary>
 internal enum MechaPressStep
 {
@@ -227,6 +237,26 @@ internal static class MechaJoinDecision
     public const int AutoRetainerLeadSec = TeleportWindowLeadSec + 60;
 
     public static int ClampLateLimit(int sec) => Math.Clamp(sec, 0, MaxLateLimitSec);
+
+    /// <summary>遊戲加入函式讀的 Flags 位移與 CS 版面一致；位移為 0 或負＝讀不到，不算一致。</summary>
+    public static bool FlagsOffsetMatches(int codeFlags, int csFlags) => codeFlags > 0 && codeFlags == csFlags;
+
+    /// <summary>
+    /// 整串能不能開始。不變式：駕駛申請／中選旗標的位移沒驗過＝不開始（fail-closed）——讀錯會讓
+    /// 「申請結果出來前不傳送」「中選就停」兩道判斷失效。
+    /// </summary>
+    public static MechaStartBlock StartBlock(bool settingOn, bool inCosmicZone, bool npcDataLoaded, bool pilotFlagsVerified)
+    {
+        if (!settingOn)
+            return MechaStartBlock.SettingOff;
+        if (!inCosmicZone)
+            return MechaStartBlock.NotInZone;
+        if (!npcDataLoaded)
+            return MechaStartBlock.NoNpcData;
+        if (!pilotFlagsVerified)
+            return MechaStartBlock.PilotFlagsUnverified;
+        return MechaStartBlock.None;
+    }
 
     public static MechaJoinResult Decide(MechaJoinInput i)
     {
