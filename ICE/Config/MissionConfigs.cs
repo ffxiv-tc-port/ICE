@@ -980,6 +980,7 @@ namespace ICE.Config
             c.CosmoShoppingOrder = SaveSnapshot.CopyList(CosmoShoppingOrder)!;
             c.MissionConfig = SaveSnapshot.CopyDict(MissionConfig, CloneMissionSettings)!;
             c.MissionPlaylists = SaveSnapshot.CopyDict(MissionPlaylists, l => SaveSnapshot.CopyList(l)!)!;
+            c.GoldListMissions = SaveSnapshot.CopyList(GoldListMissions)!;
             c.PostMissionCommands = SaveSnapshot.CopyList(PostMissionCommands, SaveSnapshot.Shallow)!;
             c.DummyXP = SaveSnapshot.CopyDict(DummyXP, SaveSnapshot.Shallow)!;
             return c;
