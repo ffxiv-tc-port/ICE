@@ -103,8 +103,9 @@ internal static class VoucherPriority
     /// <param name="JobRank">要換的職業在職業優先度裡的位置；目前職業給 0。</param>
     /// <param name="Demoted">本場連續沒金星而降級（排在票據之前判，免得一直重挑做不好的）。</param>
     /// <param name="Skipped">手動模式、ICE 跑不動、被遊戲拒絕暫停中：一律不接。</param>
+    /// <param name="ExpectedSec">每次成功交件的預估秒數（含放棄耗時；沒紀錄用時限估）；0＝不知道，不拿來比。</param>
     internal readonly record struct FillRow(uint Id, double Vouchers, bool JobUsable, bool SameJob, int JobRank, bool Demoted, int BoardOrder,
-                                            bool Skipped = false);
+                                            bool Skipped = false, double ExpectedSec = 0);
 
     /// <summary>限定任務模式這一輪的結局（沒接到勾選任務之後）。</summary>
     internal enum RoundOutcome { Picked, Wait, Retry, Unpredictable, CriticalOnly, UnlockOnly, NothingChecked, AllLocked }
@@ -118,7 +119,8 @@ internal static class VoucherPriority
                                                    or RoundOutcome.NothingChecked or RoundOutcome.AllLocked;
 
     /// <summary>
-    /// 限定任務模式的票據補位：任務板上給票據、職業做得了的，照 (沒降級, 票據多, 不用換職業, 職業優先度, 任務板順序) 挑第一個；沒有＝null。
+    /// 限定任務模式的票據補位：任務板上給票據、職業做得了的，照 (沒降級, 票據多, 預估耗時短（取整秒；兩邊都知道才比）,
+    /// 不用換職業, 職業優先度, 任務板順序) 挑第一個；沒有＝null。
     /// 不看勾選與金星（補位本來就是勾選的都沒得做時才用）。
     /// </summary>
     internal static FillRow? ChooseFill(IEnumerable<FillRow> rows)
@@ -138,6 +140,12 @@ internal static class VoucherPriority
     {
         if (a.Demoted != b.Demoted) return !a.Demoted;
         if (a.Vouchers != b.Vouchers) return a.Vouchers > b.Vouchers;
+        if (a.ExpectedSec > 0 && b.ExpectedSec > 0)
+        {
+            var sa = Math.Round(a.ExpectedSec);
+            var sb = Math.Round(b.ExpectedSec);
+            if (sa != sb) return sa < sb;
+        }
         if (a.SameJob != b.SameJob) return a.SameJob;
         if (a.JobRank != b.JobRank) return a.JobRank < b.JobRank;
         return a.BoardOrder < b.BoardOrder;

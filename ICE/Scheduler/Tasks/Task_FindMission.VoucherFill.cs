@@ -59,6 +59,7 @@ namespace ICE.Scheduler.Tasks
             var usable = new Dictionary<uint, bool>();
             var board = x.StellerMissions;
             var rows = new List<VoucherPriority.FillRow>();
+            var estimatedIds = new HashSet<uint>();
             for (var i = 0; i < board.Length; i++)
             {
                 var id = board[i].MissionId;
@@ -76,7 +77,10 @@ namespace ICE.Scheduler.Tasks
                 if (!sameJob && !usable.ContainsKey(missionJob))
                     usable[missionJob] = GearsetHandler.HasUsableGearset((Job)missionJob);
                 var rank = sameJob ? 0 : C.JobPrio.IndexOf(missionJob) is var r && r >= 0 ? r + 1 : int.MaxValue;
-                rows.Add(new(id, vouchers, sameJob || usable[missionJob], sameJob, rank, demoted?.Invoke(id) == true, i, skipped));
+                var expectedSec = RelicExpectedMinutes(id, out var estimated) * 60;
+                if (estimated)
+                    estimatedIds.Add(id);
+                rows.Add(new(id, vouchers, sameJob || usable[missionJob], sameJob, rank, demoted?.Invoke(id) == true, i, skipped, expectedSec));
             }
 
             if (VoucherPriority.ChooseFill(rows) is not { } pick)
@@ -90,11 +94,12 @@ namespace ICE.Scheduler.Tasks
             var mission = board.First(m => m.MissionId == pick.Id);
             var golded = ReadGoldState([pick.Id])?.GetValueOrDefault(pick.Id);
             var why = FillReasonText(reason);
-            IceLogging.Info($"票據補位（{why}）：接任務板上票據最多的 {MissionChain.DescribeMission(pick.Id)}（{VoucherText(pick.Id)}"
+            IceLogging.Info($"票據補位（{why}）：接任務板上票據最多（同分先挑預估耗時短）的 {MissionChain.DescribeMission(pick.Id)}（{VoucherText(pick.Id)}"
                             + (golded == true ? "，已金星" : golded == false ? "，沒金星" : string.Empty)
                             + (pick.SameJob ? string.Empty : $"，換到 {(Job)CosmicHelper.SheetMissionDict[pick.Id].Jobs.First()}")
                             + (pick.Demoted ? "，本場連續沒金星而降級，沒有其他票據任務可接" : string.Empty)
-                            + $"）；任務板上可補位的票據任務 {rows.Count(r => r.JobUsable && !r.Skipped)} 個。", FillTag);
+                            + $"）；任務板上可補位的票據任務 {rows.Count(r => r.JobUsable && !r.Skipped)} 個"
+                            + $"（任務:票據/預估秒數，~＝沒紀錄用時限估：{string.Join(" ", rows.Where(r => r.JobUsable && !r.Skipped).Select(r => $"{r.Id}:{r.Vouchers:0.#}/{(estimatedIds.Contains(r.Id) ? "~" : "")}{r.ExpectedSec:F0}{(r.SameJob ? "" : "換")}"))}）。", FillTag);
             var chatKey = reason.ToString();
             if (chatKey != lastFillChatKey)
             {
