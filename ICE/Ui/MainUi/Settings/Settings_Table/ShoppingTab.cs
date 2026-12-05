@@ -113,8 +113,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
             var marketRank = DrawMarketSortOption();
 
-            if (ImGui.BeginTable("Current Shopping List", 12, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders))
+            if (ImGui.BeginTable("Current Shopping List", 13, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders))
             {
+                ImGui.TableSetupColumn("#");
                 ImGui.TableSetupColumn("Up".Loc());
                 ImGui.TableSetupColumn("Down".Loc());
                 ImGui.TableSetupColumn("Name".Loc());
@@ -128,7 +129,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.TableSetupColumn("Skip If Learned".Loc());
                 ImGui.TableSetupColumn("Remove".Loc());
 
-                ImGui.TableHeadersRow();
+                DrawSortableHeaders(marketRank != null);
 
                 for (int i = 0; i < C.CosmoShoppingOrder.Count; i++)
                 {
@@ -150,12 +151,23 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
                     ImGui.PushID(itemId);
 
+                    // 實際購買順位：依市價排序生效時取市價順位，否則就是這一列的位置。
                     ImGui.TableSetColumnIndex(0);
+                    var buyPosition = marketRank != null && marketRank.TryGetValue(itemId, out var rank) ? rank : i + 1;
+                    if (buyPosition != i + 1)
+                        ImGui.TextColored(ImGuiColors.ParsedGold, $"{buyPosition}");
+                    else
+                        ImGui.TextUnformatted($"{buyPosition}");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip(BuyPositionTooltip(marketRank != null));
+
+                    ImGui.TableNextColumn();
                     using (ImRaii.Disabled(i == 0))
                     {
                         if (ImGuiEx.IconButton(FontAwesomeIcon.ArrowUp, $"##drag_{itemId}"))
                         {
                             MoveItemUp(itemId);
+                            sortColumn = -1;
                             C.Save();
                         }
                     }
@@ -164,6 +176,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     if (ImGuiEx.IconButton(FontAwesomeIcon.ArrowDown, $"##drag_{itemId}"))
                     {
                         MoveItemDown(itemId);
+                        sortColumn = -1;
                         C.Save();
                     }
 
@@ -191,16 +204,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     // Market：只在市價排序開著時畫，關著的人表格內容與原本相同（多一欄空白）。
                     ImGui.TableNextColumn();
                     if (C.CosmoShoppingSortByMarket)
-                    {
-                        if (marketRank != null && marketRank.TryGetValue(itemId, out var rank))
-                        {
-                            ImGui.TextUnformatted($"#{rank}");
-                            if (ImGui.IsItemHovered())
-                                ImGui.SetTooltip("Actual buying order when sorted by market value per credit.".Loc());
-                            ImGui.SameLine();
-                        }
                         MarketPriceCell.Draw(itemId, Task_BuyCosmoItems.ValuePerCredit(itemId));
-                    }
 
                     // Kind (you can add logic for this)
                     ImGui.TableNextColumn();
@@ -271,6 +275,76 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.EndTable();
             }
         }
+        private const int NameColumn = 3;
+        private const int MarketColumn = 6;
+        private static readonly string[] HeaderLabels =
+            ["#", "Up", "Down", "Name", "Have", "Cost", "Market", "Kind", "Keep", "Buy", "Keep Buying", "Skip If Learned", "Remove"];
+
+        // 最後一次點標題排序的欄位與方向（只用來畫箭頭與決定下一次點擊的方向）；-1＝目前不是照某欄排的。
+        private static int sortColumn = -1;
+        private static bool sortDescending;
+
+        /// <summary>自畫標題列：可排序的欄位點一下就依該欄重排手動順序並存檔，再點同一欄反過來。</summary>
+        /// <remarks>只在點擊的那一下排一次，之後上下箭頭照樣能微調；不用 ImGui 內建排序（它在表格初次出現時也會報「要排序」）。</remarks>
+        private static void DrawSortableHeaders(bool marketShown)
+        {
+            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+            for (var col = 0; col < HeaderLabels.Length; col++)
+            {
+                ImGui.TableSetColumnIndex(col);
+                var key = SortKey(col, marketShown);
+                var label = col == 0 ? HeaderLabels[col] : HeaderLabels[col].Loc();
+                if (key != null && col == sortColumn)
+                    label += sortDescending ? " ▼" : " ▲";
+                ImGui.TableHeader(label + $"###ICECosmoHeader{col}");
+
+                if (col == 0 && ImGui.IsItemHovered())
+                    ImGui.SetTooltip(BuyPositionTooltip(marketShown));
+                if (key == null)
+                    continue;
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(("Click to sort the list by this column; click again to reverse.\n" +
+                                      "This rewrites your manual order (the arrows still fine-tune it). Items without a value go last.").Loc());
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+                    ApplySort(col, key);
+            }
+        }
+
+        private static void ApplySort(int col, Func<uint, IComparable?> key)
+        {
+            if (sortColumn == col)
+                sortDescending = !sortDescending;
+            else
+            {
+                sortColumn = col;
+                sortDescending = col != NameColumn;
+            }
+
+            var sorted = ShoppingSortMath.SortByKey(C.CosmoShoppingOrder, key, sortDescending);
+            C.CosmoShoppingOrder.Clear();
+            C.CosmoShoppingOrder.AddRange(sorted);
+            C.Save();
+        }
+
+        /// <summary>欄位的排序鍵；null＝這一欄不能排。鍵回 null 的道具排最後。</summary>
+        private static Func<uint, IComparable?>? SortKey(int col, bool marketShown) => col switch
+        {
+            NameColumn => id => Svc.Data.GetExcelSheet<Item>().TryGetRow(id, out var row) ? row.Name.ToString() : null,
+            4 => id => PlayerHelper.GetItemCount(id, out var have) ? have : null,
+            5 => id => Shop_Cosmocredits.CosmocreditShop.TryGetValue(id, out var shop) ? shop.Cost : null,
+            MarketColumn when marketShown => id => Task_BuyCosmoItems.ValuePerCredit(id),
+            8 => id => C.CosmoShopping.TryGetValue(id, out var s) ? s.KeepAmount : null,
+            9 => id => C.CosmoShopping.TryGetValue(id, out var s) ? s.BuyAmount : null,
+            10 => id => C.CosmoShopping.TryGetValue(id, out var s) ? s.KeepBuying : null,
+            11 => id => C.CosmoShopping.TryGetValue(id, out var s) ? s.SkipIfUnlocked : null,
+            _ => null,
+        };
+
+        private static string BuyPositionTooltip(bool byMarket) => byMarket
+            ? ("Actual buying position. Items with a market price are bought by value per credit, so their position can differ from the row (shown in gold);\n" +
+               "items without a market price, or with no recent sale, keep their row position.").Loc()
+            : "Actual buying position: the row order.".Loc();
+
         /// <summary>市價排序開關；開著且連得上時回「道具 → 實際購買順位（1 起算）」，否則 null。</summary>
         /// <remarks>上下箭頭仍然編輯手動順序（存檔的是手動順序）；沒市價的道具在實際順序裡留在手動原位。</remarks>
         private static Dictionary<uint, int>? DrawMarketSortOption()
@@ -380,6 +454,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
             C.CosmoShopping[itemId] = new CosmoShoppingList();
             C.CosmoShoppingOrder.Add(itemId);
+            sortColumn = -1;
         }
 
         private static void RemoveItem(uint itemId)
