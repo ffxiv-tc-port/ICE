@@ -281,7 +281,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
         /// <remarks>主視窗的停止鈕在排程 Idle 時是停用的，所以跑的時候這裡另給一顆，走同一個 <see cref="SchedulerMain.DisablePlugin"/>。</remarks>
         private static void DrawManualRun()
         {
-            var running = Task_BuyCosmoItems.ManualRunActive;
+            var running = ManualRun.Active;
             var blocked = running ? null : Task_BuyCosmoItems.ManualRunBlockedReason();
             using (ImRaii.Disabled(running || blocked != null))
             {

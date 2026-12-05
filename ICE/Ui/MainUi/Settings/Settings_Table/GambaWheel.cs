@@ -154,7 +154,7 @@ namespace ICE.Ui.SettingTabs
             using (ImRaii.Disabled(!ready))
             {
                 if (ImGui.Button("Run the Cosmowheel once now".Loc() + "###ICEGambaRunOnce"))
-                    Task_Gamba.Enqueue();
+                    ManualRun.Start("立即執行一次宇宙好運道", Task_Gamba.Enqueue);
             }
 
             ImGuiEx.HelpMarker("Runs one Cosmowheel session using the weights below, then stops. This does NOT start ICE's mission automation.".Loc());
