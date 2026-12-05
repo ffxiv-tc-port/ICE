@@ -251,6 +251,8 @@ namespace ICE.Scheduler.Tasks
                     bool canBuyItems = C.BuyItems && Task_BuyCosmoItems.CanPurchaseAnyItem() && cosmoCreditAmount >= C.CosmoBuyAtAmount;
                     ReportShoppingSkipped(canBuyItems, cosmoCreditAmount);
                     bool exchangeVouchers = Task_VoucherExchange.ShouldRunAuto();
+                    if (!exchangeVouchers && Task_VoucherExchange.HeldBackByGiveUp() && EzThrottler.Throttle("ICE: voucher exchange held back", 600_000))
+                        IceLogging.Info("票據已到換證書門檻，但這次啟動換證書收手過，不回基地換（重新開始 ICE 後再試）。", "[Task: Check State]");
                     bool canGamba = false;
 
                     // 🔴 同上面 StopOnceHitLunarCredits 那段：走 Task_Gamba 的共用版本，而且只在開了 GambaBetweenRuns 時才查。

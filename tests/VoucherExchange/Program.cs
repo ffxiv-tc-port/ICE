@@ -19,6 +19,10 @@ Check(!ShouldExchange(false, 5000, 900), "off -> never");
 Check(!ShouldExchange(true, 899, 900) && ShouldExchange(true, 900, 900), "threshold");
 Check(!ShouldExchange(true, 50, 0) && ShouldExchange(true, 100, 0), "threshold floor 100");
 
+// 這次啟動收手過：排程不再自動回基地換（不然每個任務後都重跑一次），沒收手過照舊。
+Check(!ShouldRunAuto(true, 5000, 900, gaveUpThisRun: true), "gave up this run -> no auto exchange");
+Check(ShouldRunAuto(true, 900, 900, gaveUpThisRun: false) && !ShouldRunAuto(true, 899, 900, false) && !ShouldRunAuto(false, 5000, 900, false), "not given up -> same as ShouldExchange");
+
 // 合併：只動不滿的疊。
 Check(PlanMerge(new[] { 999, 201, 99 }) == (2, 1), "smallest into largest non-full");
 Check(PlanMerge(new[] { 999, 999, 150 }) is null, "one non-full stack -> nothing");

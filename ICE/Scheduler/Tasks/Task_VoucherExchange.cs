@@ -45,6 +45,9 @@ namespace ICE.Scheduler.Tasks
         private static long StepStart;
         private static bool GaveUp;
 
+        /// <summary>這次啟動已經收手過一輪（<see cref="ResetRunState"/> 清掉）：排程不再自動回基地換，免得每個任務後都重跑。</summary>
+        internal static bool GaveUpThisRun { get; private set; }
+
         private const long MergeTimeoutMs = 3000;
         private const long StepLimitMs = 20000;
         // 選單一出現就送會落在開窗動畫中；比照 TextAdvance 交納前先等幾幀，商店則等它穩定一秒。
@@ -56,8 +59,19 @@ namespace ICE.Scheduler.Tasks
         internal static bool ShouldRunAuto()
         {
             PlayerHelper.GetItemCount(VoucherItemId, out var vouchers);
+            return VoucherExchangeRules.ShouldRunAuto(C.VoucherExchangeEnabled, vouchers, C.VoucherExchangeAtAmount, GaveUpThisRun);
+        }
+
+        /// <summary>票據到門檻、卻因這次啟動收手過而不回基地換（給狀態判斷記 log 用）。</summary>
+        internal static bool HeldBackByGiveUp()
+        {
+            if (!GaveUpThisRun)
+                return false;
+            PlayerHelper.GetItemCount(VoucherItemId, out var vouchers);
             return VoucherExchangeRules.ShouldExchange(C.VoucherExchangeEnabled, vouchers, C.VoucherExchangeAtAmount);
         }
+
+        internal static void ResetRunState() => GaveUpThisRun = false;
 
         /// <summary>現在不能手動換一輪的原因（已在地化）；可以就回 null。</summary>
         internal static string? ManualRunBlockedReason()
@@ -77,6 +91,7 @@ namespace ICE.Scheduler.Tasks
                 IceLogging.Info($"手動換證書沒有開始：{reason}", Handle);
                 return;
             }
+            ResetRunState();
             ManualRun.Start("立即用票據換一輪證書", Enqueue);
         }
 
@@ -128,8 +143,13 @@ namespace ICE.Scheduler.Tasks
             if (GaveUp)
                 return;
             GaveUp = true;
-            IceLogging.Info($"票據換證書這一輪收手：{diag}；票據各疊 {DescribeStacks()}；目前開著的相關視窗：{Task_BuyCosmoItems.DescribeOpenAddons()}", Handle);
-            Svc.Chat.Print("[ICE] Voucher exchange: stopped this round (??).".Loc(why));
+            var auto = !ManualRun.Active;
+            GaveUpThisRun = true;
+            IceLogging.Info($"票據換證書這一輪收手：{diag}；票據各疊 {DescribeStacks()}；目前開著的相關視窗：{Task_BuyCosmoItems.DescribeOpenAddons()}"
+                            + (auto ? "；這次啟動不再自動回基地換（重新開始 ICE 後再試）" : ""), Handle);
+            Svc.Chat.Print(auto
+                ? "[ICE] Voucher exchange: stopped (??). It will not run again until ICE is restarted.".Loc(why)
+                : "[ICE] Voucher exchange: stopped this round (??).".Loc(why));
         }
 
         /// <summary>一次交換結束（換到或改量重試）：回到「選列」之前，商店重新等穩定。</summary>

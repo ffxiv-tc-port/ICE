@@ -76,7 +76,7 @@ namespace ICE.Scheduler.Tasks
         {
             if (!C.CosmoShopping.TryGetValue(itemId, out var item))
                 return false;
-            if (ShouldSkipItem(itemId, item, log: false) || AbandonedThisVisit.Contains(itemId))
+            if (ShouldSkipItem(itemId, item, log: false) || AbandonedThisRun.Contains(itemId))
                 return false;
             if (!Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var info) || info.Cost == 0 || credits < info.Cost)
                 return false;
@@ -126,7 +126,7 @@ namespace ICE.Scheduler.Tasks
         {
             if (ManualRun.CommonBlockedReason() is { } common)
                 return common;
-            if (!CanPurchaseAnyItem())
+            if (!CanPurchaseAnyItem(ignoreAbandoned: true))
                 return "Nothing on the list needs buying or is affordable with your current credits.".Loc();
             return null;
         }
@@ -141,6 +141,8 @@ namespace ICE.Scheduler.Tasks
                 return;
             }
 
+            // 使用者親手再試一輪＝之前放棄的道具也再給一次機會。
+            ResetRunState();
             ManualRun.Start("立刻依清單買一輪（不需打開點數購物、不看信用點門檻）", Enqueue);
         }
 
@@ -218,11 +220,13 @@ namespace ICE.Scheduler.Tasks
             DeclinedThisVisit.Clear();
             ReportedPrompts.Clear();
             DeclineAttempts = 0;
-            AbandonedThisVisit.Clear();
             AbandonedTabs.Clear();
             SingleOnly.Clear();
             ResetPurchaseState();
         }
+
+        /// <summary>ICE 開始執行（<see cref="SchedulerMain.EnablePlugin"/>）或手動買一輪時清掉「這次啟動已放棄的道具」。</summary>
+        internal static void ResetRunState() => AbandonedThisRun.Clear();
 
         /// <summary>
         /// 遊戲自己的「你已經學會這個了」確認框，拿來當比對基準的 Addon 列。
@@ -631,8 +635,9 @@ namespace ICE.Scheduler.Tasks
 
         #region 送出選購、確認結果、放棄
 
-        // 這一趟（Enqueue 清空）：沒反應而放棄的道具、切過去沒反應的分頁（shopId<<8|分類）、帶數量沒反應後改一次 1 個的道具。
-        private static readonly HashSet<uint> AbandonedThisVisit = [];
+        // 沒反應而放棄的道具保留到 ResetRunState（否則每個任務後都回基地重試同一件）；
+        // 切過去沒反應的分頁（shopId<<8|分類）、帶數量沒反應後改一次 1 個的道具只算這一趟（Enqueue 清空）。
+        private static readonly HashSet<uint> AbandonedThisRun = [];
         private static readonly HashSet<uint> AbandonedTabs = [];
         private static readonly HashSet<uint> SingleOnly = [];
 
@@ -659,7 +664,7 @@ namespace ICE.Scheduler.Tasks
         /// <summary>這一輪放棄這件：記一行 Information、聊天欄提示一次（同一件這一趟只提示一次）。</summary>
         private static void Abandon(uint itemId, string why, string diag)
         {
-            if (!AbandonedThisVisit.Add(itemId))
+            if (!AbandonedThisRun.Add(itemId))
                 return;
             IceLogging.Info($"放棄購買道具 {itemId}（{ItemName(itemId)}）這一輪：{why}。{diag}；目前開著的相關視窗：{DescribeOpenAddons()}", Handle);
             Svc.Chat.Print("[ICE] Credit shopping: skipped ?? this round (??).".Loc(ItemName(itemId), why));
@@ -894,7 +899,7 @@ namespace ICE.Scheduler.Tasks
                 if (!C.CosmoShopping.TryGetValue(itemId, out var item))
                     continue;
 
-                if (AbandonedThisVisit.Contains(itemId) || ShouldSkipItem(itemId, item, log: true))
+                if (AbandonedThisRun.Contains(itemId) || ShouldSkipItem(itemId, item, log: true))
                     continue;
 
                 int targetAmount = getTargetAmount(item, itemId);
@@ -1005,7 +1010,7 @@ namespace ICE.Scheduler.Tasks
                     : ValuePerCredit(itemId) is { } vpc ? $"/每點 {vpc:0.##} Gil"
                     : NoRecentSale(itemId) ? $"/{C.MarketRecentSaleDays} 天內沒成交（留手動原位）"
                     : "";
-                wanted.Add($"{itemId}{(inShop ? "" : "(畫面沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) || AbandonedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
+                wanted.Add($"{itemId}{(inShop ? "" : "(畫面沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) || AbandonedThisRun.Contains(itemId) ? "/已放棄" : "")}]");
             }
 
             IceLogging.Info(
@@ -1014,19 +1019,20 @@ namespace ICE.Scheduler.Tasks
                 Handle);
         }
 
-        public static bool CanPurchaseAnyItem()
+        /// <param name="ignoreAbandoned">手動買一輪用：這次啟動已放棄的道具也算（手動那一輪會清掉放棄名單）。</param>
+        public static bool CanPurchaseAnyItem(bool ignoreAbandoned = false)
         {
             // Get current currency amount (you'll need to determine how to get this without the shop window)
 
             PlayerHelper.GetItemCount(45690, out var currencyAmount);
 
             // Try BuyAmount first
-            if (CanPurchaseItem(currencyAmount,
+            if (CanPurchaseItem(currencyAmount, ignoreAbandoned,
                 (item, itemId) => item.BuyAmount))
                 return true;
 
             // Then try KeepAmount (accounting for what player already has)
-            if (CanPurchaseItem(currencyAmount,
+            if (CanPurchaseItem(currencyAmount, ignoreAbandoned,
                 (item, itemId) =>
                 {
                     PlayerHelper.GetItemCount(itemId, out int currentCount);
@@ -1035,7 +1041,7 @@ namespace ICE.Scheduler.Tasks
                 return true;
 
             // Finally try KeepBuying (buy max affordable)
-            if (CanPurchaseItem(currencyAmount,
+            if (CanPurchaseItem(currencyAmount, ignoreAbandoned,
                 (item, itemId) => item.KeepBuying ? int.MaxValue : 0))
                 return true;
 
@@ -1043,7 +1049,7 @@ namespace ICE.Scheduler.Tasks
             return false;
         }
 
-        private static bool CanPurchaseItem(int currencyAmount, Func<CosmoShoppingList, uint, int> getTargetAmount)
+        private static bool CanPurchaseItem(int currencyAmount, bool ignoreAbandoned, Func<CosmoShoppingList, uint, int> getTargetAmount)
         {
             foreach (var itemId in C.CosmoShoppingOrder)
             {
@@ -1051,7 +1057,7 @@ namespace ICE.Scheduler.Tasks
                     continue;
 
                 // ⚠️ 這裡不記 log：CanPurchaseAnyItem 也被採購設定分頁在繪製路徑上每幀呼叫。
-                if (ShouldSkipItem(itemId, item, log: false))
+                if (ShouldSkipItem(itemId, item, log: false) || (!ignoreAbandoned && AbandonedThisRun.Contains(itemId)))
                     continue;
 
                 int targetAmount = getTargetAmount(item, itemId);
@@ -1079,7 +1085,7 @@ namespace ICE.Scheduler.Tasks
         /// <remarks>「要買」的判準與 <see cref="CanPurchaseAnyItem"/> 的三種策略相同：指定買量、補到保留量、一直買。</remarks>
         internal static string DescribeNothingToBuy(int currencyAmount)
         {
-            int listed = 0, skipped = 0, satisfied = 0, notInShop = 0, unaffordable = 0;
+            int listed = 0, skipped = 0, satisfied = 0, notInShop = 0, unaffordable = 0, abandoned = 0;
             uint cheapest = uint.MaxValue;
             foreach (var itemId in C.CosmoShoppingOrder)
             {
@@ -1089,6 +1095,11 @@ namespace ICE.Scheduler.Tasks
                 if (ShouldSkipItem(itemId, item, log: false))
                 {
                     skipped++;
+                    continue;
+                }
+                if (AbandonedThisRun.Contains(itemId))
+                {
+                    abandoned++;
                     continue;
                 }
 
@@ -1112,7 +1123,7 @@ namespace ICE.Scheduler.Tasks
                 }
             }
 
-            return $"清單 {listed} 件：已達保留量 {satisfied}、已學會跳過 {skipped}、商店沒有 {notInShop}、點數不夠 {unaffordable}"
+            return $"清單 {listed} 件：已達保留量 {satisfied}、已學會跳過 {skipped}、這次啟動買不到而放棄 {abandoned}、商店沒有 {notInShop}、點數不夠 {unaffordable}"
                    + (unaffordable > 0 ? $"（最便宜的要 {cheapest}）" : "");
         }
     }

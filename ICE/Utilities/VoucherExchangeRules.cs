@@ -81,6 +81,10 @@ public static class VoucherExchangeRules
     public static bool ShouldExchange(bool enabled, int vouchers, int threshold)
         => enabled && vouchers >= Math.Max(threshold, VouchersPerCertificate);
 
+    /// <summary>排程回基地要不要順便換：同 <see cref="ShouldExchange"/>，但這次啟動已收手過就不再自動換（重新開始 ICE 才再試）。</summary>
+    public static bool ShouldRunAuto(bool enabled, int vouchers, int threshold, bool gaveUpThisRun)
+        => !gaveUpThisRun && ShouldExchange(enabled, vouchers, threshold);
+
     /// <summary>下一步把哪一疊併進哪一疊；不滿的少於兩疊就回 null（不用合併）。</summary>
     /// <remarks>目標＝最多的那疊不滿堆，來源＝其餘不滿堆裡最少的：每一步都讓不滿堆數減少或來源見底。</remarks>
     public static (int Src, int Dst)? PlanMerge(IReadOnlyList<int> quantities, int stackMax = VoucherStackMax)
