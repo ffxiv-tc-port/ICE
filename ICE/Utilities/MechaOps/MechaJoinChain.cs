@@ -10,7 +10,7 @@ namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：協助員整串 報名→傳送→等待→加入→開始，使用者裁決）：
 //  - 每次手動開始／停止、設定預設關、Running 不持久化；中選駕駛員就整串停並提示；DisablePlugin（含 ICE.Disable 急停）一律停。
-//  - 只按這個 NPC 的 Talk 翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不點 _ToDoList（加入走 MechaJoinPress）。
+//  - Talk 只在目標是這個 NPC（或沒有目標）時翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不點 _ToDoList（加入走 MechaJoinPress）。
 //  - 對話期間 YesAlready／TextAdvance 被 YesAlreadyManager 暫停；YesAlready 有載入卻鎖不到就不對話。
 //  - 不跨幀保存原生指標：NPC 只存 GameObjectId、每次照 id 重找；視窗每次照名字重找。時機判斷在 MechaJoinDecision。
 
@@ -74,7 +74,7 @@ internal static class MechaJoinChain
     private static ulong npcId;
     private static int interacts;
     private static long lastInteractTick, choseTick, yesTick;
-    private static bool sawWarpClosed, sawBetween, loggedMenu;
+    private static bool sawWarpClosed, sawBetween, loggedMenu, talkTargetMismatchLogged;
     private static long landedServer;
     private static bool joinNoticeSent, castStartedByChain, castNotified;
     private static long joinedTick, leavingSince, participatingSince;
@@ -743,6 +743,16 @@ internal static class MechaJoinChain
         {
             if (AddonPressGuard.IsHeld("Talk", talk, "Click"))
                 return;
+            // 契約「只按這個 NPC 的 Talk」：目標換成別的物件就不翻頁（拖到上限照舊略過本場）。
+            // 沒有目標不擋（離線證明不了遊戲在對話中會不會清目標，擋了會讓正常流程卡住），只記一行。
+            var targetId = Svc.Targets.Target?.GameObjectId ?? 0;
+            if (targetId != npcId && !talkTargetMismatchLogged)
+            {
+                talkTargetMismatchLogged = true;
+                IceLogging.Info($"對話：Talk 視窗開著，目標{(targetId == 0 ? "是空的（照常翻頁）" : "是別的物件（不翻頁）")}", Prefix);
+            }
+            if (targetId != 0 && targetId != npcId)
+                return;
             var cls = MechaJoinNpc.ClassifyTalk(MechaJoinNpc.ReadTalk(talk));
             if (cls == 2 && !sawWarpClosed)
             {
@@ -1216,7 +1226,7 @@ internal static class MechaJoinChain
         npcId = 0;
         interacts = 0;
         lastInteractTick = choseTick = yesTick = 0;
-        sawWarpClosed = sawBetween = loggedMenu = false;
+        sawWarpClosed = sawBetween = loggedMenu = talkTargetMismatchLogged = false;
         landedServer = 0;
         joinNoticeSent = castStartedByChain = castNotified = false;
         joinedTick = participatingSince = 0;
