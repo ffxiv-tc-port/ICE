@@ -271,7 +271,10 @@ public sealed partial class ICE : IDalamudPlugin
 
     public void Dispose()
     {
-        // 🔴 最先做：卸載時一定要把租約還回去，否則 AutoRetainer 要等到租約逾時（5 分鐘）才會恢復。
+        // 整串停止會照排程狀態重新 Sync 租約，所以排在歸還之前；反過來會在歸還後又取得一把沒人還的。
+        GenericHelpers.Safe(() => MechaJoinChain.Stop("ICE 正在卸載"));
+        GenericHelpers.Safe(() => MechaAutoCast.Stop("ICE 正在卸載"));
+        // 🔴 卸載時一定要把租約還回去，否則 AutoRetainer 要等到租約逾時（5 分鐘）才會恢復。
         GenericHelpers.Safe(() => AutoRetainer?.ReleaseNow("ICE 正在卸載"));
         GenericHelpers.Safe(() => Navmesh?.ReleaseToleranceLease("ICE 正在卸載"));
         // 借來的 AutoHook 啟用開關沒有逾時，不還的話使用者得自己去它的設定頁取消勾選。
@@ -281,8 +284,6 @@ public sealed partial class ICE : IDalamudPlugin
         // 🔴 Artisan 可能已經先卸載了 —— ClearAll 內部逐筆攔 IpcNotReadyError。
         GenericHelpers.Safe(() => CosmicSolverOverride.ClearAll("ICE 正在卸載"));
         GenericHelpers.Safe(() => FinalQualityTarget.ClearAll("ICE 正在卸載"));
-        GenericHelpers.Safe(() => MechaJoinChain.Stop("ICE 正在卸載"));
-        GenericHelpers.Safe(() => MechaAutoCast.Stop("ICE 正在卸載"));
         GenericHelpers.Safe(MechaJoinProbe.Disable);
         GenericHelpers.Safe(() => Svc.Framework.Update -= Tick);
         GenericHelpers.Safe(() => Svc.ClientState.TerritoryChanged -= OnTerritoryChange);
