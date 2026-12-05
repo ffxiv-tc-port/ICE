@@ -245,7 +245,13 @@ internal static unsafe class MechaAutoCast
     }
 
     /// <summary>角色不可用（登出、讀取中）時由 ICE.Tick 呼叫。</summary>
-    public static void OnPlayerUnavailable() => Stop(ReasonText(MechaAutoReason.PlayerUnavailable), chat: true);
+    /// <remarks>角色不可用時每幀呼叫：沒在跑（含移動沒武裝）就不組原因文字。</remarks>
+    public static void OnPlayerUnavailable()
+    {
+        if (!Running && !MechaMoveController.SessionArmed)
+            return;
+        Stop(ReasonText(MechaAutoReason.PlayerUnavailable), chat: true);
+    }
 
     // ────────────────────────────────────────────────────────────────────
     //  每幀
