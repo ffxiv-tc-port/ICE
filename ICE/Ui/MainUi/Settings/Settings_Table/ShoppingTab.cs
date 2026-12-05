@@ -208,9 +208,18 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     if (C.CosmoShoppingSortByMarket)
                         MarketPriceCell.Draw(itemId, Task_BuyCosmoItems.ValuePerCredit(itemId));
 
-                    // Kind (you can add logic for this)
+                    // 種類＝兌換視窗的分頁；滑過看是 NPC 選單哪一家。
                     ImGui.TableNextColumn();
-                    ImGui.Text("Material".Loc()); // Replace with actual kind logic
+                    if (shopInfo != null && shopInfo.Category != 0)
+                    {
+                        ImGui.Text(Task_BuyCosmoItems.CategoryName(shopInfo.Category));
+                        if (ImGui.IsItemHovered() && Shop_Cosmocredits.ShopNameById.TryGetValue(shopInfo.ShopId, out var shopName))
+                            ImGui.SetTooltip(shopName);
+                    }
+                    else
+                    {
+                        ImGui.TextDisabled("?");
+                    }
 
                     // Keep Amount
                     ImGui.TableNextColumn();

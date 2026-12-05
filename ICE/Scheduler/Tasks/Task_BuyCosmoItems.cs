@@ -30,15 +30,94 @@ namespace ICE.Scheduler.Tasks
                 if (!TCToolboxMarketIPC.Available)
                     TCToolboxMarketIPC.NotifyFallbackOnce("Credit shopping order".Loc(), "your manual list order".Loc());
             }
-            P.TaskManager.EnqueueMulti
-                (
-                    new(PathToCreditVendor, "Pathing to the credit vendor"),
-                    new(TalkToCreditNPC, "Talking to the credit NPC to start the buying process"),
-                    new(SelectShop, "Selecting the shop entry we want to go to"),
-                    new(BuyItems, "Buying items from the vendor", Utils.TaskConfig),
-                    new(CloseShop, "Closing the shop menu")
-                );
+            P.TaskManager.Enqueue(PathToCreditVendor, "Pathing to the credit vendor");
+
+            // 兩家商店（NPC 選單第 1、2 項）各自要開一次；清單裡沒有該家要買的就不開。
+            // 商店資料讀不到（0 家）時照舊只開一次、由選單比對挑。
+            var shops = PlannedShops();
+            if (shops.Count == 0)
+                shops.Add(0);
+            foreach (var shopId in shops)
+            {
+                P.TaskManager.EnqueueMulti
+                    (
+                        new(() => BeginVisit(shopId), "Deciding whether this shop still has something to buy"),
+                        new(TalkToCreditNPC, "Talking to the credit NPC to start the buying process"),
+                        new(SelectShop, "Selecting the shop entry we want to go to"),
+                        new(BuyItems, "Buying items from the vendor", Utils.TaskConfig),
+                        new(CloseShop, "Closing the shop menu")
+                    );
+            }
         }
+
+        #region 逛哪幾家
+
+        // 這一趟目前要逛的商店（SpecialShop 列號；0＝不指定，照選單比對挑）與「這家已經沒東西要買、整段跳過」。
+        private static uint VisitShopId;
+        private static bool VisitSkipped;
+
+        /// <summary>依採購順序列出這一趟要逛的商店（第一次出現的順序）。</summary>
+        private static List<uint> PlannedShops()
+        {
+            var shops = new List<uint>();
+            PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var credits);
+            foreach (var itemId in EffectiveShoppingOrder(out _))
+            {
+                if (!Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var info) || info.ShopId == 0)
+                    continue;
+                if (!shops.Contains(info.ShopId) && WantsItem(itemId, credits))
+                    shops.Add(info.ShopId);
+            }
+            return shops;
+        }
+
+        /// <summary>這件道具這一趟還要不要買（任一種數量規則成立、買得起、沒被放棄）。</summary>
+        private static bool WantsItem(uint itemId, int credits)
+        {
+            if (!C.CosmoShopping.TryGetValue(itemId, out var item))
+                return false;
+            if (ShouldSkipItem(itemId, item, log: false) || AbandonedThisVisit.Contains(itemId))
+                return false;
+            if (!Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var info) || info.Cost == 0 || credits < info.Cost)
+                return false;
+            if (item.BuyAmount > 0 || item.KeepBuying)
+                return true;
+            PlayerHelper.GetItemCount(itemId, out var have);
+            return item.KeepAmount - have > 0;
+        }
+
+        private static bool? BeginVisit(uint shopId)
+        {
+            VisitShopId = shopId;
+            ResetPurchaseState();
+            ResetStepWait();
+
+            VisitSkipped = false;
+            if (shopId == 0)
+                return true;
+
+            PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var credits);
+            VisitSkipped = !EffectiveShoppingOrder(out _).Any(id =>
+                Shop_Cosmocredits.CosmocreditShop.TryGetValue(id, out var info) && info.ShopId == shopId && WantsItem(id, credits));
+            var name = Shop_Cosmocredits.ShopNameById.TryGetValue(shopId, out var n) ? n : shopId.ToString();
+            IceLogging.Info(VisitSkipped
+                ? $"商店「{name}」({shopId}) 這一趟已經沒有要買（且買得起）的道具，不開。"
+                : $"接下來逛商店「{name}」({shopId})。", Handle);
+            return true;
+        }
+
+        /// <summary>從兌換視窗列出的道具判斷目前開的是哪一家、哪個分頁（看不出來回 0）。</summary>
+        private static (uint ShopId, byte Category) DetectOpenShop(ShopExchangeCurrency.ShopItemInfo[] items)
+        {
+            foreach (var x in items)
+            {
+                if (Shop_Cosmocredits.CosmocreditShop.TryGetValue(x.ItemId, out var info) && info.ShopId != 0)
+                    return (info.ShopId, info.Category);
+            }
+            return (0, 0);
+        }
+
+        #endregion
 
         #region 手動觸發一輪
 
@@ -142,6 +221,10 @@ namespace ICE.Scheduler.Tasks
             DeclinedThisVisit.Clear();
             ReportedPrompts.Clear();
             DeclineAttempts = 0;
+            AbandonedThisVisit.Clear();
+            AbandonedTabs.Clear();
+            SingleOnly.Clear();
+            ResetPurchaseState();
         }
 
         /// <summary>
@@ -311,11 +394,31 @@ namespace ICE.Scheduler.Tasks
 
         private static bool? TalkToCreditNPC()
         {
+            if (VisitSkipped)
+                return true;
+
             // 台服的兌換 NPC 會直接開 ShopExchangeCurrency（上游這一步只認 SelectIconString，在台服永遠回不了 true）。
             if (GenericHelpers.TryGetAddonMaster<ShopExchangeCurrency>("ShopExchangeCurrency", out var directShop) && directShop.IsAddonReady)
             {
+                // 開著的是別家（例：使用者先手動開了另一家）：關掉重開，不在別家裡找這家的東西。
+                var (openShop, _) = DetectOpenShop(directShop.BasicShopItems);
+                if (VisitShopId != 0 && openShop != 0 && openShop != VisitShopId)
+                {
+                    if (EzThrottler.Throttle("ICE: close other credit shop", 1000))
+                    {
+                        IceLogging.Info($"兌換視窗開著的是商店 {openShop}，這一步要的是 {VisitShopId}，先關掉再重開。", Handle);
+                        GenericHandlers.FireCallback("ShopExchangeCurrency", true, -1);
+                    }
+                    if (StepWaitExpired("關掉別家兌換視窗"))
+                    {
+                        SchedulerMain.AbortToStateCheck();
+                        return true;
+                    }
+                    return false;
+                }
+
                 if (EzThrottler.Throttle("ICE: credit shop opened directly", 10000))
-                    IceLogging.Info("兌換視窗已經直接開啟（這個 NPC 沒有商店選單），略過選單步驟。", Handle);
+                    IceLogging.Info("兌換視窗已經開著，略過選單步驟。", Handle);
                 ResetStepWait();
                 return true;
             }
@@ -375,6 +478,9 @@ namespace ICE.Scheduler.Tasks
 
         private static bool? SelectShop()
         {
+            if (VisitSkipped)
+                return true;
+
             // 兌換視窗已經開著就直接往下走（無論是選單選出來的，還是 NPC 直接開的）。
             if (GenericHelpers.TryGetAddonMaster<ShopExchangeCurrency>("ShopExchangeCurrency", out var shopExchange) && shopExchange.IsAddonReady)
             {
@@ -404,7 +510,11 @@ namespace ICE.Scheduler.Tasks
                         }
                         else
                         {
-                            var index = PickCosmoShopEntry(texts);
+                            var index = VisitShopId != 0 && Shop_Cosmocredits.ShopNameById.TryGetValue(VisitShopId, out var visitName)
+                                ? CosmoShopRules.PickMenuEntry(texts, visitName, Shop_Cosmocredits.CosmocreditShopNames)
+                                : -1;
+                            if (index < 0)
+                                index = PickCosmoShopEntry(texts);
                             // 選單一選即關：守衛擋下時這一幀不選，下一輪節流再來（與原本節流擋下同一條路徑）。
                             if (AddonPressGuard.TryBeginPress("宇宙商店：選擇商店選單", "SelectIconString", iconString, AddonPressGuard.BuildPressKey(true, index)))
                             {
@@ -492,6 +602,9 @@ namespace ICE.Scheduler.Tasks
 
         private static bool? CloseShop()
         {
+            if (VisitSkipped)
+                return true;
+
             if (GenericHelpers.TryGetAddonMaster<ShopExchangeCurrency>("ShopExchangeCurrency", out var shopExchange) && shopExchange.IsAddonReady)
             {
                 if (EzThrottler.Throttle("Close Shop"))
@@ -528,18 +641,60 @@ namespace ICE.Scheduler.Tasks
         internal static bool NoRecentSale(uint itemId) =>
             MarketValueMath.NoRecentSale(TCToolboxMarketIPC.Quote(itemId), false, TCToolboxMarketIPC.CurrentSaleWindow);
 
-        private static int BuyAmount = 0;
-        private static uint ItemId = 0;
-        private static int KeepAmount = 0;
+        #region 送出選購、確認結果、放棄
+
+        // 這一趟（Enqueue 清空）：沒反應而放棄的道具、切過去沒反應的分頁（shopId<<8|分類）、帶數量沒反應後改一次 1 個的道具。
+        private static readonly HashSet<uint> AbandonedThisVisit = [];
+        private static readonly HashSet<uint> AbandonedTabs = [];
+        private static readonly HashSet<uint> SingleOnly = [];
+
+        // 目前送出、還沒看到結果的那一次選購；與等待中的切分頁。
+        private static PurchaseWatch? Pending;
+        private static byte TabWanted;
+        private static uint TabShop;
+        private static long TabSentAt;
+
+        /// <summary>切分頁之後等多久還沒換過去就算沒反應。</summary>
+        private const long TabSwitchTimeoutMs = 2500;
+
+        private static void ResetPurchaseState()
+        {
+            Pending = null;
+            TabWanted = 0;
+            TabShop = 0;
+            TabSentAt = 0;
+        }
+
+        private static string ItemName(uint itemId)
+            => Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var info) && !string.IsNullOrEmpty(info.Name) ? info.Name : itemId.ToString();
+
+        /// <summary>這一輪放棄這件：記一行 Information、聊天欄提示一次（同一件這一趟只提示一次）。</summary>
+        private static void Abandon(uint itemId, string why, string diag)
+        {
+            if (!AbandonedThisVisit.Add(itemId))
+                return;
+            IceLogging.Info($"放棄購買道具 {itemId}（{ItemName(itemId)}）這一輪：{why}。{diag}；目前開著的相關視窗：{DescribeOpenAddons()}", Handle);
+            Svc.Chat.Print("[ICE] Credit shopping: skipped ?? this round (??).".Loc(ItemName(itemId), why));
+        }
+
+        private static string DescribeRows(ShopExchangeCurrency shopExchange, ShopExchangeCurrency.ShopItemInfo[] items)
+            => $"整家道具數 {shopExchange.TotalItems}、本分頁 {shopExchange.NumEntries} 列、AtkValue 總數 {shopExchange.AtkValueCount}、" +
+               $"各列（道具@整家序號/單價）：{string.Join(" ", items.Select(x => $"{x.ItemId}@{(x.IndexReadable ? x.AbsoluteIndex.ToString() : "?")}/{x.CostAmount}"))}";
 
         private static bool? BuyItems()
         {
+            if (VisitSkipped)
+                return true;
+
+            var now = Environment.TickCount64;
+
             if (GenericHelpers.TryGetAddonMaster<SelectYesno>("SelectYesno", out var YesNo) && YesNo.IsAddonReady)
             {
+                ResetStepWait();
+                Pending?.NoteDialog(now);
+
                 // 🔴 守衛順序：IsHeld → 讀文字 → MayPress → 按。同一扇確認框按過（確定或拒買）而且還沒觀察到它
-                //    收掉的那幾幀，連文字都不讀、也不消耗節流；被擋＝跳過整個區塊 → 落到方法尾的 return false，
-                //    與節流擋下走的是同一條既有路徑（區塊內沒有 Tasks.Clear／State 轉移，只有 C.Save 與計數器）。
-                //    逐件購買連續彈出的 SelectYesno 若重用同一位址，由守衛的 PreFinalize／PostSetup 解除點處理。
+                //    收掉的那幾幀，連文字都不讀、也不消耗節流；被擋＝跳過整個區塊 → 落到方法尾的 return false。
                 if (!YesnoPressGuard.IsHeld(YesNo) && EzThrottler.Throttle("Buy Item", 500))
                 {
                     // 🔴 上游對**任何** SelectYesno 一律按下確定，所以遊戲的「你已經學會這個了」
@@ -552,24 +707,21 @@ namespace ICE.Scheduler.Tasks
                         if (AddonPressGuard.IsTextCorrupt("SelectYesno", promptText))
                             return false;
 
-                        // 沒比對到的確認框文字也記一次（同一段字只記一次）。
-                        // 這個選項唯一會失效的方式就是「台服實際跳出來的字跟 Addon 表對不上」，
-                        // 而那件事離線證明不了 —— 這一行是事後唯一能定錨它的東西。
+                        // 這個選項唯一會失效的方式就是「台服實際跳出來的字跟 Addon 表對不上」，離線證明不了。
                         if (!learned && !string.IsNullOrWhiteSpace(promptText) && ReportedPrompts.Add(promptText))
                             IceLogging.Info($"購物確認框（不符合「已經學會」的比對基準，照常按下確定）：「{promptText}」", Handle);
 
                         if (learned)
                         {
-                            if (ItemId != 0)
-                                DeclinedThisVisit.Add(ItemId);
+                            var declined = Pending?.ItemId ?? 0;
+                            if (declined != 0)
+                                DeclinedThisVisit.Add(declined);
 
                             DeclineAttempts++;
                             if (DeclineAttempts == 1)
-                                IceLogging.Info($"遊戲提示已經學會過這件道具（「{promptText}」），放棄購買道具 {ItemId}，這一趟採購不再挑它。", Handle);
+                                IceLogging.Info($"遊戲提示已經學會過這件道具（「{promptText}」），放棄購買道具 {declined}，這一趟採購不再挑它。", Handle);
 
-                            // 「否」按鈕點不動時（ClickButtonIfEnabled 對停用的按鈕是空操作）
-                            // 這裡會每 500ms 重來一次。BuyItems 是用 Utils.TaskConfig 排的
-                            // （30 分鐘、逾時不中止），沒有這個上限就是三十分鐘的無聲迴圈。
+                            // 「否」按鈕點不動時這裡會每 500ms 重來一次；BuyItems 逾時不中止，沒有上限就是無聲迴圈。
                             if (DeclineAttempts > 20)
                             {
                                 IceLogging.Info($"連續 {DeclineAttempts} 次都關不掉「已經學會」的確認框，中止這次購物並回到狀態判斷。", Handle);
@@ -577,14 +729,11 @@ namespace ICE.Scheduler.Tasks
                                 return true;
                             }
 
-                            // 🔴 守衛放在最後（有副作用）。上面 IsHeld 已經確認這扇窗沒被擋，這裡照樣走守衛是為了
-                            //    把「拒買」這一次按壓記下來 —— 同一扇窗之後不管哪個呼叫點再按都有依據。
+                            // 🔴 守衛放在最後（有副作用）：把「拒買」這一次按壓記下來。
                             if (YesnoPressGuard.MayPress("宇宙商店：拒買已學會的道具", YesNo))
                             {
                                 YesNo.No();
-                                BuyAmount = 0;
-                                KeepAmount = 0;
-                                ItemId = 0;
+                                Pending = null;
                             }
                             return false;
                         }
@@ -594,57 +743,245 @@ namespace ICE.Scheduler.Tasks
                     {
                         DeclineAttempts = 0;
                         YesNo.Yes();
-                        if (BuyAmount != 0)
-                        {
-                            if (C.CosmoShopping.TryGetValue(ItemId, out var config))
-                            {
-                                config.BuyAmount -= BuyAmount;
-                                if (config.BuyAmount <= 0)
-                                    config.BuyAmount = 0;
-                                C.SaveUrgent();
-                            }
-                            BuyAmount = 0;
-                            KeepAmount = 0;
-                        }
                     }
                 }
+                return false;
             }
-            else if (GenericHelpers.TryGetAddonMaster<ShopExchangeCurrency>("ShopExchangeCurrency", out var shopExchange) && shopExchange.IsAddonReady)
+
+            if (GenericHelpers.TryGetAddonMaster<ShopExchangeCurrencyDialog>("ShopExchangeCurrencyDialog", out var dialog) && dialog.IsAddonReady)
             {
-                var currencyAmount = shopExchange.CurrencyAmount;
+                ResetStepWait();
+                Pending?.NoteDialog(now);
+                // 數量框是我們這一次選購開的才按「交換」；不是的話按「取消」，不替別人買。
+                if (EzThrottler.Throttle("ICE: cosmo shop quantity dialog", 500))
+                {
+                    if (Pending != null)
+                    {
+                        if (AddonPressGuard.TryBeginPress("宇宙商店：數量框交換", "ShopExchangeCurrencyDialog", dialog, $"Exchange|{Pending.ItemId}|{Pending.Amount}"))
+                        {
+                            IceLogging.Info($"數量框出現，按「交換」：道具 {Pending.ItemId} × {Pending.Amount}。", Handle);
+                            dialog.Exchange();
+                        }
+                    }
+                    else if (AddonPressGuard.TryBeginPress("宇宙商店：取消不是我們開的數量框", "ShopExchangeCurrencyDialog", dialog, "Cancel"))
+                    {
+                        IceLogging.Info("數量框出現但這一趟沒有送出中的選購，按「取消」。", Handle);
+                        dialog.Cancel();
+                    }
+                }
+                return false;
+            }
 
-                ReportShopContents(shopExchange, currencyAmount);
+            if (!GenericHelpers.TryGetAddonMaster<ShopExchangeCurrency>("ShopExchangeCurrency", out var shopExchange) || !shopExchange.IsAddonReady)
+            {
+                if (StepWaitExpired("等待兌換視窗"))
+                {
+                    SchedulerMain.AbortToStateCheck();
+                    return true;
+                }
+                return false;
+            }
 
-                // Try BuyAmount first
-                if (TryPurchaseItem(shopExchange, currencyAmount,
-                    (item, itemId) => item.BuyAmount,
-                    (amount) => BuyAmount = amount))
+            ResetStepWait();
+            var currencyAmount = shopExchange.CurrencyAmount;
+            var items = shopExchange.BasicShopItems;
+
+            if (Pending != null)
+            {
+                CheckPending(shopExchange, items, now);
+                return false;
+            }
+
+            var (openShop, openCategory) = DetectOpenShop(items);
+            if (openShop == 0)
+                openShop = VisitShopId;
+
+            if (TabSentAt != 0)
+            {
+                if (openCategory == TabWanted)
+                {
+                    TabSentAt = 0;
+                }
+                else if (now - TabSentAt >= TabSwitchTimeoutMs)
+                {
+                    AbandonedTabs.Add(TabKey(TabShop, TabWanted));
+                    IceLogging.Info($"切到分頁（分類 {TabWanted}）{TabSwitchTimeoutMs / 1000.0:0.#} 秒後畫面仍是分類 {openCategory}，這一輪跳過該分頁的道具。{DescribeRows(shopExchange, items)}", Handle);
+                    Svc.Chat.Print("[ICE] Credit shopping: could not switch to the ?? tab, skipping its items this round.".Loc(CategoryName(TabWanted)));
+                    TabSentAt = 0;
+                }
+                else
+                {
                     return false;
+                }
+            }
 
-                // Then try KeepAmount (accounting for what player already has)
-                if (TryPurchaseItem(shopExchange, currencyAmount,
+            ReportShopContents(shopExchange, currencyAmount, openShop, openCategory);
+
+            var order = EffectiveShoppingOrder(out _);
+            if (TryPurchaseItem(shopExchange, items, order, currencyAmount, openShop, openCategory, now, true,
+                    (item, itemId) => item.BuyAmount))
+                return false;
+
+            if (TryPurchaseItem(shopExchange, items, order, currencyAmount, openShop, openCategory, now, false,
                     (item, itemId) =>
                     {
                         PlayerHelper.GetItemCount(itemId, out int currentCount);
                         return Math.Max(0, item.KeepAmount - currentCount);
-                    },
-                    (amount) => KeepAmount = amount))
-                    return false;
+                    }))
+                return false;
 
-                // Finally try KeepBuying (buy max affordable)
-                if (TryPurchaseItem(shopExchange, currencyAmount,
-                    (item, itemId) => item.KeepBuying ? int.MaxValue : 0,
-                    (amount) => KeepAmount = amount))
-                    return false;
+            if (TryPurchaseItem(shopExchange, items, order, currencyAmount, openShop, openCategory, now, false,
+                    (item, itemId) => item.KeepBuying ? int.MaxValue : 0))
+                return false;
 
-                if (EzThrottler.Throttle("ICE: cosmo shopping list done", 10000))
-                    IceLogging.Info("採購清單裡沒有還需要買（且買得起、且商店有賣）的項目，關閉兌換視窗。", Handle);
+            if (EzThrottler.Throttle("ICE: cosmo shopping list done", 10000))
+                IceLogging.Info($"這家（{openShop}）沒有還需要買（且買得起）的項目，關閉兌換視窗。", Handle);
 
+            return true;
+        }
+
+        private static uint TabKey(uint shopId, byte category) => (shopId << 8) | category;
+
+        internal static string CategoryName(byte category) => category switch
+        {
+            1 => "Weapons".Loc(),
+            2 => "Armor".Loc(),
+            3 => "Accessories".Loc(),
+            4 => "Other".Loc(),
+            _ => "?",
+        };
+
+        /// <summary>送出的選購有沒有結果：買到就扣「指定買」、沒反應就改一次 1 個或放棄。</summary>
+        private static void CheckPending(ShopExchangeCurrency shopExchange, ShopExchangeCurrency.ShopItemInfo[] items, long now)
+        {
+            var pending = Pending!;
+            PlayerHelper.GetItemCount(pending.ItemId, out var have);
+            PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var credits);
+
+            switch (pending.Evaluate(now, have, credits, dialogOpen: false, out var gained))
+            {
+                case PurchaseWatchResult.Bought:
+                    IceLogging.Info($"買到道具 {pending.ItemId}（{ItemName(pending.ItemId)}）× {gained}（送出 {pending.Amount}；持有 {pending.CountBefore}→{have}、點數 {pending.CreditsBefore}→{credits}）。", Handle);
+                    if (pending.FromBuyAmount && C.CosmoShopping.TryGetValue(pending.ItemId, out var config))
+                    {
+                        config.BuyAmount = Math.Max(0, config.BuyAmount - gained);
+                        C.SaveUrgent();
+                    }
+                    Pending = null;
+                    break;
+
+                case PurchaseWatchResult.NoReaction:
+                    var diag = $"送出 (0, {(items.FirstOrDefault(x => x.ItemId == pending.ItemId)?.AbsoluteIndex.ToString() ?? "?")}, {pending.Amount}) 後持有 {pending.CountBefore}→{have}、點數 {pending.CreditsBefore}→{credits}；{DescribeRows(shopExchange, items)}";
+                    Pending = null;
+                    if (pending.Amount > 1 && SingleOnly.Add(pending.ItemId))
+                    {
+                        IceLogging.Info($"道具 {pending.ItemId} 一次買 {pending.Amount} 個沒有反應，改成一次買 1 個再試。{diag}", Handle);
+                        break;
+                    }
+                    Abandon(pending.ItemId, "No response from the shop after ?? seconds".Loc(PurchaseWatch.QuietTimeoutMs / 1000), diag);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 依照傳進來的「這一輪要買幾個」規則掃一遍採購清單，找到就送出購買（或先切分頁）。
+        /// </summary>
+        /// <returns>
+        /// <c>true</c>＝<b>這一輪找到了該買的東西（已送出、已切分頁或節流中），呼叫端不要再試下一種策略</b>；<br/>
+        /// <c>false</c>＝這種策略在這家商店找不到任何該買、買得起的東西。
+        /// </returns>
+        private static bool TryPurchaseItem(
+            ShopExchangeCurrency shopExchange,
+            ShopExchangeCurrency.ShopItemInfo[] items,
+            IReadOnlyList<uint> order,
+            uint currencyAmount,
+            uint openShop,
+            byte openCategory,
+            long now,
+            bool fromBuyAmount,
+            Func<CosmoShoppingList, uint, int> getTargetAmount)
+        {
+            foreach (var itemId in order)
+            {
+                if (!C.CosmoShopping.TryGetValue(itemId, out var item))
+                    continue;
+
+                if (AbandonedThisVisit.Contains(itemId) || ShouldSkipItem(itemId, item, log: true))
+                    continue;
+
+                int targetAmount = getTargetAmount(item, itemId);
+                if (targetAmount <= 0)
+                    continue;
+
+                if (!Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var info) || info.Cost == 0)
+                    continue;
+
+                // 別家的東西留給那一家的逛店步驟。
+                if (openShop != 0 && info.ShopId != 0 && info.ShopId != openShop)
+                    continue;
+
+                if (AbandonedTabs.Contains(TabKey(openShop, info.Category)))
+                    continue;
+
+                int maxAffordable = (int)(currencyAmount / info.Cost);
+                if (maxAffordable <= 0)
+                    continue;
+
+                if (!items.Any(x => x.ItemId == itemId))
+                {
+                    // 不在目前分頁：切到它的分頁；已經在那個分頁卻沒列出來就放棄。
+                    var tab = CosmoShopRules.TabForCategory(info.Category);
+                    if (tab < 0 || info.Category == openCategory)
+                    {
+                        Abandon(itemId, "Not listed in the shop window".Loc(), $"分類 {info.Category}、畫面分類 {openCategory}；{DescribeRows(shopExchange, items)}");
+                        continue;
+                    }
+
+                    if (EzThrottler.Throttle("ICE: cosmo shop switch tab", 1000)
+                        && AddonPressGuard.TryBeginPress("宇宙商店：切分頁", "ShopExchangeCurrency", shopExchange, $"Tab|{tab}", AddonPressGuard.RoutineRePressEscapeFrames))
+                    {
+                        IceLogging.Info($"道具 {itemId} 在分類 {info.Category} 的分頁，畫面是分類 {openCategory}，切到第 {tab} 個分頁。", Handle);
+                        shopExchange.SelectTab(tab);
+                        TabWanted = info.Category;
+                        TabShop = openShop;
+                        TabSentAt = now;
+                    }
+                    return true;
+                }
+
+                var check = CosmoShopRules.CheckRow(ShopExchangeCurrency.ToRows(items), itemId, info.Cost, shopExchange.TotalItems, out var rowIndex);
+                if (check != ShopRowCheck.Ok)
+                {
+                    // 序號對不上就不送：送錯序號＝買到別件或被伺服器拒絕。
+                    Abandon(itemId, "Could not confirm which shop entry it is".Loc(), $"檢查結果 {check}；{DescribeRows(shopExchange, items)}");
+                    continue;
+                }
+
+                var entry = items[rowIndex];
+                int buyAmount = CosmoShopRules.PurchaseAmount(targetAmount, maxAffordable, info.StackSize, info.IsUnique, SingleOnly.Contains(itemId));
+                if (buyAmount <= 0)
+                    continue;
+
+                // 兌換視窗按後不關，屬多次互動窗：逃生口 15 幀。守衛或節流擋下時照舊 return true（這一輪還有東西要買）。
+                if (EzThrottler.Throttle("Selecting Item to Buy")
+                    && AddonPressGuard.TryBeginPress("宇宙商店：選購道具", "ShopExchangeCurrency", shopExchange, $"Select|{itemId}|{buyAmount}|{entry.AbsoluteIndex}", AddonPressGuard.RoutineRePressEscapeFrames))
+                {
+                    PlayerHelper.GetItemCount(itemId, out var have);
+                    PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var credits);
+                    IceLogging.Info(
+                        $"向商店送出購買：道具 {itemId}（{ItemName(itemId)}）× {buyAmount}，送出 (0, {entry.AbsoluteIndex}, {buyAmount})" +
+                        $"（分頁第 {entry.Row} 列、單價 {entry.CostAmount}、持有 {have}、點數 {credits}）。", Handle);
+                    if (entry.Select(buyAmount))
+                        Pending = new PurchaseWatch(itemId, buyAmount, info.Cost, have, credits, now, fromBuyAmount);
+                }
+
+                // ⚠️ 這個 return true 在節流的 if 外面是**刻意的**：節流擋下時回 false 會被誤判成「沒東西要買了」而提早關窗。
                 return true;
             }
-
             return false;
         }
+
+        #endregion
 
         /// <summary>
         /// 兌換視窗打開之後把「外掛實際看到什麼」記一行。
@@ -652,7 +989,7 @@ namespace ICE.Scheduler.Tasks
         /// <remarks>
         /// 沒有它的話「沒有購物」與「商店讀成空的」在 log 上完全分不出來。
         /// </remarks>
-        private static void ReportShopContents(ShopExchangeCurrency shopExchange, uint currencyAmount)
+        private static void ReportShopContents(ShopExchangeCurrency shopExchange, uint currencyAmount, uint openShop, byte openCategory)
         {
             if (!EzThrottler.Throttle("ICE: cosmo shop contents", 10000))
                 return;
@@ -680,79 +1017,13 @@ namespace ICE.Scheduler.Tasks
                     : ValuePerCredit(itemId) is { } vpc ? $"/每點 {vpc:0.##} Gil"
                     : NoRecentSale(itemId) ? $"/{C.MarketRecentSaleDays} 天內沒成交（留手動原位）"
                     : "";
-                wanted.Add($"{itemId}{(inShop ? "" : "(商店沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
+                wanted.Add($"{itemId}{(inShop ? "" : "(畫面沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) || AbandonedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
             }
 
             IceLogging.Info(
-                $"兌換視窗：持有點數 {currencyAmount}、AtkValue 總數 {shopExchange.AtkValueCount}、" +
-                $"回報商品數 {shopExchange.NumEntries}、實際解析到 {items.Length} 件。" +
+                $"兌換視窗：商店 {openShop}、分類 {openCategory}、持有點數 {currencyAmount}、{DescribeRows(shopExchange, items)}。" +
                 $"採購清單（{(byMarket ? "依市價排序" : "手動順序")}）：{(wanted.Count == 0 ? "（空）" : string.Join("；", wanted))}",
                 Handle);
-        }
-
-        /// <summary>
-        /// 依照傳進來的「這一輪要買幾個」規則掃一遍採購清單，找到就送出購買。
-        /// </summary>
-        /// <returns>
-        /// <c>true</c>＝<b>這一輪找到了該買的東西，呼叫端不要再試下一種策略</b>；<br/>
-        /// <c>false</c>＝這種策略在清單裡找不到任何該買、買得起、而且商店有賣的東西。
-        /// </returns>
-        private static bool TryPurchaseItem(
-            ShopExchangeCurrency shopExchange,
-            uint currencyAmount,
-            Func<CosmoShoppingList, uint, int> getTargetAmount,
-            Action<int> setAmount)
-        {
-            foreach (var itemId in EffectiveShoppingOrder(out _))
-            {
-                if (!C.CosmoShopping.TryGetValue(itemId, out var item))
-                    continue;
-
-                if (ShouldSkipItem(itemId, item, log: true))
-                    continue;
-
-                int targetAmount = getTargetAmount(item, itemId);
-                if (targetAmount <= 0)
-                    continue;
-
-                var shopExchangeItem = shopExchange.BasicShopItems.FirstOrDefault(x => x.ItemId == itemId);
-                if (shopExchangeItem == null)
-                    continue;
-
-                // 上游沒有防 0：CostAmount 讀成 0（AtkValue 索引在台服對不上就會這樣）
-                // 會直接變成除以零。回 0 代表「買不起」，比整個佇列被例外清掉安全。
-                if (shopExchangeItem.CostAmount == 0)
-                {
-                    if (EzThrottler.Throttle($"ICE: cosmo shop zero cost {itemId}", 10000))
-                        IceLogging.Info($"商店回報道具 {itemId} 的單價是 0，跳過（多半代表 AtkValue 佈局對不上）。", Handle);
-                    continue;
-                }
-
-                int maxAffordable = (int)(currencyAmount / shopExchangeItem.CostAmount);
-                if (maxAffordable <= 0)
-                    continue;
-
-                int buyAmount = Math.Min(maxAffordable, targetAmount);
-                if (buyAmount > 99) buyAmount = 99;
-
-                // 兌換視窗按後不關（開出 SelectYesno），屬多次互動窗：逃生口 15 幀，只擋「同一件同數量在窗走完前再選一次」。
-                // 守衛擋下時與節流擋下同形（跳過區塊、照舊 return true）。
-                if (EzThrottler.Throttle("Selecting Item to Buy")
-                    && AddonPressGuard.TryBeginPress("宇宙商店：選購道具", "ShopExchangeCurrency", shopExchange, $"Select|{itemId}|{buyAmount}", AddonPressGuard.RoutineRePressEscapeFrames))
-                {
-                    IceLogging.Info($"向商店送出購買：道具 {itemId} × {buyAmount}（單價 {shopExchangeItem.CostAmount}、持有點數 {currencyAmount}）。", Handle);
-                    shopExchangeItem.Select(buyAmount);
-                    setAmount(buyAmount);
-                    ItemId = itemId;
-                }
-
-                // ⚠️ 這個 return true 在節流的 if 外面是**刻意的**，不是漏縮排。
-                //    回傳值的語意見本方法的 <returns>：改成節流擋下時回 false，
-                //    會讓三個共用同一把節流 key 的呼叫端在同一個 tick 全部回 false，
-                //    被誤判成「沒東西要買了」而提早關掉兌換視窗。
-                return true;
-            }
-            return false;
         }
 
         public static bool CanPurchaseAnyItem()

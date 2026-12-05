@@ -27,12 +27,12 @@ public class Shop_Cosmocredits
     public static Dictionary<uint, ItemInfo> CosmocreditShop => cachedShop ??= BuildFromGameData();
 
     /// <summary>
-    /// 「用宇宙點數付款」的 SpecialShop 的名稱集合（台服只有一筆：「宇宙信用點數交易」）。
+    /// 「用宇宙點數付款」的 SpecialShop 的名稱集合。
     /// </summary>
     /// <remarks>
     /// 用途是 <c>Task_BuyCosmoItems.SelectShop</c> 要在 NPC 的商店選單裡挑對的那一項。
-    /// 🔴 兌換 NPC（ENpcBase 1052588／1052600／1052607／1052608）掛了**兩個** SpecialShop：
-    /// <c>1770945</c>「宇宙信用點數交易」（60 筆商品）與 <c>1770977</c>（台服整列空白、零筆商品）。
+    /// 兌換 NPC 掛兩個 SpecialShop（台服 7.3）：<c>1770945</c>「宇宙信用點數交易」（防具／其他分頁）、
+    /// <c>1770977</c>「宇宙信用點數交易（素材・魔晶石・消耗品）」；兩家開的是同一個兌換視窗。
     /// </remarks>
     public static HashSet<string> CosmocreditShopNames
     {
@@ -44,18 +44,34 @@ public class Shop_Cosmocredits
         }
     }
 
+    /// <summary>SpecialShop 列號 → 商店名（NPC 選單上的字）。</summary>
+    public static IReadOnlyDictionary<uint, string> ShopNameById
+    {
+        get
+        {
+            if (cachedShop == null)
+                cachedShop = BuildFromGameData();
+            return cachedShopNameById ?? new Dictionary<uint, string>();
+        }
+    }
+
+    private static Dictionary<uint, string>? cachedShopNameById;
+
     /// <summary>Excel 表在執行期不會變，這個只留給需要重建時用。</summary>
     public static void Invalidate()
     {
         cachedShop = null;
         cachedShopNames = null;
+        cachedShopNameById = null;
     }
 
     private static Dictionary<uint, ItemInfo> BuildFromGameData()
     {
         var result = new Dictionary<uint, ItemInfo>();
         var names = new HashSet<string>();
+        var nameById = new Dictionary<uint, string>();
         cachedShopNames = names;
+        cachedShopNameById = nameById;
 
         var sheet = Svc.Data?.GetExcelSheet<SpecialShop>();
         if (sheet == null)
@@ -83,17 +99,31 @@ public class Shop_Cosmocredits
 
                 var shopName = shop.Name.ExtractText();
                 if (!string.IsNullOrWhiteSpace(shopName))
-                    names.Add(shopName);
-
-                foreach (var receive in entry.ReceiveItems)
                 {
+                    names.Add(shopName);
+                    nameById[shop.RowId] = shopName;
+                }
+
+                for (var r = 0; r < entry.ReceiveItems.Count; r++)
+                {
+                    var receive = entry.ReceiveItems[r];
                     var itemRef = receive.Item;
                     if (itemRef.RowId == 0)
                         continue;
 
                     // 名稱走 Lumina（台服自帶繁中）。取不到就留空，UI 端本來就會自己再查一次。
-                    var name = itemRef.ValueNullable?.Name.ExtractText() ?? string.Empty;
-                    result[itemRef.RowId] = new ItemInfo { Name = name, Cost = cost, ReceiveCount = receive.ReceiveCount };
+                    var item = itemRef.ValueNullable;
+                    var name = item?.Name.ExtractText() ?? string.Empty;
+                    result[itemRef.RowId] = new ItemInfo
+                    {
+                        Name = name,
+                        Cost = cost,
+                        ReceiveCount = receive.ReceiveCount,
+                        ShopId = shop.RowId,
+                        Category = r < entry.Category.Count ? (byte)entry.Category[r].RowId : (byte)0,
+                        StackSize = item?.StackSize ?? 1,
+                        IsUnique = item?.IsUnique ?? true,
+                    };
                 }
             }
         }
@@ -110,5 +140,14 @@ public class Shop_Cosmocredits
 
         /// <summary>一次交換拿到幾個（算每點信用點的市價用）。</summary>
         public uint ReceiveCount { get; set; } = 1;
+
+        /// <summary>賣這件的 SpecialShop 列號（決定開 NPC 選單的哪一項）。</summary>
+        public uint ShopId { get; set; }
+
+        /// <summary>SpecialShopItemCategory：1 武器、2 防具、3 飾品、4 其他（＝兌換視窗的分頁）。</summary>
+        public byte Category { get; set; }
+
+        public uint StackSize { get; set; } = 1;
+        public bool IsUnique { get; set; }
     }
 }
