@@ -149,24 +149,7 @@ namespace ICE.Scheduler.Tasks
                 if (mode != CriticalScanMode.Take && !config.Enabled) { nUnchecked++; continue; }
                 if (mode == CriticalScanMode.DetectOnly && !info.Jobs.Contains(job)) continue;
 
-                uint useJob = 0;
-                var jobRank = 0;
-                if (info.Jobs.Contains(job))
-                    useJob = job;
-                else
-                {
-                    for (var i = 0; i < C.JobPrio.Count && useJob == 0; i++)
-                    {
-                        var j = C.JobPrio[i];
-                        if (!info.Jobs.Contains(j))
-                            continue;
-                        if (!usable.TryGetValue(j, out var ok))
-                            usable[j] = ok = GearsetHandler.HasUsableGearset((Job)j);
-                        if (ok)
-                            (useJob, jobRank) = (j, i + 1);
-                    }
-                    if (useJob == 0) { nNoGear++; continue; }
-                }
+                if (!TryPickJobForMission(info.Jobs, job, usable, out var useJob, out var jobRank)) { nNoGear++; continue; }
                 rows.Add((id, config.Enabled, useJob, jobRank, order));
             }
 

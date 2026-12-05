@@ -183,6 +183,32 @@ namespace ICE.Scheduler.Tasks
             return true;
         }
 
+        /// <summary>
+        /// 這個任務用哪個職業做：目前職業做得了就用它（名次 0）；否則照 JobPrio 找第一個有可直接換過去套裝的（名次＝順位＋1）。
+        /// 都沒有回 false。<paramref name="usable"/> 是這一輪的套裝檢查快取（每個職業只問一次）。
+        /// </summary>
+        private static bool TryPickJobForMission(HashSet<uint> jobs, uint job, Dictionary<uint, bool> usable, out uint useJob, out int jobRank)
+        {
+            useJob = 0;
+            jobRank = 0;
+            if (jobs.Contains(job))
+            {
+                useJob = job;
+                return true;
+            }
+            for (var i = 0; i < C.JobPrio.Count && useJob == 0; i++)
+            {
+                var j = C.JobPrio[i];
+                if (!jobs.Contains(j))
+                    continue;
+                if (!usable.TryGetValue(j, out var ok))
+                    usable[j] = ok = GearsetHandler.HasUsableGearset((Job)j);
+                if (ok)
+                    (useJob, jobRank) = (j, i + 1);
+            }
+            return useJob != 0;
+        }
+
         private static string MissionTypeLabel(ProvisionalTypes type) => type switch
         {
             ProvisionalTypes.Critical => "緊急",
@@ -219,24 +245,7 @@ namespace ICE.Scheduler.Tasks
                 if (MissionSupport.IsUnsupported(id)) { nUnsupported++; continue; }
                 if (IsRefusalSkipped(id)) { nRefused++; continue; }
 
-                uint useJob = 0;
-                var jobRank = 0;
-                if (info.Jobs.Contains(job))
-                    useJob = job;
-                else
-                {
-                    for (var i = 0; i < C.JobPrio.Count && useJob == 0; i++)
-                    {
-                        var j = C.JobPrio[i];
-                        if (!info.Jobs.Contains(j))
-                            continue;
-                        if (!usable.TryGetValue(j, out var ok))
-                            usable[j] = ok = GearsetHandler.HasUsableGearset((Job)j);
-                        if (ok)
-                            (useJob, jobRank) = (j, i + 1);
-                    }
-                    if (useJob == 0) { nNoGear++; continue; }
-                }
+                if (!TryPickJobForMission(info.Jobs, job, usable, out var useJob, out var jobRank)) { nNoGear++; continue; }
                 rows.Add((id, info, config, type, useJob, jobRank, tab == BoardTab.Provisional ? boardOrder : 1000 + boardOrder));
             }
 
