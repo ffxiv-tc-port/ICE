@@ -410,6 +410,7 @@ public sealed partial class ICE : IDalamudPlugin
                     mission.Enabled = true;
                 }
             }
+            C.Save();
         }
         else if (firstArg.ToLower() == "flag")
         {
