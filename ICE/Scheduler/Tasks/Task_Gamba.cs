@@ -107,20 +107,8 @@ namespace ICE.Scheduler.Tasks
             return NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Gamba, out _);
         }
 
-        /// <summary>
-        /// 中止這一串轉盤流程。
-        /// </summary>
-        /// <remarks>
-        /// 🔴 不可以一律寫 <c>State = Start</c>：<c>SchedulerMain.Tick()</c> 只要看到
-        /// <c>State != Idle</c> 就會開始跑整套任務排程——也就是說，使用者只是在設定頁按了
-        /// 「立即執行一次」（此時 State 是 Idle），一旦中途查不到 NPC 就會**整套 ICE 自己跑起來**。
-        /// </remarks>
-        private static void AbortGamba()
-        {
-            P.TaskManager.Tasks.Clear();
-            if (SchedulerMain.State != IceState.Idle)
-                SchedulerMain.State = IceState.Start;
-        }
+        /// <summary>中止這一串轉盤流程（Idle 時維持 Idle，見 <see cref="SchedulerMain.AbortToStateCheck"/>）。</summary>
+        private static void AbortGamba() => SchedulerMain.AbortToStateCheck();
 
         // 區域 → 信用點道具。刻意不讀 WKSManager 的未具名欄位：那個偏移換版就會移動。
         private static readonly Dictionary<uint, uint> CreditItemByTerritory = new()
@@ -555,14 +543,6 @@ namespace ICE.Scheduler.Tasks
             return C.GambaItemWeights.FirstOrDefault(x => x.ItemId == baseId);
         }
 
-        private static unsafe bool HasEnoughCredits()
-        {
-            if (!TryGetCosmoCreditItemId(out var itemId))
-                return false;
-
-            PlayerHelper.GetItemCount(itemId, out var credits);
-            return credits >= 1000;
-        }
         private static bool? CloseTalk()
         {
             if (GenericHelpers.TryGetAddonMaster<Talk>("Talk", out var talk) && talk.IsAddonReady)
@@ -623,13 +603,5 @@ namespace ICE.Scheduler.Tasks
         public static unsafe void SelectWheelRight(WKSLottery gamba)
             => TrySelectWheel(gamba, 65792U, 327936U, // Not Checked/Enabled/Not Selected ; Checked/Enabled/Selected
                               "ICE: gamba wheel select right log", "[Gamba] Selecting Right Wheel");
-
-        public static bool BigBangGamba()
-        {
-            // Big Bang Tickets are earned from doing the fates... and this kind fucks with things? 
-            // Name of the item is "Bing Bang Fortune (Planet Name)
-
-            return false;
-        }
     }
 }
