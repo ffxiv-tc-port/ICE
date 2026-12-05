@@ -1236,6 +1236,12 @@ internal static class MechaJoinChain
 
     private static bool OtherPluginBusy(out string who)
     {
+        // 設定頁手動跑一輪（轉盤、購物、換證書）排程停在 Idle，但會走路、對話：當成別人在動，不同時出發。
+        if (ManualRun.Active)
+        {
+            who = "ICE 手動跑一輪";
+            return true;
+        }
         if (Utils.HasPlugin(LifestreamIPC.Name) && P.Lifestream.IsBusy?.Invoke() == true)
         {
             who = "Lifestream";

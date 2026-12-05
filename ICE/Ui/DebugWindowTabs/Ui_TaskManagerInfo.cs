@@ -85,7 +85,7 @@ namespace ICE.Ui.DebugWindowTabs
             }
             if (ImGui.Button("Buy Items from shop".Loc()))
             {
-                Task_BuyCosmoItems.Enqueue();
+                ManualRun.Start("偵錯視窗：Buy Items from shop", Task_BuyCosmoItems.Enqueue);
             }
         }
 

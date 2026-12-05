@@ -222,7 +222,8 @@ namespace ICE.Ui.SettingTabs
         private static void DrawManualRun()
         {
             var busy = SchedulerMain.State != IceState.Idle || P.TaskManager.NumQueuedTasks > 0;
-            var ready = !busy && Player.Available && Task_Gamba.CanRunManually();
+            var chain = !busy && Utilities.MechaOps.MechaJoinChain.Running;
+            var ready = !busy && !chain && Player.Available && Task_Gamba.CanRunManually();
 
             using (ImRaii.Disabled(!ready))
             {
@@ -234,6 +235,8 @@ namespace ICE.Ui.SettingTabs
 
             if (busy)
                 ImGuiEx.Text(ImGuiColors.DalamudYellow, "ICE is already running something; stop it first.".Loc());
+            else if (chain)
+                ImGuiEx.Text(ImGuiColors.DalamudYellow, ManualRun.ChainRunningText());
             else if (!ready)
                 ImGuiEx.Text(ImGuiColors.DalamudGrey, "Go to a cosmic exploration zone (or open the Cosmowheel) first.".Loc());
         }

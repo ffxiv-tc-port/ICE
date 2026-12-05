@@ -18,12 +18,17 @@ internal static class ManualRun
     {
         if (SchedulerMain.State != IceState.Idle || P.TaskManager.NumQueuedTasks > 0)
             return "ICE is already running something; stop it before buying.".Loc();
+        if (Utilities.MechaOps.MechaJoinChain.Running)
+            return ChainRunningText();
         if (!Player.Available)
             return "Your character is not available right now.".Loc();
         if (!NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Credit, out _))
             return "Go to a cosmic exploration zone first.".Loc();
         return null;
     }
+
+    /// <summary>協助員自動參加（整串）在跑時不給手動跑一輪：兩邊都會走路、對話，互相看不到對方。</summary>
+    internal static string ChainRunningText() => "Ground support auto-join is running; stop it first.".Loc();
 
     /// <param name="what">log 用的名稱。</param>
     /// <param name="enqueueRun">排這一輪的任務（既有流程的 Enqueue）。</param>
