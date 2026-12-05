@@ -91,7 +91,8 @@ namespace ICE.Utilities
             if (!GenericHelpers.TryGetAddonMaster<SelectYesno>("SelectYesno", out var master) || !master.IsAddonReady)
                 return true;
 
-            var promptText = SafePromptText(master);
+            // 釘住的 ECommons 的 SelectYesno.Text 已判 PromptText 為 null（回空字串），可以直接讀。
+            var promptText = master.Text;
 
             // 讀到 U+FFFD ＝ 視窗記憶體正在變動（多半是關閉中），這一幀不碰：不按確定也不按取消，
             // 呼叫端照舊「這一輪沒按到」下一幀再來。
@@ -231,27 +232,6 @@ namespace ICE.Utilities
                 IceLogging.Info($"{DescribeSituation(situation)}：登記的 Addon 列有對不上的（改版後列號可能位移）：{string.Join("、", drift)}", Handle);
 
             return result;
-        }
-
-        /// <summary>
-        /// 安全地讀 <c>SelectYesno</c> 的提示文字。
-        /// </summary>
-        /// <remarks>
-        /// 🔴 ECommons 的 <c>SelectYesno.Text</c> 是 <c>ReadSeString(&amp;Addon-&gt;PromptText-&gt;NodeText)</c>，
-        /// <c>PromptText</c> 為 null 時會從 null 加偏移再去讀 —— 那是 AVE，<c>try/catch</c> 攔不到。
-        /// 這些呼叫點都在每幀／每 500ms 的路徑上，所以自己補判空。
-        /// </remarks>
-        private static unsafe string SafePromptText(SelectYesno master)
-        {
-            var addon = master.Addon;
-            if (addon == null)
-                return string.Empty;
-
-            var prompt = addon->PromptText;
-            if (prompt == null)
-                return string.Empty;
-
-            return GenericHelpers.ReadSeString(&prompt->NodeText).GetText();
         }
 
         private static string StripWhitespace(string s)

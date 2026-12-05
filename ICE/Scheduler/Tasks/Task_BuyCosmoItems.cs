@@ -308,30 +308,9 @@ namespace ICE.Scheduler.Tasks
             return sb.ToString();
         }
 
-        /// <summary>
-        /// 安全地讀 SelectYesno 的提示文字。
-        /// </summary>
-        /// <remarks>
-        /// 🔴 ECommons 的 <c>SelectYesno.Text</c> 是 <c>ReadSeString(&amp;Addon-&gt;PromptText-&gt;NodeText)</c>，
-        /// <c>PromptText</c> 為 null 時會從 null 加偏移再去讀 —— 那是 AVE，<c>try/catch</c> 攔不到。
-        /// 這條路徑每 500ms 會走一次，所以自己補判空。
-        /// </remarks>
-        private static unsafe string SafePromptText(SelectYesno master)
-        {
-            var addon = master.Addon;
-            if (addon == null)
-                return string.Empty;
-
-            var prompt = addon->PromptText;
-            if (prompt == null)
-                return string.Empty;
-
-            return GenericHelpers.ReadSeString(&prompt->NodeText).GetText();
-        }
-
         private static bool IsAlreadyLearnedPrompt(SelectYesno master, out string promptText)
         {
-            promptText = SafePromptText(master);
+            promptText = master.Text;
 
             var markers = AlreadyLearnedMarkers;
             if (markers.Length == 0 || string.IsNullOrWhiteSpace(promptText))
@@ -735,7 +714,7 @@ namespace ICE.Scheduler.Tasks
                     var action = CosmoShopRules.ShopYesno(Pending != null, C.UnexpectedYesno);
                     if (action != ShopYesnoAction.Confirm)
                     {
-                        var foreignText = SafePromptText(YesNo);
+                        var foreignText = YesNo.Text;
                         if (AddonPressGuard.IsTextCorrupt("SelectYesno", foreignText))
                             return false;
                         if (ReportedPrompts.Add("foreign|" + foreignText))
