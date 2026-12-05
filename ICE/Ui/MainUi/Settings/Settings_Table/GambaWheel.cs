@@ -134,6 +134,7 @@ namespace ICE.Ui.SettingTabs
                 C.SaveDebounced();
             }
             ImGuiEx.HelpMarker("Only for items without a market price: a manual weight of 25 counts as 25 times this many Gil.".Loc());
+            MarketPriceCell.DrawRecentSaleDays("ICEGambaRecentSaleDays");
 
             if (!TCToolboxMarketIPC.Available)
                 ImGuiEx.Text(ImGuiColors.DalamudOrange, "Market prices unavailable (??); manual weights are used.".Loc(TCToolboxMarketIPC.UnavailableReason));

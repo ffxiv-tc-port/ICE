@@ -539,6 +539,9 @@ namespace ICE.Config
         /// <summary>市價模式下，沒市價的道具手動權重 1 點折合多少 Gil。</summary>
         public int GambaGilPerWeight { get; set; } = 1000;
 
+        /// <summary>轉盤與點數購物共用：市價要這麼多天內有成交才算（0＝不限制）；不符合的道具當成沒市價。</summary>
+        public int MarketRecentSaleDays { get; set; } = 3;
+
         #endregion
 
         #region Misc

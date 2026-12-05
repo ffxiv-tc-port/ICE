@@ -249,6 +249,7 @@ namespace ICE.Scheduler.Tasks
                     bool extractSpiritbond = C.SelfSpiritbondGather && Task_Spiritbond.IsSpiritbondReadyAny();
                     PlayerHelper.GetItemCount(45690, out var cosmoCreditAmount);
                     bool canBuyItems = C.BuyItems && Task_BuyCosmoItems.CanPurchaseAnyItem() && cosmoCreditAmount >= C.CosmoBuyAtAmount;
+                    ReportShoppingSkipped(canBuyItems, cosmoCreditAmount);
                     bool canGamba = false;
 
                     // 🔴 同上面 StopOnceHitLunarCredits 那段：走 Task_Gamba 的共用版本，而且只在開了 GambaBetweenRuns 時才查。
@@ -300,6 +301,34 @@ namespace ICE.Scheduler.Tasks
                     return true;
                 }
             }
+        }
+
+        private static string? lastShoppingSkipKey;
+
+        /// <summary>點數購物這次不成立的原因（只診斷，不改條件）。</summary>
+        /// <remarks>去重鍵不含目前點數：點數每個任務都在變，含進去就等於每個任務都印。</remarks>
+        private static void ReportShoppingSkipped(bool canBuyItems, int credits)
+        {
+            if (canBuyItems)
+            {
+                lastShoppingSkipKey = null;
+                return;
+            }
+
+            var reasons = new List<string>();
+            if (!C.BuyItems)
+                reasons.Add("點數購物沒有開啟");
+            if (credits < C.CosmoBuyAtAmount)
+                reasons.Add($"宇宙信用點 {credits} ＜ 門檻 {C.CosmoBuyAtAmount}");
+            var detail = C.BuyItems && !Task_BuyCosmoItems.CanPurchaseAnyItem() ? Task_BuyCosmoItems.DescribeNothingToBuy(credits) : null;
+            if (detail != null)
+                reasons.Add($"清單裡沒有還需要買而且買得起的（{detail}）");
+
+            var key = $"{C.BuyItems}|{C.CosmoBuyAtAmount}|{credits < C.CosmoBuyAtAmount}|{detail}";
+            if (key == lastShoppingSkipKey)
+                return;
+            lastShoppingSkipKey = key;
+            IceLogging.Info($"這次不回據點買點數商品：{string.Join("；", reasons)}（持有宇宙信用點 {credits}）", "[Task: Check State]");
         }
 
         // 「本區、目前所選職業的普通任務全部金評就停」（只有停手邏輯，不含 Cosmic Agenda）。

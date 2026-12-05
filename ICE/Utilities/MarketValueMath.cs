@@ -22,7 +22,15 @@ public enum SlotValueSource
     Manual,
 }
 
-public readonly record struct SlotValue(double Value, SlotValueSource Source, bool PricePending);
+/// <param name="NoRecentSale">有價格但最近一筆成交超出 <see cref="SaleWindow"/>，所以沒算市價。</param>
+public readonly record struct SlotValue(double Value, SlotValueSource Source, bool PricePending, bool NoRecentSale = false);
+
+/// <summary>「市價要 <paramref name="MaxDays"/> 天內有成交才算」；<paramref name="MaxDays"/> ≤0＝不限制。</summary>
+/// <param name="NowUnixMs">呼叫端傳入的現在時刻（離線探針用固定值）。</param>
+public readonly record struct SaleWindow(int MaxDays, long NowUnixMs)
+{
+    public static SaleWindow Unlimited => new(0, 0);
+}
 
 /// <param name="ExpectedValue">每轉一次的期望 Gil（各格機率相等的假設下＝各格估值平均）。</param>
 public readonly record struct WheelScore(double ExpectedValue, int Slots, int MarketSlots, int ManualSlots, int PendingSlots);
@@ -31,7 +39,8 @@ public readonly record struct WheelScore(double ExpectedValue, int Slots, int Ma
 /// 轉盤與點數購物「依市價排」的純計算（不碰遊戲與 Dalamud；離線探針直接編譯本檔）。
 /// </summary>
 /// <remarks>
-/// 契約：市價缺（不能交易、沒資料、還在查、TCToolbox 不在）的道具一律退回使用者的手動值，不當成 0 丟掉。
+/// 契約：市價缺（不能交易、沒資料、還在查、TCToolbox 不在、<see cref="SaleWindow"/> 內沒成交）的道具一律退回使用者的手動值，不當成 0 丟掉。
+/// 🔴 轉盤、購物、設定頁、log 都要走同一個 <see cref="SaleWindow"/>，否則畫面與實際行為不一致。
 /// </remarks>
 public static class MarketValueMath
 {
@@ -47,9 +56,27 @@ public static class MarketValueMath
     public const double TaxRate = 0.05;
 
     /// <summary>扣稅淨單價：成交均價與最低掛單都有取低者（賣得掉的價），只有一個用那個；高品質沒行情時退回普通品。</summary>
-    public static double? NetUnitPrice(MarketQuote? quote, bool hq)
+    /// <remarks><paramref name="window"/> 內沒成交回 null（＝沒市價）；要看被擋掉的價格傳 <see cref="SaleWindow.Unlimited"/>。</remarks>
+    public static double? NetUnitPrice(MarketQuote? quote, bool hq, SaleWindow window)
     {
-        if (quote is not { State: StateOk } q) return null;
+        if (quote is not { State: StateOk } q || !HasRecentSale(q, window)) return null;
+        return PriceIgnoringSales(q, hq);
+    }
+
+    /// <summary>有價格、只因 <paramref name="window"/> 內沒成交才不算市價。</summary>
+    public static bool NoRecentSale(MarketQuote? quote, bool hq, SaleWindow window) =>
+        quote is { State: StateOk } q && PriceIgnoringSales(q, hq) != null && !HasRecentSale(q, window);
+
+    /// <remarks>成交時間是整件道具的（TCToolbox 取普通品與高品質較新的那筆），不分品質判。</remarks>
+    public static bool HasRecentSale(MarketQuote quote, SaleWindow window)
+    {
+        if (window.MaxDays <= 0) return true;
+        if (quote.LastSaleAtUnixMs <= 0) return false;
+        return window.NowUnixMs - quote.LastSaleAtUnixMs <= window.MaxDays * 86_400_000L;
+    }
+
+    private static double? PriceIgnoringSales(MarketQuote q, bool hq)
+    {
         var unit = hq ? Lower(q.AverageSaleHq, q.MinListingHq) : null;
         unit ??= Lower(q.AverageSaleNq, q.MinListingNq);
         return unit * (1 - TaxRate);
@@ -67,16 +94,17 @@ public static class MarketValueMath
     /// <param name="hq">轉盤給的是高品質（呼叫端用遊戲的 ID 規則去旗標，這裡不猜）。</param>
     /// <param name="manualWeight">使用者手動權重；null＝沒登記。</param>
     /// <param name="gilPerWeight">手動權重 1 點折合多少 Gil（只用在沒市價的格子）。</param>
-    public static SlotValue ValueSlot(bool hq, uint amount, MarketQuote? quote, int? manualWeight, double gilPerWeight)
+    public static SlotValue ValueSlot(bool hq, uint amount, MarketQuote? quote, int? manualWeight, double gilPerWeight, SaleWindow window)
     {
-        if (NetUnitPrice(quote, hq) is { } unit)
+        if (NetUnitPrice(quote, hq, window) is { } unit)
             return new SlotValue(unit * Math.Max(1u, amount), SlotValueSource.Market, false);
 
         var pending = quote is { State: StatePending };
+        var noRecentSale = NoRecentSale(quote, hq, window);
         if (manualWeight is { } w)
-            return new SlotValue(w * Math.Max(0, gilPerWeight), SlotValueSource.Manual, pending);
+            return new SlotValue(w * Math.Max(0, gilPerWeight), SlotValueSource.Manual, pending, noRecentSale);
 
-        return new SlotValue(0, SlotValueSource.None, pending);
+        return new SlotValue(0, SlotValueSource.None, pending, noRecentSale);
     }
 
     /// <summary>一個轉盤每轉一次的期望 Gil。空轉盤回 0 格。</summary>
@@ -84,7 +112,8 @@ public static class MarketValueMath
     public static WheelScore ScoreWheel(IReadOnlyList<(uint BaseItemId, bool Hq, uint Amount)> items,
                                         Func<uint, MarketQuote?> quoteByBaseId,
                                         Func<uint, int?> manualWeightByBaseId,
-                                        double gilPerWeight)
+                                        double gilPerWeight,
+                                        SaleWindow window)
     {
         if (items.Count == 0) return new WheelScore(0, 0, 0, 0, 0);
 
@@ -92,7 +121,7 @@ public static class MarketValueMath
         int market = 0, manual = 0, pending = 0;
         foreach (var (baseId, hq, amount) in items)
         {
-            var v = ValueSlot(hq, amount, quoteByBaseId(baseId), manualWeightByBaseId(baseId), gilPerWeight);
+            var v = ValueSlot(hq, amount, quoteByBaseId(baseId), manualWeightByBaseId(baseId), gilPerWeight, window);
             total += v.Value;
             if (v.Source == SlotValueSource.Market) market++;
             else if (v.Source == SlotValueSource.Manual) manual++;
@@ -103,10 +132,10 @@ public static class MarketValueMath
     }
 
     /// <summary>每 1 點信用點換到的淨市價；沒市價或成本不明回 null。</summary>
-    public static double? ValuePerCredit(MarketQuote? quote, uint receiveCount, uint cost)
+    public static double? ValuePerCredit(MarketQuote? quote, uint receiveCount, uint cost, SaleWindow window)
     {
         if (cost == 0) return null;
-        return NetUnitPrice(quote, false) * Math.Max(1u, receiveCount) / cost;
+        return NetUnitPrice(quote, false, window) * Math.Max(1u, receiveCount) / cost;
     }
 
     /// <summary>

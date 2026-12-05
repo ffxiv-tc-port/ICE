@@ -288,6 +288,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             if (!sortByMarket)
                 return null;
 
+            MarketPriceCell.DrawRecentSaleDays("ICECosmoRecentSaleDays");
             var order = Task_BuyCosmoItems.EffectiveShoppingOrder(out var byMarket);
             if (!byMarket)
             {

@@ -48,8 +48,17 @@ internal static class MarketPriceCell
                 return;
         }
 
-        var unit = MarketValueMath.NetUnitPrice(p.ToQuote(), false);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var window = TCToolboxMarketIPC.CurrentSaleWindow;
+        var now = window.NowUnixMs;
+        if (MarketValueMath.NoRecentSale(p.ToQuote(), false, window))
+        {
+            Grey("No sale in ?? days, price not counted".Loc(window.MaxDays),
+                 "No sale on your home world in the last ?? days, so this price is not counted and your manual setting is used.".Loc(window.MaxDays)
+                 + "\n\n" + Details(p, now));
+            return;
+        }
+
+        var unit = MarketValueMath.NetUnitPrice(p.ToQuote(), false, window);
         if (unit == null)
         {
             Grey("No price".Loc(), Details(p, now));
@@ -64,6 +73,20 @@ internal static class MarketPriceCell
             text += $" · {age}";
         ImGui.TextUnformatted(text);
         Tooltip(Details(p, now));
+    }
+
+    /// <summary>「幾天內有成交才算市價」設定：轉盤與點數購物共用同一個值，兩個分頁都畫。</summary>
+    public static void DrawRecentSaleDays(string id)
+    {
+        var days = C.MarketRecentSaleDays;
+        ImGui.SetNextItemWidth(UiScale.Px(120f));
+        if (ImGui.SliderInt("Only count prices with a sale within (days)".Loc() + $"###{id}", ref days, 0, 30))
+        {
+            C.MarketRecentSaleDays = Math.Clamp(days, 0, 30);
+            C.SaveDebounced();
+        }
+        ImGuiEx.HelpMarker(("Items with no sale on your home world within this many days count as having no market price: the Cosmowheel uses your manual weight for them, and credit shopping keeps them at their manual position.\n" +
+                            "0 = no limit. This setting is shared by the Cosmowheel and credit shopping.").Loc());
     }
 
     private static string Details(TCToolboxMarketPrice p, long now)

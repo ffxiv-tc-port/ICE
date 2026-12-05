@@ -490,8 +490,12 @@ namespace ICE.Scheduler.Tasks
         /// <summary>每 1 點信用點換到的淨市價；沒市價或不在商店裡回 null。</summary>
         internal static double? ValuePerCredit(uint itemId) =>
             Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var shop)
-                ? MarketValueMath.ValuePerCredit(TCToolboxMarketIPC.Quote(itemId), shop.ReceiveCount, shop.Cost)
+                ? MarketValueMath.ValuePerCredit(TCToolboxMarketIPC.Quote(itemId), shop.ReceiveCount, shop.Cost, TCToolboxMarketIPC.CurrentSaleWindow)
                 : null;
+
+        /// <summary>有價格但在設定天數內沒成交，所以排序時當成沒市價（留在手動原位）。</summary>
+        internal static bool NoRecentSale(uint itemId) =>
+            MarketValueMath.NoRecentSale(TCToolboxMarketIPC.Quote(itemId), false, TCToolboxMarketIPC.CurrentSaleWindow);
 
         private static int BuyAmount = 0;
         private static uint ItemId = 0;
@@ -641,7 +645,10 @@ namespace ICE.Scheduler.Tasks
                     _ => "",
                 };
 
-                var perCredit = byMarket && ValuePerCredit(itemId) is { } vpc ? $"/每點 {vpc:0.##} Gil" : "";
+                var perCredit = !byMarket ? ""
+                    : ValuePerCredit(itemId) is { } vpc ? $"/每點 {vpc:0.##} Gil"
+                    : NoRecentSale(itemId) ? $"/{C.MarketRecentSaleDays} 天內沒成交（留手動原位）"
+                    : "";
                 wanted.Add($"{itemId}{(inShop ? "" : "(商店沒有)")}{perCredit}[持有 {have}/保留 {setting.KeepAmount}/指定買 {setting.BuyAmount}{(setting.KeepBuying ? "/一直買" : "")}{(setting.SkipIfUnlocked ? "/學會就不買" : "")}{unlock}{(DeclinedThisVisit.Contains(itemId) ? "/這趟已放棄" : "")}]");
             }
 
@@ -776,6 +783,47 @@ namespace ICE.Scheduler.Tasks
                 return true;
             }
             return false;
+        }
+
+        /// <summary><see cref="CanPurchaseAnyItem"/> 為 false 時給 log 的分類計數（只讀，不影響判斷）。</summary>
+        /// <remarks>「要買」的判準與 <see cref="CanPurchaseAnyItem"/> 的三種策略相同：指定買量、補到保留量、一直買。</remarks>
+        internal static string DescribeNothingToBuy(int currencyAmount)
+        {
+            int listed = 0, skipped = 0, satisfied = 0, notInShop = 0, unaffordable = 0;
+            uint cheapest = uint.MaxValue;
+            foreach (var itemId in C.CosmoShoppingOrder)
+            {
+                if (!C.CosmoShopping.TryGetValue(itemId, out var item))
+                    continue;
+                listed++;
+                if (ShouldSkipItem(itemId, item, log: false))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                PlayerHelper.GetItemCount(itemId, out int have);
+                if (item.BuyAmount <= 0 && item.KeepAmount - have <= 0 && !item.KeepBuying)
+                {
+                    satisfied++;
+                    continue;
+                }
+
+                if (!Shop_Cosmocredits.CosmocreditShop.TryGetValue(itemId, out var shop) || shop.Cost == 0)
+                {
+                    notInShop++;
+                    continue;
+                }
+
+                if (currencyAmount < shop.Cost)
+                {
+                    unaffordable++;
+                    cheapest = Math.Min(cheapest, shop.Cost);
+                }
+            }
+
+            return $"清單 {listed} 件：已達保留量 {satisfied}、已學會跳過 {skipped}、商店沒有 {notInShop}、點數不夠 {unaffordable}"
+                   + (unaffordable > 0 ? $"（最便宜的要 {cheapest}）" : "");
         }
     }
 }

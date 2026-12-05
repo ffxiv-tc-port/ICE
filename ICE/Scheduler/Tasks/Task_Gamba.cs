@@ -474,12 +474,15 @@ namespace ICE.Scheduler.Tasks
         private static string DescribeMarketSlot(WKSLottery.WheelItems item)
         {
             var (baseId, kind) = Dalamud.Utility.ItemUtil.GetBaseId(item.itemId);
+            var window = TCToolboxMarketIPC.CurrentSaleWindow;
             var v = MarketValueMath.ValueSlot(kind == Dalamud.Utility.ItemKind.Hq, item.itemAmount, TCToolboxMarketIPC.Quote(baseId),
-                                              FindWeight(item.itemId)?.Weight, C.GambaGilPerWeight);
+                                              FindWeight(item.itemId)?.Weight, C.GambaGilPerWeight, window);
             var source = v.Source switch
             {
                 SlotValueSource.Market => "市價",
+                SlotValueSource.Manual when v.NoRecentSale => $"手動（{window.MaxDays} 天內沒成交）",
                 SlotValueSource.Manual => v.PricePending ? "手動（市價還在查）" : "手動（沒市價）",
+                _ when v.NoRecentSale => $"沒權重（{window.MaxDays} 天內沒成交）",
                 _ => "沒市價也沒權重",
             };
             return $"→{v.Value:N0} Gil {source}";
@@ -511,8 +514,9 @@ namespace ICE.Scheduler.Tasks
                 return false;
             }
 
-            var l = MarketValueMath.ScoreWheel(leftItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight);
-            var r = MarketValueMath.ScoreWheel(rightItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight);
+            var window = TCToolboxMarketIPC.CurrentSaleWindow;
+            var l = MarketValueMath.ScoreWheel(leftItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight, window);
+            var r = MarketValueMath.ScoreWheel(rightItems, TCToolboxMarketIPC.Quote, id => FindWeight(id)?.Weight, C.GambaGilPerWeight, window);
 
             var signature = HashCode.Combine(WheelSignature(gamba.LeftWheelItems), WheelSignature(gamba.RightWheelItems));
             var now = Environment.TickCount64;

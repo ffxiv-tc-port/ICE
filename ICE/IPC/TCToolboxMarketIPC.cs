@@ -83,6 +83,10 @@ internal static class TCToolboxMarketIPC
     public static TCToolboxMarketPrice? Raw(uint baseItemId) =>
         linked && prices.TryGetValue(baseItemId, out var p) ? p : null;
 
+    /// <summary>目前設定的「幾天內有成交才算市價」，所有用到市價的地方都從這裡拿。</summary>
+    public static SaleWindow CurrentSaleWindow =>
+        new(C.MarketRecentSaleDays, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
     private static void Refresh()
     {
         var now = Environment.TickCount64;
