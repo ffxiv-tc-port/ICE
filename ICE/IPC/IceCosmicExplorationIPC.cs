@@ -201,6 +201,9 @@ public class IceCosmicExplorationIPC
     /// </remarks>
     [EzIPC] public string StopReason() => SchedulerMain.LastStopReason;
 
+    /// <summary>ICE 被機甲協助員自動參加暫停中（打完會接回）；此時 IsRunning＝false、StopReason＝stop_after_current。不上閘門（讀 bool）。</summary>
+    [EzIPC] public bool PausedByMechaJoin() => Utilities.MechaOps.MechaJoinIcePause.PausedByChain;
+
     [EzIPC] public uint CurrentMission()
         => IpcFrameworkGate.Get(nameof(CurrentMission), CurrentMissionCore, 0u);
 
