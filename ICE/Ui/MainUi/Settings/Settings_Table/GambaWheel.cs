@@ -3,6 +3,7 @@ using Dalamud.Interface.Utility.Raii;
 using ECommons.GameHelpers;
 using ICE.IPC;
 using ICE.Ui;
+using ICE.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,21 +63,17 @@ namespace ICE.Ui.SettingTabs
             ImGui.Separator();
             ImGui.TextUnformatted("Configure the weights for each item in the Gamba. Higher weight = more desirable.".Loc());
             ImGui.Spacing();
+            DrawSortButtons();
             foreach (GambaType type in Enum.GetValues(typeof(GambaType)))
             {
-                var itemsType = C.GambaItemWeights.Where(x => x.Type == type).OrderBy(x => x.ItemId).ToList();
+                var itemsType = SortForDisplay(C.GambaItemWeights.Where(x => x.Type == type).OrderBy(x => x.ItemId).ToList());
                 if (itemsType.Count == 0) continue;
                 if (ImGui.TreeNodeEx("?? (??)".Loc(type.ToString().Loc(), itemsType.Count) + $"##gamba_type_{type}", ImGuiTreeNodeFlags.DefaultOpen))
                 {
                     ImGui.Indent();
                     foreach (var gamba in itemsType)
                     {
-                        var itemName = ExcelItemHelper.GetName(gamba.ItemId);
-                        // 台服的 Item 表對「尚未開放的道具」會保留列但把 Name 留成空字串；
-                        // ExcelItemHelper.GetName 只處理「找不到列」的情況會回 #id，
-                        // 名稱為空時會原樣回傳空字串，UI 上就變成「[47973] 」後面一片空白。
-                        if (string.IsNullOrWhiteSpace(itemName))
-                            itemName = "(not released on this client)".Loc();
+                        var itemName = ReleasedName(gamba.ItemId) ?? "(not released on this client)".Loc();
                         int weight = gamba.Weight;
                         ImGui.SetNextItemWidth(UiScale.Px(120f));
                         if (ImGui.InputInt($"[{gamba.ItemId}] {itemName}##gamba_weight", ref weight))
@@ -97,7 +94,83 @@ namespace ICE.Ui.SettingTabs
             if (ImGui.Button("Reset Weights".Loc() + "###ICEResetGambaWeights"))
             {
                 Task_Gamba.EnsureGambaWeightsInitialized(true);
+                if (sortBy == GambaSort.Weight)
+                    weightsAtSort = SnapshotWeights();
             }
+        }
+
+        // 排序只影響這頁怎麼畫：轉盤用 FindWeight 依 ID 找權重、不看清單順序 ⇒ 不改 C.GambaItemWeights。
+        private enum GambaSort { ItemId, Name, Weight, Market }
+        private static GambaSort sortBy = GambaSort.ItemId;
+        private static bool sortDescending;
+        // 依權重排時用點擊當下的權重：否則一邊改權重、列一邊跳，+／- 按鈕下一下就按到別列。
+        private static Dictionary<uint, int>? weightsAtSort;
+
+        private static void DrawSortButtons()
+        {
+            if (sortBy == GambaSort.Market && !C.GambaUseMarketPrice)
+            {
+                sortBy = GambaSort.ItemId;
+                sortDescending = false;
+            }
+
+            ImGui.TextUnformatted("Sort:".Loc());
+            var common = "Sorts the items inside each type; click again to reverse.\nOnly changes how this list is shown; the Cosmowheel does not use this order.".Loc();
+            SortButton(GambaSort.ItemId, "Item ID".Loc(), common);
+            SortButton(GambaSort.Name, "Name".Loc(), common + "\n" + "Items not released on this client go last.".Loc());
+            SortButton(GambaSort.Weight, "Weight".Loc(), common + "\n" + "Uses the weights at the moment you click, so rows do not move while you edit; click again to re-sort (in the other direction).".Loc());
+            if (C.GambaUseMarketPrice)
+                SortButton(GambaSort.Market, "Market".Loc(), common + "\n" + "Sorted by the price shown on each row. Items without a market price (no data, no recent sale, still being looked up) go last.".Loc());
+        }
+
+        private static void SortButton(GambaSort kind, string label, string tooltip)
+        {
+            ImGui.SameLine();
+            if (sortBy == kind)
+                label += sortDescending ? " ▼" : " ▲";
+            if (ImGui.SmallButton(label + $"###ICEGambaSort{kind}"))
+            {
+                if (sortBy == kind)
+                    sortDescending = !sortDescending;
+                else
+                {
+                    sortBy = kind;
+                    sortDescending = kind is GambaSort.Weight or GambaSort.Market;
+                }
+                weightsAtSort = sortBy == GambaSort.Weight ? SnapshotWeights() : null;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(tooltip);
+        }
+
+        private static Dictionary<uint, int> SnapshotWeights()
+        {
+            var weights = new Dictionary<uint, int>();
+            foreach (var g in C.GambaItemWeights)
+                weights.TryAdd(g.ItemId, g.Weight);
+            return weights;
+        }
+
+        /// <param name="byItemId">已依道具編號由小到大排好的一組（回傳新清單，不改它）。</param>
+        private static List<Config.Gamba> SortForDisplay(List<Config.Gamba> byItemId)
+        {
+            // 市價鍵＝市價格顯示的那個值（扣稅淨單價、套同一個 SaleWindow），畫面順序才和看到的價格一致。
+            var window = TCToolboxMarketIPC.CurrentSaleWindow;
+            Func<Config.Gamba, IComparable?> key = sortBy switch
+            {
+                GambaSort.Name => g => ReleasedName(g.ItemId),
+                GambaSort.Weight => g => weightsAtSort != null && weightsAtSort.TryGetValue(g.ItemId, out var w) ? w : g.Weight,
+                GambaSort.Market => g => MarketValueMath.NetUnitPrice(TCToolboxMarketIPC.Quote(g.ItemId), false, window),
+                _ => g => g.ItemId,
+            };
+            return ShoppingSortMath.SortByKey(byItemId, key, sortDescending);
+        }
+
+        /// <summary>道具名稱；台服 Item 表對尚未開放的道具保留列但名稱留空，這種回 null。</summary>
+        private static string? ReleasedName(uint itemId)
+        {
+            var name = ExcelItemHelper.GetName(itemId);
+            return string.IsNullOrWhiteSpace(name) ? null : name;
         }
 
         /// <summary>權重來源（手動／市價）。市價模式只改「怎麼比兩邊」，手動權重照樣保留、可編輯。</summary>
