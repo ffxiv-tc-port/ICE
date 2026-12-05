@@ -56,6 +56,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
 
             DrawManualRun();
 
+            DrawVoucherExchange();
+
             if (ImGui.Button("Add Items to List".Loc() + "###ICEAddItemsToList"))
             {
                 ImGui.OpenPopup("CosmocreditMateriaPopup");
@@ -312,6 +314,47 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             {
                 ImGuiEx.Text(ImGuiColors.DalamudGrey, blocked);
             }
+        }
+
+        /// <summary>探索計畫票據換證書：自動開關、門檻、立即換一輪（走 ManualRun，期間暫停 YesAlready）。</summary>
+        private static void DrawVoucherExchange()
+        {
+            ImGui.Separator();
+            PlayerHelper.GetItemCount(Task_VoucherExchange.VoucherItemId, out var vouchers);
+            PlayerHelper.GetItemCount(Task_VoucherExchange.CertificateItemId, out var certificates);
+
+            var enabled = C.VoucherExchangeEnabled;
+            if (ImGui.Checkbox("Exchange vouchers for certificates".Loc() + "###ICEVoucherExchange", ref enabled))
+            {
+                C.VoucherExchangeEnabled = enabled;
+                C.SaveUrgent();
+            }
+            ImGuiEx.HelpMarker(("When returning to base, trade Phaenna exploration vouchers for certificates (NPC menu: exploration vouchers).\n" +
+                                "100 vouchers per certificate, at most 9 per trade; trades until fewer than 100 vouchers are left.\n" +
+                                "Split voucher stacks are merged first. Other items in that shop are never bought.").Loc());
+
+            var at = C.VoucherExchangeAtAmount;
+            ImGui.SetNextItemWidth(UiScale.Px(150));
+            if (ImGui.InputInt("Exchange when vouchers reach".Loc() + "###ICEVoucherExchangeAt", ref at, 100))
+            {
+                C.VoucherExchangeAtAmount = Math.Clamp(at, 100, 9999);
+                C.SaveUrgent();
+            }
+
+            ImGui.TextUnformatted("Vouchers: ??  Certificates: ??".Loc(vouchers, certificates));
+
+            var running = ManualRun.Active;
+            var blocked = running ? null : Task_VoucherExchange.ManualRunBlockedReason();
+            using (ImRaii.Disabled(running || blocked != null))
+            {
+                if (ImGui.Button("Exchange one round now".Loc() + "###ICEVoucherExchangeOnce"))
+                    Task_VoucherExchange.EnqueueManualRun();
+            }
+            ImGuiEx.HelpMarker(("Goes to the credit vendor and trades vouchers for certificates once, then stops.\n" +
+                                "The switch and threshold above are ignored. This does NOT start ICE's mission automation.").Loc());
+            if (!running && blocked != null)
+                ImGuiEx.Text(ImGuiColors.DalamudGrey, blocked);
+            ImGui.Separator();
         }
 
         private const int NameColumn = 3;

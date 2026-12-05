@@ -131,7 +131,8 @@ namespace ICE.Scheduler.Tasks
             var notInMecha = MechaOpsMonitor.GetParticipation(out _) == MechaParticipation.NotParticipating;
             var headingToBase = SchedulerMain.State == IceState.HubReturn
                                 || Task_HubActivities.CriticalMissionId != 0 || Task_HubActivities.RepairNpc
-                                || Task_HubActivities.RelicTurnin || Task_HubActivities.CosmoBuy || Task_HubActivities.CanGamba;
+                                || Task_HubActivities.RelicTurnin || Task_HubActivities.CosmoBuy || Task_HubActivities.CanGamba
+                                || Task_HubActivities.VoucherExchange;
             var d = HubShortcutRules.Decide(new Inputs(
                 Player.Position, destination,
                 hubKnown, center, LandingPoint(center), Task_Repair.HubRadius,

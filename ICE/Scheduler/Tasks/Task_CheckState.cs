@@ -250,6 +250,7 @@ namespace ICE.Scheduler.Tasks
                     PlayerHelper.GetItemCount(45690, out var cosmoCreditAmount);
                     bool canBuyItems = C.BuyItems && Task_BuyCosmoItems.CanPurchaseAnyItem() && cosmoCreditAmount >= C.CosmoBuyAtAmount;
                     ReportShoppingSkipped(canBuyItems, cosmoCreditAmount);
+                    bool exchangeVouchers = Task_VoucherExchange.ShouldRunAuto();
                     bool canGamba = false;
 
                     // 🔴 同上面 StopOnceHitLunarCredits 那段：走 Task_Gamba 的共用版本，而且只在開了 GambaBetweenRuns 時才查。
@@ -277,19 +278,21 @@ namespace ICE.Scheduler.Tasks
                         IceLogging.Info("We need to repair! So going to go repair", "[Task: Check State]");
                         SchedulerMain.State = IceState.Repair;
                     }
-                    else if (repairVendor || canTurnin || canBuyItems || canGamba)
+                    else if (repairVendor || canTurnin || canBuyItems || canGamba || exchangeVouchers)
                     {
                         SchedulerMain.State = IceState.HubReturn;
                         Task_HubActivities.RepairNpc = repairVendor;
                         Task_HubActivities.RelicTurnin = canTurnin;
                         Task_HubActivities.CosmoBuy = canBuyItems;
                         Task_HubActivities.CanGamba = canGamba;
+                        Task_HubActivities.VoucherExchange = exchangeVouchers;
                         Task_HubActivities.CriticalMissionId = 0;
                         IceLogging.Info("We have some reason to return back to the base so... we're doing so.\n" +
                                         $"Repairing at NPC: {repairVendor}\n" +
                                         $"Relic Turnin: {canTurnin}\n" +
                                         $"Buying Cosmocredit Items: {canBuyItems}\n" +
-                                        $"Can Gamba: {canGamba}");
+                                        $"Can Gamba: {canGamba}\n" +
+                                        $"Voucher exchange: {exchangeVouchers}");
                     }
                     else
                     {

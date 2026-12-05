@@ -633,6 +633,12 @@ namespace ICE.Config
         /// 要只擋特定幾件請改用逐項的 <see cref="CosmoShoppingList.SkipIfUnlocked"/>。</remarks>
         public bool HeedAlreadyLearnedPrompt { get; set; } = false;
 
+        /// <summary>回基地時用探索計畫票據換證書（NPC 選單「探索計畫票據」）。預設關。</summary>
+        public bool VoucherExchangeEnabled { get; set; } = false;
+
+        /// <summary>票據到這個數量才去換；一換就換到不足 100 為止。</summary>
+        public int VoucherExchangeAtAmount { get; set; } = 900;
+
         #endregion
 
         public Dictionary<uint, MissionSettings> MissionConfig { get; set; } = new();

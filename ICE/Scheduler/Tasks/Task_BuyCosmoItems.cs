@@ -189,7 +189,7 @@ namespace ICE.Scheduler.Tasks
             "Shop", "InclusionShop", "ShopExchangeItem", "ShopExchangeItemDialog",
         ];
 
-        private static unsafe string DescribeOpenAddons()
+        internal static unsafe string DescribeOpenAddons()
         {
             var open = new List<string>();
             foreach (var name in WatchedAddons)
@@ -376,7 +376,7 @@ namespace ICE.Scheduler.Tasks
 
         #endregion
 
-        private static bool? PathToCreditVendor()
+        internal static bool? PathToCreditVendor()
         {
             var zoneId = Player.Territory;
             // MoonNpcs 只有月面兩個 key（1237／1291），而這裡的 key 是 Player.Territory —— 佇列排好之後玩家還是可能

@@ -14,6 +14,7 @@ namespace ICE.Scheduler
         public static bool RelicTurnin = false;
         public static bool CosmoBuy = false;
         public static bool CanGamba = false;
+        public static bool VoucherExchange = false;
         /// <summary>非 0＝這一趟包含「緊急任務結束後返回基地」，值是那個緊急任務的 ID。</summary>
         public static uint CriticalMissionId = 0;
         private static Vector3 craftingSpot = Vector3.Zero;
@@ -29,6 +30,7 @@ namespace ICE.Scheduler
                     RelicTurnin ? "繳交宇宙工具" : null,
                     CosmoBuy ? "宇宙信用點數購物" : null,
                     CanGamba ? "宇宙好運道" : null,
+                    VoucherExchange ? "票據換證書" : null,
                 }.Where(x => x != null));
                 // 人在緊急任務的繳交點，不把那裡記成製作點走回去。旗標在這一步就清掉：
                 // 後面的步驟逾時讓整趟重排時不再重試回基地。
@@ -46,7 +48,7 @@ namespace ICE.Scheduler
             }
 
             // 只為緊急任務回來的那一趟不走 HubCheck：它沒有上限，回不去會卡住。
-            if (critical == 0 || RepairNpc || RelicTurnin || CosmoBuy || CanGamba)
+            if (critical == 0 || RepairNpc || RelicTurnin || CosmoBuy || CanGamba || VoucherExchange)
                 P.TaskManager.Enqueue(Task_Repair.HubCheck, "Checking to see if we're in hub area");
             if (RepairNpc)
             {
@@ -73,6 +75,11 @@ namespace ICE.Scheduler
             {
                 P.TaskManager.Enqueue(() => IceLogging.Info("Starting Cosmo Buy task at the npc", "Task_HubActivities"));
                 Task_BuyCosmoItems.Enqueue();
+            }
+            if (VoucherExchange)
+            {
+                P.TaskManager.Enqueue(() => IceLogging.Info("Starting voucher exchange at the npc", "Task_HubActivities"));
+                Task_VoucherExchange.Enqueue();
             }
             if (CanGamba)
             {
@@ -167,6 +174,7 @@ namespace ICE.Scheduler
             RelicTurnin = false;
             CosmoBuy = false;
             CanGamba = false;
+            VoucherExchange = false;
             CriticalMissionId = 0;
 
             return true;

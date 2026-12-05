@@ -75,6 +75,7 @@ namespace ICE.Scheduler.Tasks
             Task_HubActivities.RelicTurnin = false;
             Task_HubActivities.CosmoBuy = false;
             Task_HubActivities.CanGamba = false;
+            Task_HubActivities.VoucherExchange = false;
             Task_HubActivities.CriticalMissionId = lastCritical;
             SchedulerMain.State = IceState.HubReturn;
             return true;
