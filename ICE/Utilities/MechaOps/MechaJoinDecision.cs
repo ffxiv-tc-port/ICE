@@ -197,7 +197,9 @@ internal readonly record struct MechaExtraResult(bool Continue, MechaExtraReason
 internal static class MechaJoinDecision
 {
     public const int DefaultLateLimitSec = 60;
-    public const int MaxLateLimitSec = 300;
+
+    /// <summary>遲到上限與容許晚到的上限＝事件時限（開始到結束時刻 600 秒）。</summary>
+    public const int MaxLateLimitSec = 600;
 
     /// <summary>駕駛申請窗開始（約開始前 195 秒）才請 ICE 在安全點暫停。</summary>
     public const int PauseLeadSec = 195;

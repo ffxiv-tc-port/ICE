@@ -1039,7 +1039,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.MechaJoinLateLimitSec = MechaJoinDecision.ClampLateLimit(late);
                         C.SaveDebounced();
                     }
-                    JoinHint("The NPC sends ground support until the event ends, but the event can end early (as soon as about 100 seconds after the start). Later than this, the event is skipped.".Loc());
+                    JoinHint(("The NPC sends ground support until the event ends. Its time limit is 600 seconds after the start, but it ends early once its progress is full " +
+                              "(as soon as about 90 seconds after the start). Later than this, the event is skipped.").Loc());
 
                     bool pauseIce = C.MechaJoinPauseIce;
                     if (ImGui.Checkbox("When ICE Is Running: Pause After the Current Mission".Loc() + "###ICEMechaJoinPauseIce", ref pauseIce))
