@@ -22,4 +22,17 @@ internal static class StopReasons
     internal const string Error = "error";
     /// <summary>轉盤（WKSLottery）轉完。</summary>
     internal const string GambaDone = "gamba_done";
+
+    /// <summary>ICE 停止連帶停協助員自動參加／自動施放時，聊天欄照實說明的原因（已在地化）；只有 IPC Disable 才是急停那條路。</summary>
+    internal static string ChainStopText(string stopReason) => stopReason switch
+    {
+        User => "Stopped with ICE's stop button or /ice stop".Loc(),
+        IpcDisable => "Stopped by another plugin or the emergency stop (ICE.Disable)".Loc(),
+        NoMission => "ICE stopped by itself: no mission it can run here".Loc(),
+        LeftZone => "ICE stopped by itself: left the zone, changed to an unsupported job, or the character was unavailable".Loc(),
+        Error => "ICE stopped by itself: it could not continue (see the log)".Loc(),
+        ToolXpFull => "ICE stopped by itself: tool XP is full".Loc(),
+        GoalReached => "ICE stopped by itself: your goal was reached".Loc(),
+        _ => "ICE stopped (??)".Loc(stopReason),
+    };
 }
