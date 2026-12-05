@@ -187,6 +187,7 @@ namespace ICE.Scheduler.Tasks
             "SelectIconString", "SelectString", "Talk", "SelectYesno",
             "ShopExchangeCurrency", "ShopExchangeCurrencyDialog",
             "Shop", "InclusionShop", "ShopExchangeItem", "ShopExchangeItemDialog",
+            "Request", "ContextIconMenu",
         ];
 
         internal static unsafe string DescribeOpenAddons()
