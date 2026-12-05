@@ -428,6 +428,13 @@ internal static class MechaAutoDecision
     public static long VerifyDelayFor(uint actionId)
         => actionId == RectDrillActionId ? RectDrillOwnCastWindowMs : 5000;
 
+    /// <summary>
+    /// 42150 在動畫鎖還沒結束時呼叫 UseAction 會被拒（回 false），鎖一結束就成功；鎖長不固定 ⇒ 讀當下的鎖、不寫死秒數。
+    /// 回 true＝這一輪先不呼叫（不算被拒）。其他技能照舊直接呼叫。
+    /// </summary>
+    public static bool DeferForAnimationLock(uint actionId, float animationLock)
+        => actionId == RectDrillActionId && animationLock > 0f;
+
     /// <summary>消失後等這麼久再下結論：事件結束與繳交的訊號最多晚約 2 秒才到。</summary>
     public const long VanishGraceMs = 4000;
 

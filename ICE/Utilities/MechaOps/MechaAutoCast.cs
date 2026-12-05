@@ -495,6 +495,8 @@ internal static unsafe class MechaAutoCast
     private static void Cast(MechaAutoResult r, MechaAutoInput i, long now)
     {
         var am = ActionManager.Instance();
+        if (MechaAutoDecision.DeferForAnimationLock(r.ActionId, am->AnimationLock))
+            return;
         if (!am->UseAction(ActionType.Action, r.ActionId))
         {
             rejected++;
