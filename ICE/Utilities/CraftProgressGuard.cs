@@ -37,6 +37,9 @@ internal static class CraftProgressGuard
     private static Dictionary<uint, int> _materialsAtRequest = new();
     private static bool _synthesisFailedSinceArm;
 
+    /// <summary>載入以來認到的製作失敗次數（只增不減；給機甲整串判「這一輪有沒有製作失敗」）。</summary>
+    internal static int SynthesisFailureCount { get; private set; }
+
     private static int _consecutive;
     private static DateTime _nextAttemptAt = DateTime.MinValue;
 
@@ -89,6 +92,7 @@ internal static class CraftProgressGuard
         if (!_armed || _synthesisFailedSinceArm)
             return;
         _synthesisFailedSinceArm = true;
+        SynthesisFailureCount++;
 
         // 要使用者回報的診斷：訊號本身的校準錨（哪一則 LogMessage、聊天類型原值）。
         IceLogging.Info(

@@ -91,6 +91,12 @@ internal static class MechaJoinChain
     private static int extraThisEvent, extraTotal, extraEvents, extraLanded;
     private static long extraLateSum;
     private static double extraEstLast;
+    private static string extraEstDetail = "";
+    // 盯上這一場時的製作失敗累計；之後有增加＝「這一輪已有製作失敗」，不再多解、提前量回到固定值。
+    private static int failuresAtTarget;
+    private static int pauseLeadSec = MechaJoinDecision.PauseLeadSec;
+    private static long pauseLeadAt;
+    private static int pauseLeadLogged;
     // 已決定多解、下一個任務還沒出現：同一串安全點（交件後→金星檢查後、手動模式空轉）不重複計數。
     private static bool extraAwaitingMission;
     private static MechaJoinReason worthSkipReason = MechaJoinReason.IceNotIdleInTime;
@@ -157,7 +163,7 @@ internal static class MechaJoinChain
         IceLogging.Info(
             $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
             + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；打完宇宙返回={(C.MechaJoinReturnToBase ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
-            + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
+            + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前至少 {MechaJoinDecision.PauseLeadSec} 秒（開多解時依該任務 P90 往前推，上限 {MechaJoinDecision.MaxPauseLeadSec}）"
             + $"；駕駛申請／中選旗標位移={MechaJoinPress.FlagsCheckText}"
             + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）"
             + $"；等待期多解任務={(C.MechaJoinExtraMission ? $"開（容許晚到 {ExtraLate()} 秒）" : "關")}"
@@ -290,10 +296,11 @@ internal static class MechaJoinChain
         if (!Running || target.Start == 0)
             return false;
         var rel = serverNow - target.Start;
-        var est = extraAwaitingMission ? extraEstLast : MechaJoinDecision.EstimateMissionSec(RecentMissionSecs());
+        var est = extraAwaitingMission ? extraEstLast : EstimateNextMission(out extraEstDetail);
         var prog = Progress();
-        var r = MechaJoinDecision.ApplyEndEstimate(
-            MechaJoinDecision.DecideExtraMission(serverNow, target.Start, LateLimit(), C.MechaJoinExtraMission, ExtraLate(), est), prog.EstEnd);
+        var r = MechaJoinDecision.ApplyCraftFailure(MechaJoinDecision.ApplyEndEstimate(
+            MechaJoinDecision.DecideExtraMission(serverNow, target.Start, LateLimit(), C.MechaJoinExtraMission, ExtraLate(), est), prog.EstEnd),
+            CraftFailedThisRound());
 
         if (extraAwaitingMission)
         {
@@ -321,27 +328,58 @@ internal static class MechaJoinChain
         extraEstLast = est;
         extraAwaitingMission = true;
         IceLogging.Info(
-            $"多解一個任務：估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒（容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒）"
+            $"多解一個任務：估 {est:F0} 秒（{extraEstDetail}）、預計落地相對開始 {r.LandRel:+0;-0;0} 秒（容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒）"
             + $"；本場第 {extraThisEvent} 個；安全點={where}；相對開始 {rel:+0;-0;0} 秒；{ProgressText(prog)}",
             Prefix);
         return true;
     }
 
-    /// <summary>最近幾筆任務計時（不分任務、舊→新）；只取有交件時間的紀錄。</summary>
-    private static List<double> RecentMissionSecs()
+    /// <summary>
+    /// 下一個任務的估時：該任務（進行中的；沒有就最近交件的那個）最近幾筆的 P90，與全部任務最近幾筆的 p75 取大。
+    /// 只取有交件時間的紀錄。
+    /// </summary>
+    private static double EstimateNextMission(out string detail)
     {
-        var recs = new List<(long At, double Sec)>();
-        foreach (var cfg in C.MissionConfig.Values)
+        var recs = new List<(long At, double Sec, uint Id)>();
+        foreach (var (id, cfg) in C.MissionConfig)
         {
             if (cfg?.TurninRecords is not { } list)
                 continue;
             foreach (var t in list)
                 if (t != null && t.At > 0)
-                    recs.Add((t.At, t.Time));
+                    recs.Add((t.At, t.Time, id));
         }
         recs.Sort((a, b) => a.At.CompareTo(b.At));
         var from = Math.Max(0, recs.Count - MechaJoinDecision.ExtraHistoryCount);
-        return recs.Skip(from).Select(x => x.Sec).ToList();
+        var any = MechaJoinDecision.EstimateMissionSec(recs.Skip(from).Select(x => x.Sec).ToList());
+        var mission = CosmicHelper.CurrentLunarMission != 0 ? CosmicHelper.CurrentLunarMission : recs.Count > 0 ? recs[^1].Id : 0u;
+        var same = recs.Where(x => x.Id == mission).Select(x => x.Sec).ToList();
+        var p90 = MechaJoinDecision.EstimateMissionP90Sec(same);
+        detail = $"任務 {mission} 最近 {Math.Min(same.Count, MechaJoinDecision.ExtraHistoryCount)} 筆 P90 {(p90 > 0 ? p90.ToString("F0") : "-")} 秒、全部任務 p75 {(any > 0 ? any.ToString("F0") : "-")} 秒，取大";
+        return MechaJoinDecision.CombineEstimate(p90, any);
+    }
+
+    private static bool CraftFailedThisRound() => CraftProgressGuard.SynthesisFailureCount > failuresAtTarget;
+
+    /// <summary>這一場的 ICE 暫停提前量（每 30 秒重算一次；換值時記一行）。</summary>
+    private static int CurrentPauseLead(long now)
+    {
+        if (pauseLeadAt != 0 && now - pauseLeadAt < 30_000)
+            return pauseLeadSec;
+        pauseLeadAt = now;
+        var failed = CraftFailedThisRound();
+        var detail = "";
+        var est = C.MechaJoinExtraMission && !failed ? EstimateNextMission(out detail) : 0;
+        pauseLeadSec = MechaJoinDecision.PauseLeadFor(C.MechaJoinExtraMission, failed, ExtraLate(), LateLimit(), est);
+        if (pauseLeadSec != pauseLeadLogged)
+        {
+            pauseLeadLogged = pauseLeadSec;
+            IceLogging.Info(
+                $"ICE 暫停提前量＝{pauseLeadSec} 秒（evRow {target.Row}，離開始 {target.Start - serverNow} 秒；"
+                + (!C.MechaJoinExtraMission ? "多解沒開，用固定值" : failed ? "這一輪已有製作失敗，用固定值" : est > 0 ? $"估 {est:F0} 秒：{detail}" : "估不出，用固定值")
+                + "）", Prefix);
+        }
+        return pauseLeadSec;
     }
 
     private static string ExtraReasonLog(MechaExtraResult r, double est) => r.Reason switch
@@ -352,6 +390,7 @@ internal static class MechaJoinChain
         MechaExtraReason.WouldBeLate => $"估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒，超過容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒",
         MechaExtraReason.PastLateLimit => $"估 {est:F0} 秒，解完離遲到上限 {LateLimit()} 秒不到 {MechaJoinDecision.TravelBudgetSec} 秒",
         MechaExtraReason.EventEndsSoon => $"估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒，離事件估計結束不到拿金牌要的 {MechaJoinDecision.GoldNeedSec} 秒",
+        MechaExtraReason.CraftFailed => $"這一輪已有製作失敗（盯上這一場以來 {CraftProgressGuard.SynthesisFailureCount - failuresAtTarget} 次），任務可能遠超過估時 {est:F0} 秒",
         _ => r.Reason.ToString(),
     };
 
@@ -495,8 +534,9 @@ internal static class MechaJoinChain
 
     private static void TickBeforeTeleport(long now)
     {
-        // 申請窗開始之前沒有任何事要做（中選駕駛員已在 TickInner 判過）；省掉每 100 ms 的物件表掃描與 IPC。
-        if (serverNow > 0 && serverNow - target.Start < -MechaJoinDecision.PauseLeadSec)
+        // 提前量之前沒有任何事要做（中選駕駛員已在 TickInner 判過）；省掉每 100 ms 的物件表掃描與 IPC。
+        var lead = CurrentPauseLead(now);
+        if (serverNow > 0 && serverNow - target.Start < -lead)
             return;
         var entry = MechaOpsMonitor.Schedule.FirstOrDefault(e => e.EventStart == target.Start && e.DataRowId == target.Row);
         var flags = MechaOpsMonitor.EventFlagsValid ? MechaOpsMonitor.EventFlags : 0;
@@ -521,6 +561,7 @@ internal static class MechaJoinChain
             AlreadyThere = MechaOpsMonitor.GetParticipation(out _) == MechaParticipation.Participating
                            || MechaJoinProbe.ArrivedEventStart == target.Start,
             OtherPluginBusy = OtherPluginBusy(out _),
+            PauseLeadSec = lead,
         };
         var r = MechaJoinDecision.Decide(input);
 
@@ -1252,6 +1293,11 @@ internal static class MechaJoinChain
         returnWaitLogged = MechaReturnReason.None;
         extraThisEvent = 0;
         extraEstLast = 0;
+        extraEstDetail = "";
+        failuresAtTarget = CraftProgressGuard.SynthesisFailureCount;
+        pauseLeadSec = MechaJoinDecision.PauseLeadSec;
+        pauseLeadAt = 0;
+        pauseLeadLogged = 0;
         extraAwaitingMission = false;
         progressLoggedTick = 0;
     }

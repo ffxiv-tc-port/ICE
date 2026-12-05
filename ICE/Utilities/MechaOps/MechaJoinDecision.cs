@@ -7,7 +7,8 @@ namespace ICE.Utilities.MechaOps;
 //  - 不變式：中選駕駛員（旗標或身分）永遠先於其他判斷 ⇒ 整串停；駕駛結果未出不傳送；ICE 在跑永遠不前往 NPC。
 //  - 傳送窗：TeleportStart 有值且旗標亮且現在已過＝開；事件開始後到結束前都能傳送，去不去只看使用者的遲到上限。
 //  - 手上有任務：整串剛讓 ICE 停下（放棄任務那幾幀任務還沒歸 0）只等；否則是使用者自己在做＝略過。
-//  - 多解任務（DecideExtraMission）只能讓 ICE 比原本晚停、不會更早停；預估落地超過容許晚到就照原本在這個安全點停。
+//  - 多解任務（DecideExtraMission）只能讓 ICE 比原本晚停；預估落地超過容許晚到就照原本在這個安全點停。
+//    例外：開了多解時提前量（PauseLeadFor）依估時往前推，「再接一個就會遲到」的安全點會比改前早停。
 //  - 依事件進度估結束（EstimateEndRel，0＝不知道）：不知道時行為與不估完全相同；只會讓多解更早收手、或略過到場前就會結束的那一場。
 
 /// <summary>整串在「前往 NPC 之前」這一輪該做什麼。</summary>
@@ -71,6 +72,8 @@ internal sealed class MechaJoinInput
     public bool NearNpc { get; init; }
     public bool AlreadyThere { get; init; }
     public bool OtherPluginBusy { get; init; }
+    /// <summary>這一場的 ICE 暫停提前量（<see cref="MechaJoinDecision.PauseLeadFor"/>）；未設定＝固定值。</summary>
+    public int PauseLeadSec { get; init; } = MechaJoinDecision.PauseLeadSec;
 }
 
 internal readonly record struct MechaJoinResult(MechaJoinStep Step, MechaJoinReason Reason);
@@ -209,6 +212,7 @@ internal enum MechaExtraReason
     WouldBeLate = 4,
     PastLateLimit = 5,
     EventEndsSoon = 6,
+    CraftFailed = 7,
 }
 
 /// <summary>多解任務的判斷結果；LandRel＝照預估多解一個後落地相對開始的秒數（NoTime／NoEstimate 時是 0）。</summary>
@@ -281,7 +285,7 @@ internal static class MechaJoinDecision
             return new(MechaJoinStep.Skip, i.IceRunning ? MechaJoinReason.IceNotIdleInTime
                 : i.OtherPluginBusy ? MechaJoinReason.OtherPluginBusy : MechaJoinReason.TooLate);
 
-        if (rel < -PauseLeadSec)
+        if (rel < -Math.Max(i.PauseLeadSec, PauseLeadSec))
             return new(MechaJoinStep.Wait, MechaJoinReason.None);
 
         var regEnd = i.RegistrationEnd > 0 ? i.RegistrationEnd : i.EvStart - TeleportWindowLeadSec;
@@ -364,6 +368,53 @@ internal static class MechaJoinDecision
         xs.Sort();
         return xs[(int)(0.75 * (xs.Count - 1) + 0.5)] + MissionOverheadSec;
     }
+
+    /// <summary>
+    /// 單一任務的估時：該任務最近 <see cref="ExtraHistoryCount"/> 筆計時（舊→新）的第 90 百分位＋開銷；
+    /// 有效筆數少於 <see cref="ExtraMinHistory"/>＝0（不知道）。
+    /// </summary>
+    public static double EstimateMissionP90Sec(IReadOnlyList<double> sameMissionRecentOldestFirst)
+    {
+        var xs = new List<double>(ExtraHistoryCount);
+        for (var k = sameMissionRecentOldestFirst.Count - 1; k >= 0 && xs.Count < ExtraHistoryCount; k--)
+        {
+            var v = sameMissionRecentOldestFirst[k];
+            if (v > 0 && double.IsFinite(v))
+                xs.Add(v);
+        }
+        if (xs.Count < ExtraMinHistory)
+            return 0;
+        xs.Sort();
+        return xs[(int)(0.9 * (xs.Count - 1) + 0.5)] + MissionOverheadSec;
+    }
+
+    /// <summary>多解與提前量用的估時：該任務的 P90 與全部任務的 p75 取大（只會比改前更保守）；兩者都 0＝0。</summary>
+    public static double CombineEstimate(double missionP90Sec, double anyMissionSec)
+    {
+        var a = missionP90Sec > 0 && double.IsFinite(missionP90Sec) ? missionP90Sec : 0;
+        var b = anyMissionSec > 0 && double.IsFinite(anyMissionSec) ? anyMissionSec : 0;
+        return Math.Max(a, b);
+    }
+
+    /// <summary>提前量上限：事件時限 600 秒＋傳送窗前 300 秒，避免估時異常時一大早就停 ICE。</summary>
+    public const int MaxPauseLeadSec = 900;
+
+    /// <summary>
+    /// ICE 暫停提前量：至少 <see cref="PauseLeadSec"/>；開了多解、這一輪沒有製作失敗、估得出時，再往前推到
+    /// 「估時＋路程−容許晚到」，讓「開始前再接一個任務就會遲到」的那個安全點也經過多解判斷。
+    /// </summary>
+    public static int PauseLeadFor(bool extraEnabled, bool craftFailedThisRound, int extraLateSec, int lateLimitSec, double estSec)
+    {
+        if (!extraEnabled || craftFailedThisRound || !(estSec > 0) || !double.IsFinite(estSec))
+            return PauseLeadSec;
+        var allow = Math.Min(ClampExtraLate(extraLateSec), ClampLateLimit(lateLimitSec));
+        var lead = Math.Ceiling(estSec + ExtraTravelSec - allow);
+        return (int)Math.Clamp(lead, PauseLeadSec, MaxPauseLeadSec);
+    }
+
+    /// <summary>這一輪（整串盯上這一場以來）已經有製作失敗：不再多解（失敗會讓任務遠超過估時）。只會把 Continue 改成停。</summary>
+    public static MechaExtraResult ApplyCraftFailure(MechaExtraResult r, bool craftFailedThisRound)
+        => r.Continue && craftFailedThisRound ? new(false, MechaExtraReason.CraftFailed, r.LandRel) : r;
 
     /// <summary>
     /// ICE 已走到安全點、整串也還值得停（<see cref="WorthPausing"/>）時，要不要讓它再解一個任務。
