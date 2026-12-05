@@ -1,11 +1,9 @@
 using System.Collections.Generic;
-using System.Text;
 using Dalamud.Game.Text;
 using Dalamud.Game.Text.SeStringHandling;
 using ICE.Scheduler.Tasks;
 using ICE.Utilities.Cosmic_Helper;
 using Lumina.Excel.Sheets;
-using Lumina.Text.ReadOnly;
 
 namespace ICE.Utilities;
 
@@ -52,7 +50,7 @@ internal static class MissionEndWatcher
             if (watchedKinds == null || !watchedKinds.Contains(kind))
                 return;
 
-            var text = new ReadOnlySeStringSpan(message.Encode()).ExtractText();
+            var text = LogMessagePattern.ChatText(message);
             if (string.IsNullOrEmpty(text))
                 return;
 
@@ -147,7 +145,7 @@ internal static class MissionEndWatcher
         uint[] watched = [.. MissionEndSignals.WatchedMessages, MissionRefusals.RefusedMessage];
         foreach (var id in watched)
             if (sheet.TryGetRow(id, out var row))
-                list.Add((id, (int)row.LogKind.RowId, Literals(row.Text)));
+                list.Add((id, (int)row.LogKind.RowId, LogMessagePattern.Literals(row.Text)));
 
         watchedKinds = list.Select(p => p.Item2).ToHashSet();
 
@@ -158,21 +156,4 @@ internal static class MissionEndWatcher
         return list.ToArray();
     }
 
-    private static List<string> Literals(ReadOnlySeString text)
-    {
-        var literals = new List<string>();
-        var current = new StringBuilder();
-        foreach (var payload in text)
-        {
-            if (payload.Type == ReadOnlySePayloadType.Text)
-            {
-                current.Append(Encoding.UTF8.GetString(payload.Body.Span));
-                continue;
-            }
-            literals.Add(current.ToString());
-            current.Clear();
-        }
-        literals.Add(current.ToString());
-        return literals;
-    }
 }

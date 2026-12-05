@@ -1,10 +1,8 @@
 ﻿using System.Collections.Generic;
-using System.Text;
 using Dalamud.Game.Text;
 using Dalamud.Game.Text.SeStringHandling;
 using ICE.Utilities.Cosmic_Helper;
 using Lumina.Excel.Sheets;
-using Lumina.Text.ReadOnly;
 
 namespace ICE.Utilities;
 
@@ -39,8 +37,7 @@ internal static class CraftFailureWatcher
 
         try
         {
-            // 另一端是 Lumina 的字面片段 ⇒ 這一端也走 Lumina 解析器，連字符等 payload 才攤得一致。
-            var text = new ReadOnlySeStringSpan(message.Encode()).ExtractText();
+            var text = LogMessagePattern.ChatText(message);
             if (string.IsNullOrEmpty(text))
                 return;
 
@@ -69,7 +66,7 @@ internal static class CraftFailureWatcher
         var list = new List<(uint, List<string>)>();
         foreach (var id in FailureLogMessages)
             if (sheet.TryGetRow(id, out var row))
-                list.Add((id, Literals(row.Text)));
+                list.Add((id, LogMessagePattern.Literals(row.Text)));
 
         // 要使用者回報的診斷：樣本少於預期＝那幾則製作失敗認不出來，退回舊行為（算「沒有進展」）。
         IceLogging.Info(
@@ -78,21 +75,4 @@ internal static class CraftFailureWatcher
         return list.ToArray();
     }
 
-    private static List<string> Literals(ReadOnlySeString text)
-    {
-        var literals = new List<string>();
-        var current = new StringBuilder();
-        foreach (var payload in text)
-        {
-            if (payload.Type == ReadOnlySePayloadType.Text)
-            {
-                current.Append(Encoding.UTF8.GetString(payload.Body.Span));
-                continue;
-            }
-            literals.Add(current.ToString());
-            current.Clear();
-        }
-        literals.Add(current.ToString());
-        return literals;
-    }
 }

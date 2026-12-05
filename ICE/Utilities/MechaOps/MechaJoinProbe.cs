@@ -7,9 +7,7 @@ using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using ICE.Utilities.Cosmic_Helper;
 using Lumina.Excel.Sheets;
-using Lumina.Text.ReadOnly;
 using System.Collections.Generic;
-using System.Text;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 
 namespace ICE.Utilities.MechaOps;
@@ -226,7 +224,7 @@ internal static class MechaJoinProbe
             patterns ??= LoadPatterns();
             if (!patterns.Any(p => p.Kind == kind))
                 return;
-            var text = new ReadOnlySeStringSpan(message.Encode()).ExtractText();
+            var text = LogMessagePattern.ChatText(message);
             foreach (var (id, k, literals) in patterns)
             {
                 if (k != kind || !CraftFailureText.Matches(literals, text))
@@ -256,28 +254,11 @@ internal static class MechaJoinProbe
         var list = new List<(uint, int, List<string>)>();
         for (var id = FirstLogRow; id <= LastLogRow; id++)
             if (sheet.TryGetRow(id, out var row))
-                list.Add((id, (int)row.LogKind.RowId, Literals(row.Text)));
+                list.Add((id, (int)row.LogKind.RowId, LogMessagePattern.Literals(row.Text)));
         IceLogging.Info($"探針：系統訊息比對樣本 {list.Count}/{LastLogRow - FirstLogRow + 1} 則", Prefix);
         return list.ToArray();
     }
 
-    private static List<string> Literals(ReadOnlySeString text)
-    {
-        var literals = new List<string>();
-        var current = new StringBuilder();
-        foreach (var payload in text)
-        {
-            if (payload.Type == ReadOnlySePayloadType.Text)
-            {
-                current.Append(Encoding.UTF8.GetString(payload.Body.Span));
-                continue;
-            }
-            literals.Add(current.ToString());
-            current.Clear();
-        }
-        literals.Add(current.ToString());
-        return literals;
-    }
 
     private static long NowServer()
     {
