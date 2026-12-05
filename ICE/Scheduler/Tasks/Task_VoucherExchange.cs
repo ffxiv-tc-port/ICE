@@ -62,12 +62,8 @@ namespace ICE.Scheduler.Tasks
         /// <summary>現在不能手動換一輪的原因（已在地化）；可以就回 null。</summary>
         internal static string? ManualRunBlockedReason()
         {
-            if (SchedulerMain.State != IceState.Idle || P.TaskManager.NumQueuedTasks > 0)
-                return "ICE is already running something; stop it before buying.".Loc();
-            if (!Player.Available)
-                return "Your character is not available right now.".Loc();
-            if (!NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Credit, out _))
-                return "Go to a cosmic exploration zone first.".Loc();
+            if (ManualRun.CommonBlockedReason() is { } common)
+                return common;
             PlayerHelper.GetItemCount(VoucherItemId, out var vouchers);
             if (VoucherExchangeRules.ExchangeAmount(vouchers) == 0)
                 return "You have fewer than 100 vouchers.".Loc();

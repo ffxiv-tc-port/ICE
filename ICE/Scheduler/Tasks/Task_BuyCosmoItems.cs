@@ -124,12 +124,8 @@ namespace ICE.Scheduler.Tasks
         /// <summary>現在不能手動買一輪的原因（已在地化）；可以就回 null。不看 <c>BuyItems</c> 與信用點門檻。</summary>
         internal static string? ManualRunBlockedReason()
         {
-            if (SchedulerMain.State != IceState.Idle || P.TaskManager.NumQueuedTasks > 0)
-                return "ICE is already running something; stop it before buying.".Loc();
-            if (!Player.Available)
-                return "Your character is not available right now.".Loc();
-            if (!NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Credit, out _))
-                return "Go to a cosmic exploration zone first.".Loc();
+            if (ManualRun.CommonBlockedReason() is { } common)
+                return common;
             if (!CanPurchaseAnyItem())
                 return "Nothing on the list needs buying or is affordable with your current credits.".Loc();
             return null;
