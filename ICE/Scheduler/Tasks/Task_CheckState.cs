@@ -247,7 +247,7 @@ namespace ICE.Scheduler.Tasks
                     bool selfRepairCraft = C.SelfRepairCrafter && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.CrafterJobList.Contains(currentJob);
                     bool selfRepairGather = C.SelfRepairGather && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.GatheringJobList.Contains(currentJob);
                     bool extractSpiritbond = C.SelfSpiritbondGather && Task_Spiritbond.IsSpiritbondReadyAny();
-                    PlayerHelper.GetItemCount(45690, out var cosmoCreditAmount);
+                    PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var cosmoCreditAmount);
                     bool canBuyItems = C.BuyItems && Task_BuyCosmoItems.CanPurchaseAnyItem() && cosmoCreditAmount >= C.CosmoBuyAtAmount;
                     ReportShoppingSkipped(canBuyItems, cosmoCreditAmount);
                     bool exchangeVouchers = Task_VoucherExchange.ShouldRunAuto();

@@ -1041,7 +1041,7 @@ namespace ICE.Scheduler.Tasks
         {
             // Get current currency amount (you'll need to determine how to get this without the shop window)
 
-            PlayerHelper.GetItemCount(45690, out var currencyAmount);
+            PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var currencyAmount);
 
             // Try BuyAmount first
             if (CanPurchaseItem(currencyAmount, ignoreAbandoned,
