@@ -193,6 +193,7 @@ namespace ICE.Utilities
                 return cached;
 
             var markers = new List<string>();
+            var drift = new List<string>();
             if (ExpectedAddonRows.TryGetValue(situation, out var rowIds) && rowIds.Length > 0)
             {
                 var sheet = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
@@ -202,10 +203,15 @@ namespace ICE.Utilities
                     {
                         // 🔴 GetRow 查無此列會擲 ArgumentOutOfRangeException。
                         if (!sheet.TryGetRow(rowId, out var row))
+                        {
+                            drift.Add($"{rowId}=查不到");
                             continue;
+                        }
 
                         var marker = ExtractMarker(row.Text);
-                        if (marker.Length > 0 && !markers.Contains(marker))
+                        if (marker.Length == 0)
+                            drift.Add($"{rowId}=取不出基準");
+                        else if (!markers.Contains(marker))
                             markers.Add(marker);
                     }
                 }
@@ -221,6 +227,8 @@ namespace ICE.Utilities
                       "這個情境只會記錄、不會擋下任何確認框。"
                     : $"{DescribeSituation(situation)}：比對基準共 {result.Length} 筆：{string.Join(" / ", result)}",
                 Handle);
+            if (drift.Count > 0)
+                IceLogging.Info($"{DescribeSituation(situation)}：登記的 Addon 列有對不上的（改版後列號可能位移）：{string.Join("、", drift)}", Handle);
 
             return result;
         }

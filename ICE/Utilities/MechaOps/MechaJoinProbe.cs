@@ -29,6 +29,9 @@ internal static class MechaJoinProbe
     private const uint JoinedRow = 10845;
     private const float NpcProbeRange = 10f;
 
+    /// <summary>台服 7.30 LogMessage 10841～10850 的 LogKind（exd-tc 7.30）；改版後列號位移時這裡最先對不上。</summary>
+    private static readonly int[] ExpectedLogKinds = [57, 57, 57, 60, 57, 60, 60, 60, 57, 57];
+
     /// <summary>滑鼠移過／捲動／焦點這類不是「按下」的事件型別，不記。</summary>
     private static readonly HashSet<byte> NoiseEventTypes = [5, 6, 7, 8, 12, 13, 15, 16, 18, 19, 21, 24, 33, 34, 55, 56, 59, 60];
 
@@ -261,10 +264,22 @@ internal static class MechaJoinProbe
     {
         var sheet = Svc.Data.GetExcelSheet<LogMessage>();
         var list = new List<(uint, int, List<string>)>();
+        var drift = new List<string>();
         for (var id = FirstLogRow; id <= LastLogRow; id++)
-            if (sheet.TryGetRow(id, out var row))
-                list.Add((id, (int)row.LogKind.RowId, LogMessagePattern.Literals(row.Text)));
+        {
+            if (!sheet.TryGetRow(id, out var row))
+            {
+                drift.Add($"{id}=查不到");
+                continue;
+            }
+            var kind = (int)row.LogKind.RowId;
+            if (kind != ExpectedLogKinds[id - FirstLogRow])
+                drift.Add($"{id}=LogKind {kind}（預期 {ExpectedLogKinds[id - FirstLogRow]}）");
+            list.Add((id, kind, LogMessagePattern.Literals(row.Text)));
+        }
         IceLogging.Info($"探針：系統訊息比對樣本 {list.Count}/{LastLogRow - FirstLogRow + 1} 則", Prefix);
+        if (drift.Count > 0)
+            IceLogging.Info($"探針：機甲行動系統訊息的列號可能在改版後位移（到達／加入／拒絕判斷會失準）：{string.Join("、", drift)}", Prefix);
         return list.ToArray();
     }
 

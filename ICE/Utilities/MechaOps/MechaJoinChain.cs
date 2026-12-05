@@ -83,6 +83,7 @@ internal static class MechaJoinChain
     private static bool joinableLogged;
     private static MechaPressReason pressFallbackLogged;
     private static uint pressRefusedRow;
+    private static bool cond101Logged;
     private static bool teleportedByChain;
     private static DutyReturnCaster? leaveReturner;
     private static MechaReturnReason returnWaitLogged;
@@ -989,9 +990,19 @@ internal static class MechaJoinChain
 
     /// <summary>遊戲加入函式會拒絕（並在聊天欄報錯）的狀態，加上讀取中：這時不按。</summary>
     private static bool PressBusy()
-        => Svc.Condition[ConditionFlag.Crafting] || Svc.Condition[(ConditionFlag)101]
-           || Svc.Condition[ConditionFlag.OccupiedInQuestEvent] || Svc.Condition[ConditionFlag.OccupiedInEvent]
-           || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
+    {
+        var others = Svc.Condition[ConditionFlag.Crafting]
+                     || Svc.Condition[ConditionFlag.OccupiedInQuestEvent] || Svc.Condition[ConditionFlag.OccupiedInEvent]
+                     || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
+        var cond101 = Svc.Condition[(ConditionFlag)101];
+        // 101（台服 7.30 加入函式自己判的「現在不能執行」）是寫死的索引：只有它亮著擋住時記一次，改版後若每場都這樣就是位移了。
+        if (cond101 && !others && !cond101Logged)
+        {
+            cond101Logged = true;
+            IceLogging.Info($"自動加入：只有 Condition 101 亮著，先不按（相對開始 {serverNow - target.Start} 秒）；改版後若每場都卡在這裡，101 的意思可能變了", Prefix);
+        }
+        return others || cond101;
+    }
 
     private static long SinceLanded() => landedServer > 0 && serverNow > 0 ? serverNow - landedServer : 0;
 
@@ -1235,6 +1246,7 @@ internal static class MechaJoinChain
         joinableLogged = false;
         pressFallbackLogged = MechaPressReason.None;
         pressRefusedRow = 0;
+        cond101Logged = false;
         teleportedByChain = false;
         leaveReturner = null;
         returnWaitLogged = MechaReturnReason.None;
