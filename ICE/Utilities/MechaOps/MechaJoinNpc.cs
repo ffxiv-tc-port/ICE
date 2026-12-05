@@ -29,7 +29,6 @@ internal static unsafe class MechaJoinNpc
     public static string? WarpOpen { get; private set; }
     public static string? WarpClosed { get; private set; }
 
-    public static IReadOnlySet<uint> NpcDataIds => npcDataIds;
     private static HashSet<uint> npcDataIds = [];
     private static bool loaded;
     public static string LoadFailure { get; private set; } = "";

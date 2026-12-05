@@ -73,8 +73,6 @@ internal sealed class VnavMechaLink
         this.logInfo = logInfo;
     }
 
-    internal bool HasLease => lease != Guid.Empty;
-
     /// <summary>這一輪的導航狀態。任何一支擲例外＝<c>Ok=false</c>（其餘欄位不可信）。</summary>
     internal MechaNavState Query()
     {

@@ -422,7 +422,7 @@ namespace ICE.Scheduler.Tasks
         }
 
         /// <summary>接任務之前統計沒算到的時間：採集／釣魚要先前往；採集配置要求的開始 GP 不夠就再加等 GP 的上限。</summary>
-        private static double GapFillExtraSeconds(uint id, CosmicHelper.CosmicInfo info, global::ICE.Config.MissionSettings config, bool sameJob)
+        private static double GapFillExtraSeconds(CosmicHelper.CosmicInfo info, global::ICE.Config.MissionSettings config, bool sameJob)
         {
             var extra = 0.0;
             if (info.Attributes.HasFlag(MissionAttributes.Gather) || info.Attributes.HasFlag(MissionAttributes.Fish))
@@ -438,7 +438,7 @@ namespace ICE.Scheduler.Tasks
         private static Gap.Candidate GapCandidate(uint id, uint job, CosmicHelper.CosmicInfo info, global::ICE.Config.MissionSettings config, bool sameJob)
         {
             var times = (config.TurninRecords ?? []).Select(t => t.Time).ToList();
-            return new(id, job, times, GapFillExtraSeconds(id, info, config, sameJob), info.TimeLimitSeconds, GapFallbackSeconds(info, times));
+            return new(id, job, times, GapFillExtraSeconds(info, config, sameJob), info.TimeLimitSeconds, GapFallbackSeconds(info, times));
         }
 
         private const MissionAttributes WorkKinds = MissionAttributes.Craft | MissionAttributes.Gather | MissionAttributes.Fish;
