@@ -5,8 +5,9 @@ namespace ICE.Utilities.MechaOps;
 // 本檔契約：純函式，不碰 Svc、設定、遊戲結構與 Dalamud 型別；離線探針（tools/dotnet/ice_mecha_join_probe）反射呼叫，改這裡要一起改探針。
 //  - 時間一律是伺服器秒數；0＝取不到，取不到就只等不動。
 //  - 不變式：中選駕駛員（旗標或身分）永遠先於其他判斷 ⇒ 整串停；駕駛結果未出不傳送；ICE 在跑永遠不前往 NPC。
-//  - 傳送窗：TeleportStart 有值且旗標亮且現在已過＝開；事件開始後到遲到上限之內也去（實測 +4～+49 秒仍可傳送）。
+//  - 傳送窗：TeleportStart 有值且旗標亮且現在已過＝開；事件開始後到結束前都能傳送，去不去只看使用者的遲到上限。
 //  - 手上有任務：整串剛讓 ICE 停下（放棄任務那幾幀任務還沒歸 0）只等；否則是使用者自己在做＝略過。
+//  - 多解任務（DecideExtraMission）只能讓 ICE 比原本晚停、不會更早停；預估落地超過容許晚到就照原本在這個安全點停。
 
 /// <summary>整串在「前往 NPC 之前」這一輪該做什麼。</summary>
 internal enum MechaJoinStep
@@ -179,10 +180,24 @@ internal sealed class MechaReturnInput
 
 internal readonly record struct MechaReturnResult(MechaReturnStep Step, MechaReturnReason Reason);
 
+/// <summary>ICE 走到安全點時「再多解一個任務」的判斷原因；Continue 以外都是照原本在這裡停。</summary>
+internal enum MechaExtraReason
+{
+    Continue = 0,
+    SettingOff = 1,
+    NoTime = 2,
+    NoEstimate = 3,
+    WouldBeLate = 4,
+    PastLateLimit = 5,
+}
+
+/// <summary>多解任務的判斷結果；LandRel＝照預估多解一個後落地相對開始的秒數（NoTime／NoEstimate 時是 0）。</summary>
+internal readonly record struct MechaExtraResult(bool Continue, MechaExtraReason Reason, int LandRel);
+
 internal static class MechaJoinDecision
 {
     public const int DefaultLateLimitSec = 60;
-    public const int MaxLateLimitSec = 120;
+    public const int MaxLateLimitSec = 300;
 
     /// <summary>駕駛申請窗開始（約開始前 195 秒）才請 ICE 在安全點暫停。</summary>
     public const int PauseLeadSec = 195;
@@ -271,6 +286,66 @@ internal static class MechaJoinDecision
     /// <summary>ICE 現在才走到安全點時還值得暫停：距遲到上限至少留 <see cref="TravelBudgetSec"/>。</summary>
     public static bool WorthPausing(long now, int evStart, int lateLimitSec)
         => now > 0 && evStart > 0 && now - evStart <= ClampLateLimit(lateLimitSec) - TravelBudgetSec;
+
+    /// <summary>多解任務的容許晚到（秒）預設：最短一場約開始後 104 秒就結束，落地 +30 仍留約 70 秒打到金牌。</summary>
+    public const int DefaultExtraLateSec = 30;
+
+    /// <summary>多解任務估算用：安全點到落地（宇宙返回＋走路＋對話＋傳送，實測 7.5～22 秒）。</summary>
+    public const int ExtraTravelSec = 25;
+
+    /// <summary>傳送窗開後最早的落地時刻（相對開始，實測 -67 秒）。</summary>
+    public const int EarliestLandRel = -67;
+
+    /// <summary>任務計時以外的開銷：接任務＋交件（實測中位 2.6 秒）。</summary>
+    public const int MissionOverheadSec = 5;
+
+    public const int ExtraHistoryCount = 10;
+    public const int ExtraMinHistory = 3;
+
+    public static int ClampExtraLate(int sec) => Math.Clamp(sec, 0, MaxLateLimitSec);
+
+    /// <summary>
+    /// 下一個任務要多久：最近 <see cref="ExtraHistoryCount"/> 筆任務計時（不分任務、舊→新）的第 75 百分位＋開銷。
+    /// 有效筆數少於 <see cref="ExtraMinHistory"/>＝0（不知道＝不多解）。
+    /// </summary>
+    public static double EstimateMissionSec(IReadOnlyList<double> recentOldestFirst)
+    {
+        var xs = new List<double>(ExtraHistoryCount);
+        for (var k = recentOldestFirst.Count - 1; k >= 0 && xs.Count < ExtraHistoryCount; k--)
+        {
+            var v = recentOldestFirst[k];
+            if (v > 0 && double.IsFinite(v))
+                xs.Add(v);
+        }
+        if (xs.Count < ExtraMinHistory)
+            return 0;
+        xs.Sort();
+        return xs[(int)(0.75 * (xs.Count - 1) + 0.5)] + MissionOverheadSec;
+    }
+
+    /// <summary>
+    /// ICE 已走到安全點、整串也還值得停（<see cref="WorthPausing"/>）時，要不要讓它再解一個任務。
+    /// Continue＝預估落地 ≤ 開始＋容許晚到（不超過遲到上限），且解完那一刻仍過得了 <see cref="WorthPausing"/>。
+    /// </summary>
+    public static MechaExtraResult DecideExtraMission(long now, int evStart, int lateLimitSec, bool enabled, int extraLateSec, double estSec)
+    {
+        if (!enabled)
+            return new(false, MechaExtraReason.SettingOff, 0);
+        if (now <= 0 || evStart <= 0)
+            return new(false, MechaExtraReason.NoTime, 0);
+        if (!(estSec > 0) || !double.IsFinite(estSec))
+            return new(false, MechaExtraReason.NoEstimate, 0);
+
+        var late = ClampLateLimit(lateLimitSec);
+        var allow = Math.Min(ClampExtraLate(extraLateSec), late);
+        var finish = now - evStart + estSec;
+        var land = (int)Math.Ceiling(Math.Max(finish + ExtraTravelSec, EarliestLandRel));
+        if (land > allow)
+            return new(false, MechaExtraReason.WouldBeLate, land);
+        if (finish > late - TravelBudgetSec)
+            return new(false, MechaExtraReason.PastLateLimit, land);
+        return new(true, MechaExtraReason.Continue, land);
+    }
 
     /// <summary>
     /// 這一場結束了沒：排程裡已沒有這一場、到了結束時刻，或開始 5 秒後 IsEventActive 不亮（駕駛員提前打完）。

@@ -1039,7 +1039,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.MechaJoinLateLimitSec = MechaJoinDecision.ClampLateLimit(late);
                         C.SaveDebounced();
                     }
-                    JoinHint("The NPC still sent people at +49 seconds in past events; how much later it works is unknown. Later than this, the event is skipped.".Loc());
+                    JoinHint("The NPC sends ground support until the event ends, but the event can end early (as soon as about 100 seconds after the start). Later than this, the event is skipped.".Loc());
 
                     bool pauseIce = C.MechaJoinPauseIce;
                     if (ImGui.Checkbox("When ICE Is Running: Pause After the Current Mission".Loc() + "###ICEMechaJoinPauseIce", ref pauseIce))
@@ -1049,6 +1049,33 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     }
                     JoinHint(("On (default): about 3 minutes before an event ICE finishes the mission it is on and pauses, then auto-join takes you there. " +
                               "If that mission is not done in time, the event is skipped.\nOff: auto-join only goes while ICE is not running; otherwise it skips the event.").Loc());
+
+                    using (ImRaii.Disabled(!C.MechaJoinPauseIce))
+                    {
+                        bool extra = C.MechaJoinExtraMission;
+                        if (ImGui.Checkbox("One More Mission While Waiting".Loc() + "###ICEMechaJoinExtraMission", ref extra))
+                        {
+                            C.MechaJoinExtraMission = extra;
+                            C.Save();
+                        }
+                        JoinHint(("On (default): when ICE finishes a mission before an event, it estimates how long one more mission takes " +
+                                  "(75th percentile of your last 10 mission times, plus about 30 seconds to get there) and keeps going if you would still land " +
+                                  "no later than the allowed lateness below; otherwise it pauses there as before. It never pauses ICE earlier than before.\n" +
+                                  "If that mission runs long it still goes while the event is on and within the late-join limit; " +
+                                  "if the event has already ended, ICE just keeps going. Skipping an event because of this is said in chat.\n" +
+                                  "Off: ICE pauses after the mission it is on, as before.").Loc());
+
+                        int extraLate = C.MechaJoinExtraLateSec;
+                        ImGui.SetNextItemWidth(UiScale.Px(150));
+                        if (ImGui.SliderInt("Allowed Lateness for It (seconds)".Loc() + "###ICEMechaJoinExtraLate", ref extraLate, 0, MechaJoinDecision.MaxLateLimitSec))
+                        {
+                            C.MechaJoinExtraLateSec = MechaJoinDecision.ClampExtraLate(extraLate);
+                            C.SaveDebounced();
+                        }
+                        JoinHint(("How late after the start you may land when ICE does one more mission (capped by the late-join limit). " +
+                                  "Some events end about 100 seconds after the start and ground support needs about 60 seconds of work for gold, " +
+                                  "so the default ?? seconds keeps that margin.").Loc(MechaJoinDecision.DefaultExtraLateSec));
+                    }
 
                     bool resumeIce = C.MechaJoinResumeIce;
                     if (ImGui.Checkbox("Resume ICE After the Event".Loc() + "###ICEMechaJoinResumeIce", ref resumeIce))

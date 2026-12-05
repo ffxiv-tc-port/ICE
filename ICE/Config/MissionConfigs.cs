@@ -334,10 +334,14 @@ namespace ICE.Config
         // 協助員自動參加（整串：回據點→找 NPC 傳送→等開始→加入→開自動施放；Utilities/MechaOps/MechaJoinChain.cs）。
         // 🔴 紅線例外的總開關，預設關；開著也只是讓「開始」鈕出現，載入／進區／登入都不會自己開始。
         public bool MechaHelperAutoJoin { get; set; } = false;
-        // 開始後最晚幾秒還去（0～120）。
+        // 開始後最晚幾秒還去（0～300；事件結束前 NPC 都能傳送）。
         public int MechaJoinLateLimitSec { get; set; } = 60;
         // ICE 在跑時：true＝做完目前任務就暫停去參加；false＝只在 ICE 閒置時參加。
         public bool MechaJoinPauseIce { get; set; } = true;
+        // 暫停前的等待期多解一個任務：預估來得及（落地不晚於開始＋容許晚到）就讓 ICE 再解一個。預設開（使用者要求）；關＝照舊做完目前任務就停。
+        public bool MechaJoinExtraMission { get; set; } = true;
+        // 多解任務的容許晚到（秒，0～300，實際不超過遲到上限）。
+        public int MechaJoinExtraLateSec { get; set; } = global::ICE.Utilities.MechaOps.MechaJoinDecision.DefaultExtraLateSec;
         // 打完自動接回 ICE（只在暫停是整串造成時）。
         public bool MechaJoinResumeIce { get; set; } = true;
         // 打完先用宇宙返回回基地，回到（或放棄）才接回 ICE；只對整串傳送過去的那幾場。預設開（使用者要求）。

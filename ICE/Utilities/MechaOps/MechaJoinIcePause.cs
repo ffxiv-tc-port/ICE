@@ -55,6 +55,9 @@ internal static class MechaJoinIcePause
                 MechaJoinChain.NotePauseTooLate(why);
                 return false;
             }
+            // 要求保留：下一個安全點再判一次。
+            if (MechaJoinChain.TryExtraMission(where))
+                return false;
 
             SchedulerMain.EnterIdle(StopReasons.StopAfterCurrent);
             PausedByChain = true;

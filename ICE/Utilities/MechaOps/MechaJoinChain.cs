@@ -85,6 +85,12 @@ internal static class MechaJoinChain
     private static DutyReturnCaster? leaveReturner;
     private static MechaReturnReason returnWaitLogged;
 
+    private static int extraThisEvent, extraTotal, extraEvents, extraLanded;
+    private static long extraLateSum;
+    private static double extraEstLast;
+    // 已決定多解、下一個任務還沒出現：同一串安全點（交件後→金星檢查後、手動模式空轉）不重複計數。
+    private static bool extraAwaitingMission;
+
     // ────────────────────────────────────────────────────────────────────
     //  給其他模組讀的旗標
     // ────────────────────────────────────────────────────────────────────
@@ -138,6 +144,8 @@ internal static class MechaJoinChain
         zoneAtStart = (ushort)Player.Territory;
         target = default;
         eventsSeen = joins = 0;
+        extraTotal = extraEvents = extraLanded = 0;
+        extraLateSum = 0;
         skipCounts.Clear();
         doneEvents.Clear();
         spoken.Clear();
@@ -149,7 +157,8 @@ internal static class MechaJoinChain
             $"開始：區域={zoneAtStart}；遲到上限={LateLimit()} 秒；ICE 在跑時={(C.MechaJoinPauseIce ? "做完目前任務就暫停" : "只在閒置時參加")}"
             + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；打完宇宙返回={(C.MechaJoinReturnToBase ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
             + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
-            + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）",
+            + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）"
+            + $"；等待期多解任務={(C.MechaJoinExtraMission ? $"開（容許晚到 {ExtraLate()} 秒）" : "關")}",
             Prefix);
         Chat("Ground support auto-join started. It waits for each mecha event, takes you there and joins; press Stop to end.".Loc());
     }
@@ -174,7 +183,8 @@ internal static class MechaJoinChain
 
         IceLogging.Info(
             $"停止：原因={reasonText}；停在 {phase}；看過 {eventsSeen} 場、加入 {joins} 場"
-            + $"；略過={(skipCounts.Count == 0 ? "-" : string.Join(",", skipCounts.Select(kv => $"{kv.Key}:{kv.Value}")))}",
+            + $"；略過={(skipCounts.Count == 0 ? "-" : string.Join(",", skipCounts.Select(kv => $"{kv.Key}:{kv.Value}")))}"
+            + $"；多解任務 {extraTotal} 個（{extraEvents} 場；其中落地 {extraLanded} 場、平均晚到 {(extraLanded > 0 ? (extraLateSum / (double)extraLanded).ToString("F0") : "-")} 秒）",
             Prefix);
         if (chat)
             Svc.Chat.Print("[I.C.E.] " + "Ground support auto-join stopped: ??".Loc(reasonText));
@@ -223,6 +233,90 @@ internal static class MechaJoinChain
             return;
         SkipEvent(MechaJoinReason.IceNotIdleInTime, why);
     }
+
+    /// <summary>
+    /// 安全點呼叫（<see cref="PauseStillWorthIt"/> 已通過）：回 true＝讓 ICE 再解一個任務、這次不停。
+    /// 下一個任務出現前的重複呼叫只重判時間、不重複計數；時間不夠了就收回這一個並停下。
+    /// </summary>
+    public static bool TryExtraMission(string where)
+    {
+        if (!Running || target.Start == 0)
+            return false;
+        var rel = serverNow - target.Start;
+        var est = extraAwaitingMission ? extraEstLast : MechaJoinDecision.EstimateMissionSec(RecentMissionSecs());
+        var r = MechaJoinDecision.DecideExtraMission(serverNow, target.Start, LateLimit(), C.MechaJoinExtraMission, ExtraLate(), est);
+
+        if (extraAwaitingMission)
+        {
+            if (r.Continue)
+                return true;
+            extraAwaitingMission = false;
+            extraThisEvent--;
+            extraTotal--;
+            if (extraThisEvent == 0)
+                extraEvents--;
+            IceLogging.Info($"不再多解（下一個任務還沒開始，{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒", Prefix);
+            return false;
+        }
+
+        if (!r.Continue)
+        {
+            IceLogging.Info($"不再多解（{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒；本場已多解 {extraThisEvent} 個", Prefix);
+            return false;
+        }
+
+        if (extraThisEvent == 0)
+            extraEvents++;
+        extraThisEvent++;
+        extraTotal++;
+        extraEstLast = est;
+        extraAwaitingMission = true;
+        IceLogging.Info(
+            $"多解一個任務：估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒（容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒）"
+            + $"；本場第 {extraThisEvent} 個；安全點={where}；相對開始 {rel:+0;-0;0} 秒",
+            Prefix);
+        return true;
+    }
+
+    /// <summary>最近幾筆任務計時（不分任務、舊→新）；只取有交件時間的紀錄。</summary>
+    private static List<double> RecentMissionSecs()
+    {
+        var recs = new List<(long At, double Sec)>();
+        foreach (var cfg in C.MissionConfig.Values)
+        {
+            if (cfg?.TurninRecords is not { } list)
+                continue;
+            foreach (var t in list)
+                if (t != null && t.At > 0)
+                    recs.Add((t.At, t.Time));
+        }
+        recs.Sort((a, b) => a.At.CompareTo(b.At));
+        var from = Math.Max(0, recs.Count - MechaJoinDecision.ExtraHistoryCount);
+        return recs.Skip(from).Select(x => x.Sec).ToList();
+    }
+
+    private static string ExtraReasonLog(MechaExtraResult r, double est) => r.Reason switch
+    {
+        MechaExtraReason.SettingOff => "設定關",
+        MechaExtraReason.NoTime => "伺服器時間取不到",
+        MechaExtraReason.NoEstimate => $"有交件時間的任務紀錄不到 {MechaJoinDecision.ExtraMinHistory} 筆，估不出長度",
+        MechaExtraReason.WouldBeLate => $"估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒，超過容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒",
+        MechaExtraReason.PastLateLimit => $"估 {est:F0} 秒，解完離遲到上限 {LateLimit()} 秒不到 {MechaJoinDecision.TravelBudgetSec} 秒",
+        _ => r.Reason.ToString(),
+    };
+
+    /// <summary>因多解任務而沒趕上這一場：聊天欄講一次（每場最多一次，跟著略過或本場結束走）。</summary>
+    private static void NoteExtraSkip(string why)
+    {
+        var text = "Skipped this mecha event because of the extra ICE mission (estimated ?? s): ??.".Loc(extraEstLast.ToString("F0"), why);
+        if (SchedulerMain.State != IceState.Idle)
+            text += " " + "ICE keeps doing missions.".Loc();
+        Chat(text);
+    }
+
+    private static bool ExtraCaused(MechaJoinReason r)
+        => extraThisEvent > 0 && Phase < MechaJoinPhase.AtSite
+           && r is MechaJoinReason.IceNotIdleInTime or MechaJoinReason.TooLate or MechaJoinReason.EventOver;
 
     // ────────────────────────────────────────────────────────────────────
     //  每幀
@@ -276,6 +370,8 @@ internal static class MechaJoinChain
         RefreshTarget();
         if (target.Start == 0)
             return;
+        if (extraAwaitingMission && CosmicHelper.CurrentLunarMission != 0)
+            extraAwaitingMission = false;
 
         if (SchedulerMain.State != IceState.Idle && Phase >= MechaJoinPhase.Travel && Phase <= MechaJoinPhase.Joined)
         {
@@ -673,7 +769,15 @@ internal static class MechaJoinChain
         landedServer = serverNow;
         teleportedByChain = true;
         Phase = MechaJoinPhase.AtSite;
-        IceLogging.Info($"抵達：相對開始 {serverNow - target.Start} 秒；按下到落地 {(now - yesTick) / 1000.0:F1} 秒", Prefix);
+        if (extraThisEvent > 0 && serverNow > 0)
+        {
+            extraLanded++;
+            extraLateSum += Math.Max(0, serverNow - target.Start);
+        }
+        IceLogging.Info(
+            $"抵達：相對開始 {serverNow - target.Start} 秒；按下到落地 {(now - yesTick) / 1000.0:F1} 秒"
+            + (extraThisEvent > 0 ? $"；本場多解 {extraThisEvent} 個任務" : ""),
+            Prefix);
     }
 
     private static void TickAtSite(long now)
@@ -833,6 +937,16 @@ internal static class MechaJoinChain
     private static void OnEventOver()
     {
         IceLogging.Info($"本場結束：evRow={target.Row}；階段 {Phase}；{(Phase == MechaJoinPhase.Joined ? "有加入" : "沒加入")}", Prefix);
+        if (ExtraCaused(MechaJoinReason.EventOver))
+        {
+            LastSkip = MechaJoinReason.EventOver;
+            skipCounts[MechaJoinReason.EventOver] = skipCounts.GetValueOrDefault(MechaJoinReason.EventOver) + 1;
+            IceLogging.Info(
+                $"略過本場：EventOver；因多解任務（本場 {extraThisEvent} 個、估 {extraEstLast:F0} 秒）事件先結束；相對開始 {serverNow - target.Start} 秒"
+                + $"；ICE {(SchedulerMain.State != IceState.Idle ? "還在解任務、照常繼續" : "停著，等一下照設定接回")}",
+                Prefix);
+            NoteExtraSkip(ReasonText(MechaJoinReason.EventOver));
+        }
         doneEvents.Add(Key(target.Start, target.Row));
         MechaJoinIcePause.Withdraw("本場結束", forgetPause: false);
         StopOwnNav("本場結束");
@@ -1004,8 +1118,15 @@ internal static class MechaJoinChain
     {
         LastSkip = reason;
         skipCounts[reason] = skipCounts.GetValueOrDefault(reason) + 1;
-        IceLogging.Info($"略過本場：{reason}{(detail.Length > 0 ? "（" + detail + "）" : "")}；evRow={target.Row}；相對開始 {serverNow - target.Start} 秒；階段 {Phase}", Prefix);
-        ChatOnce(reason.ToString(), "Skipping this mecha event: ??".Loc(ReasonText(reason)) + (detail.Length > 0 ? $"（{detail}）" : ""));
+        var extraCaused = ExtraCaused(reason);
+        IceLogging.Info(
+            $"略過本場：{reason}{(detail.Length > 0 ? "（" + detail + "）" : "")}；evRow={target.Row}；相對開始 {serverNow - target.Start} 秒；階段 {Phase}"
+            + (extraCaused ? $"；因多解任務（本場 {extraThisEvent} 個、估 {extraEstLast:F0} 秒）" : ""),
+            Prefix);
+        if (extraCaused)
+            NoteExtraSkip(ReasonText(reason));
+        else
+            ChatOnce(reason.ToString(), "Skipping this mecha event: ??".Loc(ReasonText(reason)) + (detail.Length > 0 ? $"（{detail}）" : ""));
 
         doneEvents.Add(Key(target.Start, target.Row));
         MechaJoinIcePause.Withdraw("略過本場", forgetPause: false);
@@ -1032,6 +1153,9 @@ internal static class MechaJoinChain
         teleportedByChain = false;
         leaveReturner = null;
         returnWaitLogged = MechaReturnReason.None;
+        extraThisEvent = 0;
+        extraEstLast = 0;
+        extraAwaitingMission = false;
     }
 
     private static bool OtherPluginBusy(out string who)
@@ -1061,6 +1185,8 @@ internal static class MechaJoinChain
     }
 
     private static int LateLimit() => MechaJoinDecision.ClampLateLimit(C.MechaJoinLateLimitSec);
+
+    private static int ExtraLate() => MechaJoinDecision.ClampExtraLate(C.MechaJoinExtraLateSec);
 
     private static long Key(int start, uint row) => ((long)start << 32) | row;
 
@@ -1102,6 +1228,7 @@ internal static class MechaJoinChain
     /// <summary>目前狀態的短句（UI 用，已在地化）。</summary>
     public static string PhaseText() => Phase switch
     {
+        MechaJoinPhase.WaitNext when MechaJoinIcePause.Requested && extraThisEvent > 0 => "ICE is doing one more mission before the event".Loc(),
         MechaJoinPhase.WaitNext when MechaJoinIcePause.Requested => "Waiting for ICE to finish the current mission".Loc(),
         MechaJoinPhase.WaitNext when MechaJoinIcePause.PausedByChain => "ICE paused - waiting for the event".Loc(),
         MechaJoinPhase.WaitNext => "Waiting for the next event".Loc(),
