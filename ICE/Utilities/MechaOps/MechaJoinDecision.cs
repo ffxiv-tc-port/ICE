@@ -8,6 +8,7 @@ namespace ICE.Utilities.MechaOps;
 //  - 傳送窗：TeleportStart 有值且旗標亮且現在已過＝開；事件開始後到結束前都能傳送，去不去只看使用者的遲到上限。
 //  - 手上有任務：整串剛讓 ICE 停下（放棄任務那幾幀任務還沒歸 0）只等；否則是使用者自己在做＝略過。
 //  - 多解任務（DecideExtraMission）只能讓 ICE 比原本晚停、不會更早停；預估落地超過容許晚到就照原本在這個安全點停。
+//  - 依事件進度估結束（EstimateEndRel，0＝不知道）：不知道時行為與不估完全相同；只會讓多解更早收手、或略過到場前就會結束的那一場。
 
 /// <summary>整串在「前往 NPC 之前」這一輪該做什麼。</summary>
 internal enum MechaJoinStep
@@ -41,6 +42,7 @@ internal enum MechaJoinReason
     NoNavmesh = 14,
     NpcNoResponse = 15,
     EventOver = 16,
+    EndsBeforeArrival = 17,
 
     PilotSelected = 100,
     SettingOff = 101,
@@ -189,6 +191,7 @@ internal enum MechaExtraReason
     NoEstimate = 3,
     WouldBeLate = 4,
     PastLateLimit = 5,
+    EventEndsSoon = 6,
 }
 
 /// <summary>多解任務的判斷結果；LandRel＝照預估多解一個後落地相對開始的秒數（NoTime／NoEstimate 時是 0）。</summary>
@@ -348,6 +351,46 @@ internal static class MechaJoinDecision
             return new(false, MechaExtraReason.PastLateLimit, land);
         return new(true, MechaExtraReason.Continue, land);
     }
+
+    /// <summary>落地到拿到金牌（加入＋自動施放打 13 個並繳交，貢獻 ≥260）：自動施放 4 場實測 63～90 秒，取最大。</summary>
+    public const int GoldNeedSec = 90;
+
+    /// <summary>略過判斷用的出發到落地秒數：取最短實測（7.5 秒），寧可多去也不誤略過。</summary>
+    public const int SkipTravelSec = 8;
+
+    /// <summary>略過判斷的餘裕：線性外推在 26 條實測曲線、約 4800 個逐秒取樣裡最多早估 11 秒。</summary>
+    public const int EndMarginSec = 10;
+
+    /// <summary>
+    /// 依全場進度線性外推的結束時刻（相對開始秒）＝經過秒數 × 進度上限 ÷ 進度，不晚於時限。
+    /// 開始前、伺服器時間取不到、進度上限或進度是 0＝0（不知道）。進度已滿＝現在。
+    /// </summary>
+    public static int EstimateEndRel(long now, int evStart, int evEnd, int progress, int progressMax)
+    {
+        if (now <= 0 || evStart <= 0 || progressMax <= 0 || progress <= 0)
+            return 0;
+        var rel = now - evStart;
+        if (rel <= 0)
+            return 0;
+        var limit = evEnd > evStart ? evEnd - evStart : 600;
+        if (progress >= progressMax)
+            return (int)Math.Min(rel, limit);
+        var est = Math.Ceiling(rel * (double)progressMax / progress);
+        return (int)Math.Min(est, limit);
+    }
+
+    /// <summary>
+    /// 在 <see cref="DecideExtraMission"/> 的結果上加進度判斷：多解後的預估落地離估計結束不到 <see cref="GoldNeedSec"/>
+    /// ＝照原本在這個安全點停。只會把 Continue 改成停；<paramref name="estEndRel"/> 0＝原樣回傳。
+    /// </summary>
+    public static MechaExtraResult ApplyEndEstimate(MechaExtraResult r, int estEndRel)
+        => r.Continue && estEndRel > 0 && r.LandRel > estEndRel - GoldNeedSec
+            ? new(false, MechaExtraReason.EventEndsSoon, r.LandRel)
+            : r;
+
+    /// <summary>出發前：估計結束早於「現在＋最短路程＋餘裕」＝到場前就結束，略過。<paramref name="estEndRel"/> 0＝不略過。</summary>
+    public static bool EndsBeforeArrival(long now, int evStart, int estEndRel)
+        => estEndRel > 0 && now > 0 && evStart > 0 && estEndRel < now - evStart + SkipTravelSec + EndMarginSec;
 
     /// <summary>
     /// 這一場結束了沒：排程裡已沒有這一場、到了結束時刻，或開始 5 秒後 IsEventActive 不亮（駕駛員提前打完）。

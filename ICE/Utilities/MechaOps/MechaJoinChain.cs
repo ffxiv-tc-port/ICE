@@ -43,6 +43,7 @@ internal static class MechaJoinChain
     private const long AfterChooseMs = 5_000;
     private const int DialogGraceSec = 15;
     private const long RoleUnknownJoinMs = 10_000;
+    private const long ProgressFreshMs = 2_000;
 
     public static bool Running { get; private set; }
     public static MechaJoinPhase Phase { get; private set; }
@@ -90,6 +91,9 @@ internal static class MechaJoinChain
     private static double extraEstLast;
     // 已決定多解、下一個任務還沒出現：同一串安全點（交件後→金星檢查後、手動模式空轉）不重複計數。
     private static bool extraAwaitingMission;
+    private static MechaJoinReason worthSkipReason = MechaJoinReason.IceNotIdleInTime;
+    // 手動模式等多解任務時安全點每幾幀就判一次：照常前往的判斷 10 秒內只印一行，略過一定印。
+    private static long progressLoggedTick;
 
     // ────────────────────────────────────────────────────────────────────
     //  給其他模組讀的旗標
@@ -158,7 +162,8 @@ internal static class MechaJoinChain
             + $"；打完接回={(C.MechaJoinResumeIce ? "開" : "關")}；打完宇宙返回={(C.MechaJoinReturnToBase ? "開" : "關")}；自動施放總開關={(C.MechaHelperAutoCast ? "開" : "關")}"
             + $"；回據點提前 {MechaJoinDecision.TravelLeadSec} 秒；ICE 暫停提前 {MechaJoinDecision.PauseLeadSec} 秒"
             + $"；自動按加入行動={(C.MechaJoinAutoPress ? "開" : "關")}（{(MechaJoinPress.Available ? "可用：" + MechaJoinPress.AddressText : "不可用：" + MechaJoinPress.FailureReason)}）"
-            + $"；等待期多解任務={(C.MechaJoinExtraMission ? $"開（容許晚到 {ExtraLate()} 秒）" : "關")}",
+            + $"；等待期多解任務={(C.MechaJoinExtraMission ? $"開（容許晚到 {ExtraLate()} 秒）" : "關")}"
+            + $"；依事件進度估結束＝線性外推（多解留金牌 {MechaJoinDecision.GoldNeedSec} 秒；出發前估在最快落地 {MechaJoinDecision.SkipTravelSec}＋{MechaJoinDecision.EndMarginSec} 秒內結束就略過）",
             Prefix);
         Chat("Ground support auto-join started. It waits for each mecha event, takes you there and joins; press Stop to end.".Loc());
     }
@@ -218,9 +223,15 @@ internal static class MechaJoinChain
             why = "整串沒在等這一場";
             return false;
         }
+        worthSkipReason = MechaJoinReason.IceNotIdleInTime;
         if (!MechaJoinDecision.WorthPausing(serverNow, target.Start, LateLimit()))
         {
             why = $"已經太晚（相對開始 {serverNow - target.Start:+0;-0;0} 秒）";
+            return false;
+        }
+        if (EndsBeforeArrival(Progress(), "安全點", out why))
+        {
+            worthSkipReason = MechaJoinReason.EndsBeforeArrival;
             return false;
         }
         why = "";
@@ -231,7 +242,45 @@ internal static class MechaJoinChain
     {
         if (target.Start == 0)
             return;
-        SkipEvent(MechaJoinReason.IceNotIdleInTime, why);
+        SkipEvent(worthSkipReason, why);
+    }
+
+    /// <summary>目前這一場的全場進度與估計結束（相對開始秒，0＝不知道）；讀不到或不是這一場時 P／PMax 為 -1。</summary>
+    private static (int P, int PMax, int EstEnd) Progress()
+    {
+        var d = MechaOpsMonitor.EventDetail;
+        if (d == null || d.EventStart != target.Start || d.DataRowId != target.Row
+            || Environment.TickCount64 - d.SampledTick > ProgressFreshMs)
+            return (-1, -1, 0);
+        return (d.Progress, d.ProgressMax, MechaJoinDecision.EstimateEndRel(serverNow, target.Start, target.End, d.Progress, d.ProgressMax));
+    }
+
+    private static string ProgressText((int P, int PMax, int EstEnd) p)
+    {
+        if (p.PMax < 0)
+            return "事件進度讀不到";
+        var pct = p.PMax > 0 ? $"（{100.0 * p.P / p.PMax:F0}%）" : "";
+        var est = p.EstEnd > 0 ? $"估相對開始 {p.EstEnd:+0;-0;0} 秒結束"
+            : serverNow - target.Start <= 0 ? "開始前不估" : "估不出結束";
+        return $"事件進度 {p.P}/{p.PMax}{pct}，{est}";
+    }
+
+    /// <summary>出發前的進度判斷：估計在最快落地前就結束＝回 true（呼叫端略過）。</summary>
+    private static bool EndsBeforeArrival((int P, int PMax, int EstEnd) p, string where, out string why)
+    {
+        var rel = serverNow - target.Start;
+        var skip = MechaJoinDecision.EndsBeforeArrival(serverNow, target.Start, p.EstEnd);
+        var tick = Environment.TickCount64;
+        if (rel > 0 && (skip || tick - progressLoggedTick >= 10_000))
+        {
+            progressLoggedTick = tick;
+            IceLogging.Info(
+                $"進度判斷（{where}）：{ProgressText(p)}；相對開始 {rel:+0;-0;0} 秒、最快落地 {rel + MechaJoinDecision.SkipTravelSec:+0;-0;0} 秒"
+                + $"；決定={(skip ? "略過（到場前就結束）" : "照常前往")}",
+                Prefix);
+        }
+        why = skip ? $"依事件進度 {(p.PMax > 0 ? 100.0 * p.P / p.PMax : 0):F0}% 估約開始後 {p.EstEnd} 秒結束" : "";
+        return skip;
     }
 
     /// <summary>
@@ -244,7 +293,9 @@ internal static class MechaJoinChain
             return false;
         var rel = serverNow - target.Start;
         var est = extraAwaitingMission ? extraEstLast : MechaJoinDecision.EstimateMissionSec(RecentMissionSecs());
-        var r = MechaJoinDecision.DecideExtraMission(serverNow, target.Start, LateLimit(), C.MechaJoinExtraMission, ExtraLate(), est);
+        var prog = Progress();
+        var r = MechaJoinDecision.ApplyEndEstimate(
+            MechaJoinDecision.DecideExtraMission(serverNow, target.Start, LateLimit(), C.MechaJoinExtraMission, ExtraLate(), est), prog.EstEnd);
 
         if (extraAwaitingMission)
         {
@@ -255,13 +306,13 @@ internal static class MechaJoinChain
             extraTotal--;
             if (extraThisEvent == 0)
                 extraEvents--;
-            IceLogging.Info($"不再多解（下一個任務還沒開始，{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒", Prefix);
+            IceLogging.Info($"不再多解（下一個任務還沒開始，{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒；{ProgressText(prog)}", Prefix);
             return false;
         }
 
         if (!r.Continue)
         {
-            IceLogging.Info($"不再多解（{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒；本場已多解 {extraThisEvent} 個", Prefix);
+            IceLogging.Info($"不再多解（{ExtraReasonLog(r, est)}）；安全點={where}；相對開始 {rel:+0;-0;0} 秒；本場已多解 {extraThisEvent} 個；{ProgressText(prog)}", Prefix);
             return false;
         }
 
@@ -273,7 +324,7 @@ internal static class MechaJoinChain
         extraAwaitingMission = true;
         IceLogging.Info(
             $"多解一個任務：估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒（容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒）"
-            + $"；本場第 {extraThisEvent} 個；安全點={where}；相對開始 {rel:+0;-0;0} 秒",
+            + $"；本場第 {extraThisEvent} 個；安全點={where}；相對開始 {rel:+0;-0;0} 秒；{ProgressText(prog)}",
             Prefix);
         return true;
     }
@@ -302,6 +353,7 @@ internal static class MechaJoinChain
         MechaExtraReason.NoEstimate => $"有交件時間的任務紀錄不到 {MechaJoinDecision.ExtraMinHistory} 筆，估不出長度",
         MechaExtraReason.WouldBeLate => $"估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒，超過容許晚到 {Math.Min(ExtraLate(), LateLimit())} 秒",
         MechaExtraReason.PastLateLimit => $"估 {est:F0} 秒，解完離遲到上限 {LateLimit()} 秒不到 {MechaJoinDecision.TravelBudgetSec} 秒",
+        MechaExtraReason.EventEndsSoon => $"估 {est:F0} 秒、預計落地相對開始 {r.LandRel:+0;-0;0} 秒，離事件估計結束不到拿金牌要的 {MechaJoinDecision.GoldNeedSec} 秒",
         _ => r.Reason.ToString(),
     };
 
@@ -316,7 +368,7 @@ internal static class MechaJoinChain
 
     private static bool ExtraCaused(MechaJoinReason r)
         => extraThisEvent > 0 && Phase < MechaJoinPhase.AtSite
-           && r is MechaJoinReason.IceNotIdleInTime or MechaJoinReason.TooLate or MechaJoinReason.EventOver;
+           && r is MechaJoinReason.IceNotIdleInTime or MechaJoinReason.TooLate or MechaJoinReason.EventOver or MechaJoinReason.EndsBeforeArrival;
 
     // ────────────────────────────────────────────────────────────────────
     //  每幀
@@ -499,13 +551,26 @@ internal static class MechaJoinChain
             case MechaJoinStep.GoToNpc:
                 if (travelStartTick == 0)
                 {
+                    var prog = Progress();
+                    if (EndsBeforeArrival(prog, "前往 NPC 前", out var endWhy))
+                    {
+                        SkipEvent(MechaJoinReason.EndsBeforeArrival, endWhy);
+                        return;
+                    }
                     travelStartTick = now;
-                    IceLogging.Info($"前往 NPC：相對開始 {serverNow - target.Start} 秒；距離 {(foundId != 0 ? npcDist.ToString("F0") + " m" : "不在附近")}", Prefix);
+                    IceLogging.Info(
+                        $"前往 NPC：相對開始 {serverNow - target.Start} 秒；距離 {(foundId != 0 ? npcDist.ToString("F0") + " m" : "不在附近")}；{ProgressText(prog)}",
+                        Prefix);
                 }
                 Phase = MechaJoinPhase.Travel;
                 StepTravel(now, foundId, npcPos, npcDist);
                 return;
             case MechaJoinStep.TalkNow:
+                if (EndsBeforeArrival(Progress(), "對話前", out var talkWhy))
+                {
+                    SkipEvent(MechaJoinReason.EndsBeforeArrival, talkWhy);
+                    return;
+                }
                 BeginDialog(now);
                 return;
         }
@@ -610,7 +675,7 @@ internal static class MechaJoinChain
         choseTick = yesTick = 0;
         sawWarpClosed = false;
         loggedMenu = false;
-        IceLogging.Info($"對話開始：相對開始 {serverNow - target.Start} 秒；任務={CosmicHelper.CurrentLunarMission}", Prefix);
+        IceLogging.Info($"對話開始：相對開始 {serverNow - target.Start} 秒；任務={CosmicHelper.CurrentLunarMission}；{ProgressText(Progress())}", Prefix);
         TickDialog(now);
     }
 
@@ -1126,7 +1191,8 @@ internal static class MechaJoinChain
         if (extraCaused)
             NoteExtraSkip(ReasonText(reason));
         else
-            ChatOnce(reason.ToString(), "Skipping this mecha event: ??".Loc(ReasonText(reason)) + (detail.Length > 0 ? $"（{detail}）" : ""));
+            ChatOnce(reason.ToString(), "Skipping this mecha event: ??".Loc(ReasonText(reason)) + (detail.Length > 0 ? $"（{detail}）" : "")
+                + (reason == MechaJoinReason.EndsBeforeArrival && SchedulerMain.State != IceState.Idle ? " " + "ICE keeps doing missions.".Loc() : ""));
 
         doneEvents.Add(Key(target.Start, target.Row));
         MechaJoinIcePause.Withdraw("略過本場", forgetPause: false);
@@ -1156,6 +1222,7 @@ internal static class MechaJoinChain
         extraThisEvent = 0;
         extraEstLast = 0;
         extraAwaitingMission = false;
+        progressLoggedTick = 0;
     }
 
     private static bool OtherPluginBusy(out string who)
@@ -1217,6 +1284,7 @@ internal static class MechaJoinChain
         MechaJoinReason.NoNavmesh => "vnavmesh is needed to walk to the NPC".Loc(),
         MechaJoinReason.NpcNoResponse => "The NPC did not respond".Loc(),
         MechaJoinReason.EventOver => "Event ended".Loc(),
+        MechaJoinReason.EndsBeforeArrival => "It will likely end before you get there (judged from the event's progress)".Loc(),
         MechaJoinReason.PilotSelected => "You were picked as a pilot - pilots are never automated".Loc(),
         MechaJoinReason.SettingOff => "Turned off in settings".Loc(),
         MechaJoinReason.LeftZone => "Left the zone".Loc(),

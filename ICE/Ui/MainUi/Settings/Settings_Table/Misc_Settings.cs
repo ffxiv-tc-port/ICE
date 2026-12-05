@@ -1040,7 +1040,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.SaveDebounced();
                     }
                     JoinHint(("The NPC sends ground support until the event ends. Its time limit is 600 seconds after the start, but it ends early once its progress is full " +
-                              "(as soon as about 90 seconds after the start). Later than this, the event is skipped.").Loc());
+                              "(as soon as about 90 seconds after the start). Later than this, the event is skipped. " +
+                              "After the start, an event whose progress shows it will be over before you could get there is skipped as well (said in chat).").Loc());
 
                     bool pauseIce = C.MechaJoinPauseIce;
                     if (ImGui.Checkbox("When ICE Is Running: Pause After the Current Mission".Loc() + "###ICEMechaJoinPauseIce", ref pauseIce))
@@ -1062,6 +1063,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         JoinHint(("On (default): when ICE finishes a mission before an event, it estimates how long one more mission takes " +
                                   "(75th percentile of your last 10 mission times, plus about 30 seconds to get there) and keeps going if you would still land " +
                                   "no later than the allowed lateness below; otherwise it pauses there as before. It never pauses ICE earlier than before.\n" +
+                                  "After the start it also stops doing more once the event's progress shows you would land less than about 90 seconds " +
+                                  "(the time needed for gold) before it ends.\n" +
                                   "If that mission runs long it still goes while the event is on and within the late-join limit; " +
                                   "if the event has already ended, ICE just keeps going. Skipping an event because of this is said in chat.\n" +
                                   "Off: ICE pauses after the mission it is on, as before.").Loc());
@@ -1074,8 +1077,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                             C.SaveDebounced();
                         }
                         JoinHint(("How late after the start you may land when ICE does one more mission (capped by the late-join limit). " +
-                                  "Some events end about 100 seconds after the start and ground support needs about 60 seconds of work for gold, " +
-                                  "so the default ?? seconds keeps that margin.").Loc(MechaJoinDecision.DefaultExtraLateSec));
+                                  "Some events end about 90 seconds after the start, and ground support needs up to about 90 seconds after landing for gold; " +
+                                  "after the start the event's progress is also checked (see above).").Loc());
                     }
 
                     bool resumeIce = C.MechaJoinResumeIce;
