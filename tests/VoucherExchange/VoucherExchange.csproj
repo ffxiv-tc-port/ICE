@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../ICE/Utilities/CosmoShopRules.cs" Link="CosmoShopRules.cs" />
+    <Compile Include="../../ICE/Enums/UnexpectedYesnoAction.cs" Link="UnexpectedYesnoAction.cs" />
     <Compile Include="../../ICE/Utilities/VoucherExchangeRules.cs" Link="VoucherExchangeRules.cs" />
   </ItemGroup>
 </Project>

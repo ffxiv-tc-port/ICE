@@ -732,6 +732,23 @@ namespace ICE.Scheduler.Tasks
                         }
                     }
 
+                    var action = CosmoShopRules.ShopYesno(Pending != null, C.UnexpectedYesno);
+                    if (action != ShopYesnoAction.Confirm)
+                    {
+                        var foreignText = SafePromptText(YesNo);
+                        if (AddonPressGuard.IsTextCorrupt("SelectYesno", foreignText))
+                            return false;
+                        if (ReportedPrompts.Add("foreign|" + foreignText))
+                            IceLogging.Info($"確認框出現但這一趟沒有送出中的購物，不是購物開的："
+                                            + $"{(action == ShopYesnoAction.Decline ? "按取消" : "照「只記錄」設定仍按確定")}。文字：「{foreignText}」", Handle);
+                        if (action == ShopYesnoAction.Decline)
+                        {
+                            if (YesnoPressGuard.MayPress("宇宙商店：取消不是購物開的確認框", YesNo))
+                                YesNo.No();
+                            return false;
+                        }
+                    }
+
                     if (YesnoPressGuard.MayPress("宇宙商店：購買確認", YesNo))
                     {
                         DeclineAttempts = 0;

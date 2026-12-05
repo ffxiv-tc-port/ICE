@@ -44,6 +44,7 @@ namespace ICE.Scheduler.Tasks
         private static long MergeSentAt;
         private static long StepStart;
         private static bool GaveUp;
+        private static readonly HashSet<string> ReportedPrompts = [];
 
         /// <summary>這次啟動已經收手過一輪（<see cref="ResetRunState"/> 清掉）：排程不再自動回基地換，免得每個任務後都重跑。</summary>
         internal static bool GaveUpThisRun { get; private set; }
@@ -355,9 +356,15 @@ namespace ICE.Scheduler.Tasks
                     return StepExpired("不是交換開的確認框");
                 StepStart = 0;
                 Pending.NoteDialog(now);
-                if (!YesnoPressGuard.IsHeld(yesno) && EzThrottler.Throttle("ICE: voucher yesno", 500)
-                    && YesnoPressGuard.MayPress("票據交換：確認", yesno))
-                    yesno.Yes();
+                if (!YesnoPressGuard.IsHeld(yesno) && EzThrottler.Throttle("ICE: voucher yesno", 500))
+                {
+                    // 先只記文字（台服這個確認框的句型還沒有樣本），收到樣本再登記成 YesnoSituation 比對。
+                    var text = yesno.Text;
+                    if (!AddonPressGuard.IsTextCorrupt("SelectYesno", text) && ReportedPrompts.Count < 16 && ReportedPrompts.Add(text))
+                        IceLogging.Info($"交換送出後出現確認框，照常按「是」。文字：「{text}」", Handle);
+                    if (YesnoPressGuard.MayPress("票據交換：確認", yesno))
+                        yesno.Yes();
+                }
                 return false;
             }
 

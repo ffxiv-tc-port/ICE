@@ -1,3 +1,4 @@
+using ICE.Enums;
 using System;
 using System.Collections.Generic;
 
@@ -14,6 +15,13 @@ public enum ShopRowCheck
     IndexOutOfRange,
     IndexDuplicated,
     CostMismatch,
+}
+
+public enum ShopYesnoAction
+{
+    Confirm,
+    ConfirmAndLog,
+    Decline,
 }
 
 public enum PurchaseWatchResult
@@ -74,6 +82,22 @@ public static class CosmoShopRules
         if (singleOnly || isUnique || stackSize <= 1)
             return 1;
         return (int)Math.Min(Math.Min((long)target, affordable), Math.Min(99L, stackSize));
+    }
+
+    /// <summary>
+    /// 點數購物等結果時跳出確認框：這次有送出購物（<paramref name="purchasePending"/>）才照常按「是」；
+    /// 沒有送出中的購物＝不是購物開的，照「未預期的確認框」設定處理（預設取消）。
+    /// </summary>
+    public static ShopYesnoAction ShopYesno(bool purchasePending, UnexpectedYesnoAction unexpected)
+    {
+        if (purchasePending)
+            return ShopYesnoAction.Confirm;
+        return unexpected switch
+        {
+            UnexpectedYesnoAction.AlwaysConfirm => ShopYesnoAction.Confirm,
+            UnexpectedYesnoAction.LogOnly => ShopYesnoAction.ConfirmAndLog,
+            _ => ShopYesnoAction.Decline,
+        };
     }
 
     /// <summary>SpecialShop 分類 → 兌換視窗分頁（武器 0、防具 1、飾品 2、其他 3）；其他值回 -1。</summary>

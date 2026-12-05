@@ -1,3 +1,4 @@
+using ICE.Enums;
 using ICE.Utilities;
 
 int checks = 0;
@@ -72,5 +73,13 @@ var oldFails = 0;
 if (OldIndex(armor, 47279) != (int)armor[4].AbsoluteIndex) oldFails++;
 if (OldAmount(3, 5) != 1) oldFails++;
 Check(oldFails == 2, "negative control: old index and old amount both differ from the fixed behaviour");
+
+// 等結果時跳出確認框：有送出中的購物才照常按「是」（台服正常購買沒有確認框，警告框在送出之後才跳）；
+// 沒有送出中的購物＝別人的框（組隊邀請、傳送邀請……），照「未預期的確認框」設定，預設取消。
+Check(CosmoShopRules.ShopYesno(true, UnexpectedYesnoAction.Decline) == ShopYesnoAction.Confirm, "pending purchase -> confirm");
+Check(CosmoShopRules.ShopYesno(false, UnexpectedYesnoAction.Decline) == ShopYesnoAction.Decline, "no pending, default -> decline");
+Check(CosmoShopRules.ShopYesno(false, UnexpectedYesnoAction.LogOnly) == ShopYesnoAction.ConfirmAndLog, "no pending, log only -> confirm and log");
+Check(CosmoShopRules.ShopYesno(false, UnexpectedYesnoAction.AlwaysConfirm) == ShopYesnoAction.Confirm, "no pending, always confirm -> unchanged");
+Check(CosmoShopRules.ShopYesno(false, (UnexpectedYesnoAction)7) == ShopYesnoAction.Decline, "unknown setting value -> decline");
 
 Console.WriteLine($"COSMOSHOP_PROBE pass={checks} fail=0");
