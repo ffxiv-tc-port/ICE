@@ -54,6 +54,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.Text("You can't buy any items with your current credit value/items (tis fine, this just a test)".Loc());
             }
 
+            DrawManualRun();
+
             if (ImGui.Button("Add Items to List".Loc() + "###ICEAddItemsToList"))
             {
                 ImGui.OpenPopup("CosmocreditMateriaPopup");
@@ -275,6 +277,34 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.EndTable();
             }
         }
+        /// <summary>手動買一輪（不必打開 Buy Items、不看信用點門檻），比照轉盤分頁的「立即執行一次宇宙好運道」。</summary>
+        /// <remarks>主視窗的停止鈕在排程 Idle 時是停用的，所以跑的時候這裡另給一顆，走同一個 <see cref="SchedulerMain.DisablePlugin"/>。</remarks>
+        private static void DrawManualRun()
+        {
+            var running = Task_BuyCosmoItems.ManualRunActive;
+            var blocked = running ? null : Task_BuyCosmoItems.ManualRunBlockedReason();
+            using (ImRaii.Disabled(running || blocked != null))
+            {
+                if (ImGui.Button("Buy one round from the list now".Loc() + "###ICECosmoBuyOnce"))
+                    Task_BuyCosmoItems.EnqueueManualRun();
+            }
+
+            ImGuiEx.HelpMarker(("Goes to the credit vendor and buys from the list once (Keep, Buy and Keep Buying, in the actual buying order), then stops.\n" +
+                                "Buy Items does not need to be on, and the credit threshold above is ignored. This does NOT start ICE's mission automation.\n" +
+                                "To stop it midway, use the Stop button that appears here, /ice stop, or the emergency stop.").Loc());
+
+            if (running)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button("Stop".Loc() + "###ICECosmoBuyOnceStop"))
+                    SchedulerMain.DisablePlugin(StopReasons.User, byUser: true);
+            }
+            else if (blocked != null)
+            {
+                ImGuiEx.Text(ImGuiColors.DalamudGrey, blocked);
+            }
+        }
+
         private const int NameColumn = 3;
         private const int MarketColumn = 6;
         private static readonly string[] HeaderLabels =

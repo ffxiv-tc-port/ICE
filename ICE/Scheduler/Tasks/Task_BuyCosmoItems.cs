@@ -40,6 +40,61 @@ namespace ICE.Scheduler.Tasks
                 );
         }
 
+        #region 手動觸發一輪
+
+        private static bool manualRun;
+
+        /// <summary>設定頁「立刻依清單買一輪」還在跑：YesAlready／TextAdvance 比照排程在跑時暫停。</summary>
+        /// <remarks>佇列被停止／急停清空＝視為結束（排程停在 Idle，沒有別的地方會清這個旗標）。</remarks>
+        internal static bool ManualRunActive
+        {
+            get
+            {
+                if (manualRun && !P.TaskManager.IsBusy)
+                    manualRun = false;
+                return manualRun;
+            }
+        }
+
+        /// <summary>現在不能手動買一輪的原因（已在地化）；可以就回 null。不看 <c>BuyItems</c> 與信用點門檻。</summary>
+        internal static string? ManualRunBlockedReason()
+        {
+            if (SchedulerMain.State != IceState.Idle || P.TaskManager.NumQueuedTasks > 0)
+                return "ICE is already running something; stop it before buying.".Loc();
+            if (!Player.Available)
+                return "Your character is not available right now.".Loc();
+            if (!NpcData.TryGetMoonNpc(Player.Territory, NpcData.NpcType.Credit, out _))
+                return "Go to a cosmic exploration zone first.".Loc();
+            if (!CanPurchaseAnyItem())
+                return "Nothing on the list needs buying or is affordable with your current credits.".Loc();
+            return null;
+        }
+
+        /// <summary>走既有的購物流程買一輪，跑完排程仍是 Idle（不啟動任務自動化）。</summary>
+        /// <remarks>中途的中止出口都是 <see cref="SchedulerMain.AbortToStateCheck"/>：Idle 時只清佇列、不會把整套排程叫起來。</remarks>
+        internal static void EnqueueManualRun()
+        {
+            if (ManualRunBlockedReason() is { } reason)
+            {
+                IceLogging.Info($"手動購物沒有開始：{reason}", Handle);
+                return;
+            }
+
+            manualRun = true;
+            Handlers.YesAlreadyManager.Tick();
+            Handlers.TextAdvancedManager.Tick();
+            IceLogging.Info("手動觸發：立刻依清單買一輪（不需打開點數購物、不看信用點門檻）。", Handle);
+            Enqueue();
+            P.TaskManager.Enqueue(() =>
+            {
+                manualRun = false;
+                IceLogging.Info("手動購物這一輪結束。", Handle);
+                return true;
+            }, "Finishing the manual shopping run");
+        }
+
+        #endregion
+
         #region 卡住偵測
 
         // 🔴 TalkToCreditNPC／SelectShop 用 NeoTaskManager 的預設設定排進去（TimeLimitMS=30000、AbortOnTimeout=true）：
