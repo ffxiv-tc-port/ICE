@@ -3,6 +3,7 @@ using ECommons.UIHelpers.AddonMasterImplementations;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
 
 namespace ICE.Scheduler.Handlers
@@ -25,6 +26,7 @@ namespace ICE.Scheduler.Handlers
         private static bool? PandoraGatherState = false;
         private static bool? PandoraInteractState = false;
         private static bool? PandoraCordialState = false;
+        private static bool wheelHoldLogged;
 
         internal static void Tick()
         {
@@ -61,8 +63,17 @@ namespace ICE.Scheduler.Handlers
 
             if (EzThrottler.Throttle("DelayedTick"))
             {
-                if (AddonHelper.IsAddonActive("WKSLottery") && C.GambaEnabled && SchedulerMain.State == IceState.Idle)
+                var decision = ManualRunRules.WheelAutoStartDecision(AddonHelper.IsAddonActive("WKSLottery"), C.GambaEnabled,
+                                                                     SchedulerMain.State == IceState.Idle, ManualRun.Active);
+                if (decision == WheelAutoStart.Start)
                     SchedulerMain.EnablePlugin();
+                else if (decision == WheelAutoStart.HeldByManualRun && !wheelHoldLogged)
+                {
+                    wheelHoldLogged = true;
+                    IceLogging.Info("轉盤視窗開著、也開了「轉盤視窗出現就啟動 ICE」，但這是設定頁的手動跑一輪：不啟動任務自動化。", "[ManualRun]");
+                }
+                if (!ManualRun.Active)
+                    wheelHoldLogged = false;
             }
         }
     }

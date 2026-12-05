@@ -40,3 +40,22 @@ public sealed class ManualRunFlag
         onRaised();
     }
 }
+
+public enum WheelAutoStart
+{
+    None,
+    Start,
+    HeldByManualRun,
+}
+
+/// <summary>手動跑一輪與排程之間的純判斷（同上，離線探針直接編譯本檔）。</summary>
+public static class ManualRunRules
+{
+    /// <summary>「轉盤視窗一開就啟動 ICE」（GambaEnabled）：手動跑一輪期間不啟動，否則手動轉盤會把整套排程叫起來。</summary>
+    public static WheelAutoStart WheelAutoStartDecision(bool wheelOpen, bool gambaEnabled, bool schedulerIdle, bool manualRunActive)
+    {
+        if (!wheelOpen || !gambaEnabled || !schedulerIdle)
+            return WheelAutoStart.None;
+        return manualRunActive ? WheelAutoStart.HeldByManualRun : WheelAutoStart.Start;
+    }
+}
