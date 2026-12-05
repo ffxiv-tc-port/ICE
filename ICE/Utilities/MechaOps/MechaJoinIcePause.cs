@@ -3,7 +3,8 @@ using ICE.Utilities.Cosmic_Helper;
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約：整串（MechaJoinChain）請 ICE「做完目前任務就停」的內部旗標，只在框架執行緒讀寫。
-//  - 只在排程原本讀 StopAfterCurrent 的安全點讀（交件後、金星檢查後、放棄任務後、手動模式等到任務歸 0）；同步上游時 grep 本類別名。
+//  - 只在排程原本讀 StopAfterCurrent 的安全點讀（交件後、金星檢查後、放棄任務後、手動模式等到任務歸 0），
+//    另加限定任務等開放（手上沒有任務）；同步上游時 grep 本類別名。
 //  - 不碰使用者自己的 Mission_Settings.StopAfterCurrent；兩者同時成立時使用者的優先（停下＝不算整串造成，不自動接回）。
 //  - 停止原因沿用 StopReasons.StopAfterCurrent（對外代碼不新增）；「是不是整串造成」只看 PausedByChain。
 

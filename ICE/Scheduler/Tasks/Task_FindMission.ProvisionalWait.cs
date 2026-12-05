@@ -29,6 +29,7 @@ namespace ICE.Scheduler.Tasks
         private static ProvisionalWaitInfo? provisionalWait;
         private static long provisionalWaitTickedAt;
         private static long provisionalWaitNextSignatureCheck;
+        private static long provisionalWaitNextChainCheck;
 
         /// <summary>最近一次「預測不了、定期重查」的時間（TickCount64）與預測不了的任務。</summary>
         private static long provisionalPeriodicAt;
@@ -236,6 +237,18 @@ namespace ICE.Scheduler.Tasks
                     timeLimitMS: (int)(Plan.MaxWaitRealSeconds + 120) * 1000, abortOnTimeout: false));
         }
 
+        /// <summary>
+        /// 等開放最長 20 分鐘、手上沒有任務：整串要求暫停時這裡也是安全點（每秒判一次）。
+        /// 回 true＝ICE 已在這裡暫停（排程已 Idle），等待工作要立刻結束。
+        /// </summary>
+        private static bool ChainPausedDuringWait()
+        {
+            if (!Utilities.MechaOps.MechaJoinIcePause.Requested || Environment.TickCount64 < provisionalWaitNextChainCheck)
+                return false;
+            provisionalWaitNextChainCheck = Environment.TickCount64 + 1000;
+            return Utilities.MechaOps.MechaJoinIcePause.TryPauseHere("限定任務等待");
+        }
+
         private static bool? WaitForProvisionalOpening()
         {
             var wait = provisionalWait;
@@ -249,6 +262,8 @@ namespace ICE.Scheduler.Tasks
                 reason = "已停止";
             else if (CosmicHelper.CurrentLunarMission != 0)
                 reason = "已有進行中的任務";
+            else if (ChainPausedDuringWait())
+                reason = "機甲行動要 ICE 暫停";
             else if (DateTime.UtcNow >= wait.UntilUtc)
             {
                 reason = wait.Capped ? "到了單次等待上限，重查一次" : "到點";
