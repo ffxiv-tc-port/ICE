@@ -57,6 +57,10 @@ internal static class MechaJoinProbe
     /// <summary>最近一次看到 10845（參加了機甲行動）時那一場的開始時刻。</summary>
     public static int JoinedMessageEventStart { get; private set; }
 
+    /// <summary>最近一次遊戲拒絕加入的訊息（10846 職業、10847 任務）列號與時刻（TickCount64）；0＝沒看過。</summary>
+    public static uint LastRefusalRow { get; private set; }
+    public static long LastRefusalTick { get; private set; }
+
     public static long LastToDoTick => lastToDoTick;
     public static long LandedServer => landedServer;
 
@@ -234,6 +238,11 @@ internal static class MechaJoinProbe
                     ArrivedEventStart = ev;
                 else if (id == JoinedRow)
                     JoinedMessageEventStart = ev;
+                else if (id is MechaJoinDecision.RefusedJobRow or MechaJoinDecision.RefusedQuestRow)
+                {
+                    LastRefusalRow = id;
+                    LastRefusalTick = Environment.TickCount64;
+                }
                 IceLogging.Info($"探針：系統訊息 LogMessage {id}；{RelText()}", Prefix);
                 return;
             }

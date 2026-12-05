@@ -82,6 +82,7 @@ internal static class MechaJoinChain
     private static long lastPressTick;
     private static bool joinableLogged;
     private static MechaPressReason pressFallbackLogged;
+    private static uint pressRefusedRow;
     private static bool teleportedByChain;
     private static DutyReturnCaster? leaveReturner;
     private static MechaReturnReason returnWaitLogged;
@@ -918,6 +919,12 @@ internal static class MechaJoinChain
             joinableLogged = true;
             IceLogging.Info($"遊戲開放加入（模組旗標 0x{(uint)flags:X}）：相對開始 {serverNow - target.Start} 秒；落地後 {SinceLanded()} 秒", Prefix);
         }
+        if (pressRefusedRow == 0 && lastPressTick != 0 && MechaJoinProbe.LastRefusalRow != 0
+            && MechaJoinDecision.RefusalFromOurPress(MechaJoinProbe.LastRefusalTick - lastPressTick))
+        {
+            pressRefusedRow = MechaJoinProbe.LastRefusalRow;
+            IceLogging.Info($"自動加入：按下後 {MechaJoinProbe.LastRefusalTick - lastPressTick} ms 遊戲回拒絕訊息 LogMessage {pressRefusedRow}，本場不再自動按；職業 {Player.JobId}", Prefix);
+        }
         var entry = MechaOpsMonitor.Schedule.FirstOrDefault(e => e.EventStart == target.Start && e.DataRowId == target.Row);
         var r = MechaJoinDecision.DecidePress(new MechaPressInput
         {
@@ -936,6 +943,8 @@ internal static class MechaJoinChain
             Attempts = pressAttempts,
             MsSinceLastAttempt = lastPressTick == 0 ? -1 : now - lastPressTick,
             MsSinceUserPress = MechaJoinProbe.LastJoinButtonTick == 0 ? -1 : now - MechaJoinProbe.LastJoinButtonTick,
+            JobEligible = Player.JobId is >= 8 and <= 18,
+            RefusedRow = pressRefusedRow,
         });
 
         switch (r.Step)
@@ -992,6 +1001,9 @@ internal static class MechaJoinChain
         MechaPressReason.NotJoinable => "The game has not opened joining here yet (you may be outside the event area); it still presses once it opens".Loc(),
         MechaPressReason.Busy => "You are busy (crafting, talking or loading)".Loc(),
         MechaPressReason.AttemptsUsed => "Pressed ?? times without joining".Loc(MechaJoinDecision.MaxPressAttempts),
+        MechaPressReason.JobNotEligible => "Your current job is not a crafter or gatherer - switch to one, then press \"Join\"".Loc(),
+        MechaPressReason.RefusedJob => "The game refused: current job is not a crafter or gatherer - switch job, then press \"Join\"".Loc(),
+        MechaPressReason.RefusedQuest => "The game refused: a required quest is not complete - auto-press stopped for this event".Loc(),
         _ => r.ToString(),
     };
 
@@ -1212,6 +1224,7 @@ internal static class MechaJoinChain
         lastPressTick = 0;
         joinableLogged = false;
         pressFallbackLogged = MechaPressReason.None;
+        pressRefusedRow = 0;
         teleportedByChain = false;
         leaveReturner = null;
         returnWaitLogged = MechaReturnReason.None;

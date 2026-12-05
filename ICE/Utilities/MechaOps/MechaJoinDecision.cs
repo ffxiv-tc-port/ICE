@@ -110,6 +110,9 @@ internal enum MechaPressReason
     Pilot = 8,
     Joined = 9,
     NotAtSite = 10,
+    JobNotEligible = 11,
+    RefusedJob = 12,
+    RefusedQuest = 13,
 }
 
 /// <summary>「自動按加入行動」一輪判斷的輸入（純值）；-1 毫秒＝從沒發生過。</summary>
@@ -130,6 +133,10 @@ internal sealed class MechaPressInput
     public int Attempts { get; init; }
     public long MsSinceLastAttempt { get; init; } = -1;
     public long MsSinceUserPress { get; init; } = -1;
+    /// <summary>目前職業是能工巧匠或大地使者（未設定＝不是，不按）。</summary>
+    public bool JobEligible { get; init; }
+    /// <summary>本場自動按之後遊戲回的拒絕訊息列號（LogMessage 10846 職業、10847 任務）；0＝沒有。</summary>
+    public uint RefusedRow { get; init; }
 }
 
 internal readonly record struct MechaPressResult(MechaPressStep Step, MechaPressReason Reason);
@@ -455,9 +462,17 @@ internal static class MechaJoinDecision
     /// <summary>使用者這麼多毫秒內自己按過加入鈕：先不自動按，加入也算手動。</summary>
     public const long ManualPressWindowMs = 2_000;
 
+    /// <summary>遊戲拒絕加入的 LogMessage：目前職業不是能工巧匠或大地使者／未完成特定任務（台服 7.30 列號）。</summary>
+    public const uint RefusedJobRow = 10846;
+    public const uint RefusedQuestRow = 10847;
+
+    /// <summary>拒絕訊息在自動按之後這麼多毫秒內出現，才算這一下按造成的（加入回應實測 0.1～0.3 秒）。</summary>
+    public static bool RefusalFromOurPress(long msFromPressToRefusal) => msFromPressToRefusal >= 0 && msFromPressToRefusal <= PressRetryMs;
+
     /// <summary>
     /// 到場後要不要自動按「加入行動」。不變式：已加入或駕駛員永遠 None（絕不替駕駛員按）；
     /// 子設定關＝None（照舊提示）；開始＋<see cref="JoinNoticeDelaySec"/> 秒之後按不了的原因一律回 Fallback。
+    /// 職業不是能工巧匠／大地使者＝Fallback（換回來就照常）；本場自動按後遊戲回過拒絕訊息＝本場不再按。
     /// </summary>
     public static MechaPressResult DecidePress(MechaPressInput i)
     {
@@ -471,6 +486,12 @@ internal static class MechaJoinDecision
             return new(MechaPressStep.None, MechaPressReason.NotAtSite);
         if (!i.Available)
             return new(MechaPressStep.Fallback, MechaPressReason.Unavailable);
+        if (i.RefusedRow == RefusedJobRow)
+            return new(MechaPressStep.Fallback, MechaPressReason.RefusedJob);
+        if (i.RefusedRow == RefusedQuestRow)
+            return new(MechaPressStep.Fallback, MechaPressReason.RefusedQuest);
+        if (!i.JobEligible)
+            return new(MechaPressStep.Fallback, MechaPressReason.JobNotEligible);
         if (i.NowServer <= 0 || i.EvStart <= 0)
             return new(MechaPressStep.Wait, MechaPressReason.NotStarted);
 
