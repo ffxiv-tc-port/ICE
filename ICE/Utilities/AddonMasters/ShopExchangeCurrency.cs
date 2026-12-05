@@ -34,17 +34,7 @@ public unsafe class ShopExchangeCurrency : AddonMasterBase<AtkUnitBase>
     /// <summary>這個 addon 目前實際有幾個 AtkValue。診斷用：寫死的索引有沒有超界一看就知道。</summary>
     public int AtkValueCount => Addon == null ? 0 : Addon->AtkValuesCount;
 
-    /// <summary>有邊界檢查的 AtkValue 讀取。超界／指標為空一律回 false，呼叫端自己決定退化行為。</summary>
-    private bool TryGetUInt(int index, out uint value)
-    {
-        value = 0;
-        if (Addon == null || Addon->AtkValues == null)
-            return false;
-        if (index < 0 || index >= Addon->AtkValuesCount)
-            return false;
-        value = Addon->AtkValues[index].UInt;
-        return true;
-    }
+    private bool TryGetUInt(int index, out uint value) => AtkValueRead.TryGetUInt(Addon, index, out value);
 
     public uint CurrencyAmount => TryGetUInt(IdxCurrencyAmount, out var v) ? v : 0;
     public uint NumEntries => TryGetUInt(IdxNumEntries, out var v) ? v : 0;

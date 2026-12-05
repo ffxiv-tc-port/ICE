@@ -21,16 +21,7 @@ public unsafe class Shop : AddonMasterBase<AtkUnitBase>
     /// <summary>這個 addon 目前實際有幾個 AtkValue。診斷用。</summary>
     public int AtkValueCount => Addon == null ? 0 : Addon->AtkValuesCount;
 
-    private bool TryGetUInt(int index, out uint value)
-    {
-        value = 0;
-        if (Addon == null || Addon->AtkValues == null)
-            return false;
-        if (index < 0 || index >= Addon->AtkValuesCount)
-            return false;
-        value = Addon->AtkValues[index].UInt;
-        return true;
-    }
+    private bool TryGetUInt(int index, out uint value) => AtkValueRead.TryGetUInt(Addon, index, out value);
 
     public uint NumEntries => TryGetUInt(2, out var v) ? v : 0;
 

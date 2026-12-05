@@ -19,14 +19,7 @@ public unsafe class HandInMenu
 
     public AtkUnitBase* Base { get; }
 
-    private bool TryGetUInt(int index, out uint value)
-    {
-        value = 0;
-        if (Base == null || Base->AtkValues == null || index < 0 || index >= Base->AtkValuesCount)
-            return false;
-        value = Base->AtkValues[index].UInt;
-        return true;
-    }
+    private bool TryGetUInt(int index, out uint value) => AtkValueRead.TryGetUInt(Base, index, out value);
 
     /// <summary>每一項的 (圖示, 打包的背包種類與格)。</summary>
     public List<(uint Icon, uint Packed)> Entries

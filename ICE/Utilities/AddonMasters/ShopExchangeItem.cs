@@ -29,16 +29,7 @@ public unsafe class ShopExchangeItem : AddonMasterBase<AtkUnitBase>
 
     public int AtkValueCount => Addon == null ? 0 : Addon->AtkValuesCount;
 
-    private bool TryGetUInt(int index, out uint value)
-    {
-        value = 0;
-        if (Addon == null || Addon->AtkValues == null)
-            return false;
-        if (index < 0 || index >= Addon->AtkValuesCount)
-            return false;
-        value = Addon->AtkValues[index].UInt;
-        return true;
-    }
+    private bool TryGetUInt(int index, out uint value) => AtkValueRead.TryGetUInt(Addon, index, out value);
 
     public uint TotalItems => TryGetUInt(IdxTotalItems, out var v) ? v : 0;
     public uint NumEntries => TryGetUInt(IdxNumEntries, out var v) ? v : 0;
