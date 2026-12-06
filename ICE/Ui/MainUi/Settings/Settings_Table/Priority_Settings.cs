@@ -67,10 +67,10 @@ namespace ICE.Ui.SettingTabs
                 C.Save();
             }
             ImGuiEx.HelpMarker(
-                ("Checked missions without a gold star always come first. When none of them can be taken this round, Provisional Grind takes the open mission on the board that gives the most Phaenna Exploration Vouchers, checked or not, gold or not.\n" +
+                ("Checked missions without a gold star always come first. When none of them can be taken this round, Provisional Grind takes the open mission on the board that gives the most Phaenna Exploration Vouchers per minute (vouchers / that mission's average time in your records), checked or not, gold or not. If one of them has no time record yet, it uses the most vouchers instead (same vouchers: shorter estimated time first) and says so once in chat.\n" +
                 "When the next checked mission's opening can be predicted, only gap filling does this, and only with a mission that finishes before the opening (gap filling must be on).\n" +
                 "When nothing can be predicted, when only critical missions or sequential missions waiting for an earlier step are left, or when every checked mission is gold or not offered yet, it takes one right away instead of waiting or stopping.\n" +
-                "Skipped: missions set to manual, missions ICE cannot run, missions the game refused, and other jobs without a usable gearset. Same vouchers: the current job first.\n" +
+                "Skipped: missions set to manual, missions ICE cannot run, missions the game refused, and other jobs without a usable gearset. Ties: more vouchers, then shorter time, then the current job.\n" +
                 "Off: unchanged - wait, or stop when every checked mission is gold.").Loc());
         }
 

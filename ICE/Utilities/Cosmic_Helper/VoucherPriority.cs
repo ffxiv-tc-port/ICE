@@ -104,8 +104,22 @@ internal static class VoucherPriority
     /// <param name="Demoted">本場連續沒金星而降級（排在票據之前判，免得一直重挑做不好的）。</param>
     /// <param name="Skipped">手動模式、ICE 跑不動、被遊戲拒絕暫停中：一律不接。</param>
     /// <param name="ExpectedSec">每次成功交件的預估秒數（含放棄耗時；沒紀錄用時限估）；0＝不知道，不拿來比。</param>
+    /// <param name="EstimatedSec"><paramref name="ExpectedSec"/> 是沒有交件紀錄、用任務時限估的。</param>
     internal readonly record struct FillRow(uint Id, double Vouchers, bool JobUsable, bool SameJob, int JobRank, bool Demoted, int BoardOrder,
-                                            bool Skipped = false, double ExpectedSec = 0);
+                                            bool Skipped = false, double ExpectedSec = 0, bool EstimatedSec = false);
+
+    /// <summary>可以當補位候選：給票據、職業做得了、沒被跳過。</summary>
+    internal static bool FillEligible(FillRow r) => r.Vouchers > 0 && r.JobUsable && !r.Skipped;
+
+    /// <summary>有交件紀錄算出來的耗時（取整秒後仍是正數）；用時限估的、不知道的都不算。</summary>
+    internal static bool KnownTime(FillRow r) => !r.EstimatedSec && Math.Round(r.ExpectedSec) > 0;
+
+    /// <summary>每分鐘票據＝票據 ÷ 取整秒的預估耗時 × 60；耗時取整後不是正數回 0。</summary>
+    internal static double PerMinute(FillRow r)
+    {
+        var sec = Math.Round(r.ExpectedSec);
+        return sec > 0 ? r.Vouchers * 60 / sec : 0;
+    }
 
     /// <summary>限定任務模式這一輪的結局（沒接到勾選任務之後）。</summary>
     internal enum RoundOutcome { Picked, Wait, Retry, Unpredictable, CriticalOnly, UnlockOnly, NothingChecked, AllLocked }
@@ -118,27 +132,47 @@ internal static class VoucherPriority
         => voucherPriority && fillOn && outcome is RoundOutcome.Unpredictable or RoundOutcome.CriticalOnly or RoundOutcome.UnlockOnly
                                                    or RoundOutcome.NothingChecked or RoundOutcome.AllLocked;
 
+    internal static FillRow? ChooseFill(IEnumerable<FillRow> rows) => ChooseFill(rows, out _);
+
     /// <summary>
-    /// 限定任務模式的票據補位：任務板上給票據、職業做得了的，照 (沒降級, 票據多, 預估耗時短（取整秒；兩邊都知道才比）,
-    /// 不用換職業, 職業優先度, 任務板順序) 挑第一個；沒有＝null。
-    /// 不看勾選與金星（補位本來就是勾選的都沒得做時才用）。
+    /// 限定任務模式的票據補位：任務板上給票據、職業做得了的挑第一個；沒有＝null。不看勾選與金星（勾選的都沒得做時才用）。
+    /// 候選全都有耗時紀錄（<see cref="KnownTime"/>）＝<paramref name="byRate"/>：照 (沒降級, 每分鐘票據多, 票據多, 預估耗時短,
+    /// 不用換職業, 職業優先度, 任務板順序)；有任一個沒紀錄＝整輪退回 (沒降級, 票據多, 預估耗時短（取整秒；兩邊都知道才比）, …)。
     /// </summary>
-    internal static FillRow? ChooseFill(IEnumerable<FillRow> rows)
+    /// <remarks>整輪二選一而不是逐對判斷：混著比不可遞移，挑到誰會跟輸入順序有關。</remarks>
+    internal static FillRow? ChooseFill(IEnumerable<FillRow> rows, out bool byRate)
     {
-        FillRow? best = null;
+        var eligible = new List<FillRow>();
         foreach (var r in rows)
         {
-            if (r.Vouchers <= 0 || !r.JobUsable || r.Skipped)
-                continue;
-            if (best is not { } b || FillBefore(r, b))
+            if (FillEligible(r))
+                eligible.Add(r);
+        }
+        byRate = eligible.Count > 0;
+        foreach (var r in eligible)
+        {
+            if (!KnownTime(r))
+                byRate = false;
+        }
+
+        FillRow? best = null;
+        foreach (var r in eligible)
+        {
+            if (best is not { } b || FillBefore(r, b, byRate))
                 best = r;
         }
         return best;
     }
 
-    private static bool FillBefore(FillRow a, FillRow b)
+    private static bool FillBefore(FillRow a, FillRow b, bool byRate)
     {
         if (a.Demoted != b.Demoted) return !a.Demoted;
+        if (byRate)
+        {
+            var ra = PerMinute(a);
+            var rb = PerMinute(b);
+            if (ra != rb) return ra > rb;
+        }
         if (a.Vouchers != b.Vouchers) return a.Vouchers > b.Vouchers;
         if (a.ExpectedSec > 0 && b.ExpectedSec > 0)
         {
