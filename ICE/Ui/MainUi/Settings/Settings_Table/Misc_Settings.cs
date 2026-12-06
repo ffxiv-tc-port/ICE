@@ -880,7 +880,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                                       "anything it cannot identify) it holds off.\n" +
                                       "It never moves you, turns you, hands in, signs up, or does anything as a pilot.\n" +
                                       "It stops by itself when the event ends, when you leave or your role changes, when ICE " +
-                                      "is stopped (including the TCToolbox emergency stop), or when one of your targets " +
+                                      "is stopped by you (Stop button, /ice stop, the TCToolbox emergency stop) or stops on an error, or when one of your targets " +
                                       "nearby vanishes while you had not cast - and says so in chat.\n" +
                                       "Loading in, changing zone or logging in never starts it; press Start for every event.").Loc());
                 }

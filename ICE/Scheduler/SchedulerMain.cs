@@ -58,11 +58,16 @@ namespace ICE.Scheduler
         {
             IceLogging.Debug("Stopping the plugin state", "[Schedular - Disable Plugin]");
             RecordStop(stopReason);
-            // 🔴 ICE.Disable（TCToolbox 急停）也走這裡：排程是不是 Idle 都要停機甲協助員自動施放與自動參加（整串）。
-            // 停的範圍不分原因（ICE 自己停手也連帶停整串，是否要分開待使用者裁）；只有聊天欄文字照實寫。
-            var chainStopText = StopReasons.ChainStopText(stopReason);
-            MechaJoinChain.Stop(chainStopText, chat: true);
-            MechaAutoCast.Stop(chainStopText, chat: true);
+            // 🔴 ICE.Disable（TCToolbox 急停）也走這裡，排程是不是 Idle 都要判。範圍見 StopReasons.StopsMechaChain：
+            // ICE 自己停手（沒任務、工具經驗滿、達標）不連帶停協助員整串與自動施放（使用者裁定）。
+            if (StopReasons.StopsMechaChain(stopReason))
+            {
+                var chainStopText = StopReasons.ChainStopText(stopReason);
+                MechaJoinChain.Stop(chainStopText, chat: true);
+                MechaAutoCast.Stop(chainStopText, chat: true);
+            }
+            else
+                NoteMechaKeepsRunning(stopReason);
             P.TaskManager.Abort();
             State = IceState.Idle;
             Handlers.YesAlreadyManager.Tick();
@@ -86,8 +91,9 @@ namespace ICE.Scheduler
                 }
             }
 
-            // 具名壓制租約還回去：ICE 停了就沒有理由再擋著 AutoRetainer。
-            P.AutoRetainer?.ReleaseNow("ICE 的自動化被停用");
+            // 具名壓制租約還回去；整串還在跑而且要壓住 AutoRetainer 時留著（每幀的 Sync 照同一條件續租）。
+            if (!MechaJoinChain.HoldAutoRetainer)
+                P.AutoRetainer?.ReleaseNow("ICE 的自動化被停用");
 
             // 宇宙製作的臨時求解器也一併還給 Artisan：ICE 停了就沒有理由再影響
             // 使用者自己手動製作那些配方。沒有覆寫在身上時這一支第一行就回去。
@@ -95,6 +101,17 @@ namespace ICE.Scheduler
             FinalQualityTarget.ClearAll("ICE 的自動化被停用");
 
             return true;
+        }
+
+        /// <summary>ICE 自己停手、協助員整串或自動施放還在跑：收回整串的暫停要求，聊天欄說明一次它們照常繼續。</summary>
+        private static void NoteMechaKeepsRunning(string stopReason)
+        {
+            if (!MechaJoinChain.Running && !MechaAutoCast.Running)
+                return;
+            MechaJoinIcePause.Withdraw("ICE 自己停下", forgetPause: false);
+            IceLogging.Info($"ICE 自己停下（{stopReason}），協助員自動參加={(MechaJoinChain.Running ? "繼續" : "沒在跑")}、自動施放={(MechaAutoCast.Running ? "繼續" : "沒在跑")}",
+                            "[Schedular - Disable Plugin]");
+            IceLogging.ChatInfo("??; ground support auto-join / auto-cast keeps running. Press their Stop button to end them.".Loc(StopReasons.ChainStopText(stopReason)), "[I.C.E.]");
         }
 
         /// <summary>流程自己決定停手時的收尾：先把狀態設回 Idle，再通知 TataruPraise／NotificationMaster（順序固定）。</summary>

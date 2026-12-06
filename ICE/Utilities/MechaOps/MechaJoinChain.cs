@@ -9,7 +9,7 @@ using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 namespace ICE.Utilities.MechaOps;
 
 // 本檔契約（紅線例外：協助員整串 報名→傳送→等待→加入→開始，使用者裁決）：
-//  - 每次手動開始／停止、設定預設關、Running 不持久化；中選駕駛員就整串停並提示；DisablePlugin（含 ICE.Disable 急停）一律停。
+//  - 每次手動開始／停止、設定預設關、Running 不持久化；中選駕駛員就整串停並提示；DisablePlugin 照 StopReasons.StopsMechaChain 停（使用者停止、ICE.Disable 急停、離區、出錯；ICE 自己沒事做不停）。
 //  - Talk 只在目標是這個 NPC（或沒有目標）時翻頁、文字等於 TALK_CHOICES2 的選項、文字等於 QUESTION 的確認框「是」；絕不用索引、絕不點 _ToDoList（加入走 MechaJoinPress）。
 //  - 對話期間 YesAlready／TextAdvance 被 YesAlreadyManager 暫停；YesAlready 有載入卻鎖不到就不對話。
 //  - 不跨幀保存原生指標：NPC 只存 GameObjectId、每次照 id 重找；視窗每次照名字重找。時機判斷在 MechaJoinDecision。

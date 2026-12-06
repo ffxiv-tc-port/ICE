@@ -11,7 +11,7 @@ namespace ICE.Utilities.MechaOps;
 //  - 只自動按協助員的宇宙工具（法恩娜兩招；渴望灣兩招為試行）：本檔不移動、不轉向、不繳交、不報名、不碰駕駛員；
 //    「自動移動」開著時移動與繳交由 MechaMoveController 做，它只能擋施放、不能多放。
 //  - 每場手動開始；總開關預設關；載入、進區、登入都不會自己開始（Running 不持久化）。
-//  - SchedulerMain.DisablePlugin（ICE.Disable／TCToolbox 急停）一律停；決策在 MechaAutoDecision（純函式）。
+//  - SchedulerMain.DisablePlugin 照 StopReasons.StopsMechaChain 停（ICE.Disable／TCToolbox 急停一定停）；決策在 MechaAutoDecision（純函式）。
 //  - 不跨幀保存原生指標：ObjectTable 每輪抄成純值；ActionManager 每次現取。
 
 /// <summary>協助員自動施放的執行期狀態機。只在 Framework 執行緒呼叫。</summary>

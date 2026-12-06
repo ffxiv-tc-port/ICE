@@ -94,8 +94,8 @@ internal static class MechaJoinRow
             "If that is off or does not work, it asks you to press it yourself 5 seconds after the start.\n" +
             "It skips an event (and says why in chat) when it is too late, the NPC text does not match, the teleport does not happen, " +
             "you have a mission of your own in progress, or your job is not a crafter or gatherer.\n" +
-            "It stops when you press Stop, ICE is stopped (including the TCToolbox emergency stop), you leave the zone, " +
-            "log out, or the auto-cast self-check triggers. Loading in, changing zone or logging in never starts it.").Loc();
+            "It stops when you press Stop, you stop ICE (its Stop button, /ice stop, the TCToolbox emergency stop) or ICE stops on an error, you leave the zone, " +
+            "log out, or the auto-cast self-check triggers. It keeps going when ICE stops by itself because it has nothing to do (no mission, tool XP full, goal reached). Loading in, changing zone or logging in never starts it.").Loc();
 
     private static string Clock(long seconds)
     {

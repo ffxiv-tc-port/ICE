@@ -23,6 +23,13 @@ internal static class StopReasons
     /// <summary>轉盤（WKSLottery）轉完。</summary>
     internal const string GambaDone = "gamba_done";
 
+    /// <summary>
+    /// 這個停止要不要連帶停協助員自動參加（整串）與自動施放：使用者停止、IPC Disable（含急停）、離區、出錯才停。
+    /// ICE 自己停手（沒任務、工具經驗滿、達標、做完這個就停、轉盤轉完）不停；不認得的代碼一律停（寧可多停）。
+    /// </summary>
+    internal static bool StopsMechaChain(string stopReason)
+        => stopReason is not (NoMission or ToolXpFull or GoalReached or StopAfterCurrent or GambaDone);
+
     /// <summary>ICE 停止連帶停協助員自動參加／自動施放時，聊天欄照實說明的原因（已在地化）；只有 IPC Disable 才是急停那條路。</summary>
     internal static string ChainStopText(string stopReason) => stopReason switch
     {
