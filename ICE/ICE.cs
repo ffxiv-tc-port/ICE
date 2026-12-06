@@ -65,6 +65,7 @@ public sealed partial class ICE : IDalamudPlugin
     internal IceCosmicExplorationIPC IceIpc;
     // 具名壓制租約：ICE 在跑的時候請 AutoRetainer 別去跑僱員／換角色（見 AutoRetainerIPC 的註解）。
     internal AutoRetainerIPC AutoRetainer;
+    internal AutoRetainerRoundTripIPC AutoRetainerRoundTrip;
 
     public ICE(IDalamudPluginInterface pi, Dalamud.Game.ISigScanner sigScanner)
     {
@@ -101,6 +102,7 @@ public sealed partial class ICE : IDalamudPlugin
         AutoHook = new();
         IceIpc = new();
         AutoRetainer = new();
+        AutoRetainerRoundTrip = new();
 
         // all the windows
         windowSystem = new();
@@ -160,6 +162,7 @@ public sealed partial class ICE : IDalamudPlugin
         CraftFailureWatcher.Enable();
         // 任務結束訊息：遊戲宣告評價已定時直接交件，不靠 ICE 自己數。
         MissionEndWatcher.Enable();
+        AutoRetainerOverdue.Enable();
         Svc.PluginInterface.UiBuilder.OpenMainUi += () =>
         {
             mainWindow.IsOpen = true;
@@ -241,6 +244,8 @@ public sealed partial class ICE : IDalamudPlugin
         // 📌 冪等：該不該壓著只看 SchedulerMain.State，所以任何沒有走 Enable/DisablePlugin
         //    的狀態變化（例如錯誤路徑直接把 State 設回 Idle）也會在下一幀被對齊。
         AutoRetainer?.Sync(SchedulerMain.State != IceState.Idle || MechaJoinChain.HoldAutoRetainer);
+        // AutoRetainer 逾期提醒與按下「跑一輪就回來」後等 ICE 停：沒開提醒也沒在等時只判幾個布林。
+        AutoRetainerOverdue.Tick();
         // 🔴 同樣放在 Player.Available 的判斷**外面**：登出／跨區正是排程停下來、
         //    該把 AutoHook 還回去的時機。📌 沒借用時第一行就回去，不做任何 IPC。
         AutoHook?.SyncBorrow(SchedulerMain.State != IceState.Idle);
@@ -292,6 +297,7 @@ public sealed partial class ICE : IDalamudPlugin
         GenericHelpers.Safe(MechaContextMenu.Disable);
         GenericHelpers.Safe(CraftFailureWatcher.Disable);
         GenericHelpers.Safe(MissionEndWatcher.Disable);
+        GenericHelpers.Safe(AutoRetainerOverdue.Disable);
         GenericHelpers.Safe(TextAdvancedManager.UnlockTA);
         GenericHelpers.Safe(YesAlreadyManager.Unlock);
         // 守衛的 AddonLifecycle 監聽器：本 pin 卸載時會自動拆，但仍主動拆乾淨、不留指向本組件的委派。

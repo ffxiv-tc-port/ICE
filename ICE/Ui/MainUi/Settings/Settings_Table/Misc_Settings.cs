@@ -48,6 +48,8 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 AutoUse();
                 Separator();
                 RepairSettings();
+                Separator();
+                AutoRetainerSettings();
             }
 
             if (SettingsSearch.Section("Mount Settings".Loc(), "ICESecMount"))

@@ -281,6 +281,24 @@ namespace ICE.Ui
             }
             ImGui.SameLine();
             ImGui.Checkbox("Stop after current mission".Loc() + "###ICEOverlayStopAfterCurrent", ref Mission_Settings.StopAfterCurrent);
+            // AutoRetainer 逾期提醒過、還沒處理：給一顆「跑一輪就回來」；按了在等 ICE 停就只顯示狀態。
+            if (AutoRetainerOverdue.Pending)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(ImGuiColors.DalamudYellow, "AutoRetainer runs after this mission".Loc());
+            }
+            else if (AutoRetainerOverdue.Reminded)
+            {
+                ImGui.SameLine();
+                var arOk = AutoRetainerOverdue.CanRequest(out var arWhy);
+                using (ImRaii.Disabled(!arOk))
+                {
+                    if (ImGui.SmallButton("Run once and return".Loc() + "###ICEOverlayArRoundTrip"))
+                        AutoRetainerOverdue.Request("浮動視窗按鈕");
+                }
+                if (!arOk && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    Utilities.ImGuiTools.ImGui_Tools.TooltipInDisabled(arWhy);
+            }
 
             ImGuiHelpers.ScaledDummy(2);
             ImGui.Separator();

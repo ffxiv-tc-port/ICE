@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility.Raii;
 using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using ICE.Config;
+using ICE.Utilities.Cosmic_Helper;
 using ICE.Ui.DebugWindowTabs;
 using ICE.Utilities.ImGuiTools;
 using ICE.Utilities.MechaOps;
@@ -171,6 +172,60 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.RepairPercent = (int)repairAmount;
                         C.SaveDebounced();
                     }
+                }
+            }
+        }
+
+        private static void AutoRetainerSettings()
+        {
+            var arTitle = "AutoRetainer".Loc();
+            if (SettingsSearch.Group(arTitle))
+            {
+                ImGuiEx.IconWithText(FontAwesomeIcon.UserClock, arTitle);
+                ImGui.Dummy(new Vector2(0, 5));
+            }
+
+            var remindLabel = "Remind me when AutoRetainer ventures are overdue while ICE runs".Loc();
+            var remindHelp = ("Off by default. While ICE is running, ICE reads AutoRetainer's venture timers once a minute. When the retainer that has waited longest finished its venture at least this many minutes ago, it says so once in chat with a [Run once and return] link, then not again for 30 minutes.\n" +
+                              "The link and the button below ask AutoRetainer to run its own \"Run once and return\". If ICE is running, ICE first ticks \"Stop after current mission\" and starts AutoRetainer only after ICE stops normally; untick it, press Stop or use the emergency stop to cancel.\n" +
+                              "ICE never switches to AutoRetainer by itself. Ventures that finished more than a day ago are ignored (characters outside AutoRetainer's rotation). Start ICE again yourself when you are back.").Loc();
+            if (SettingsSearch.Row(remindLabel, remindHelp))
+            {
+                bool remind = C.ArOverdueReminder;
+                if (ImGui.Checkbox(remindLabel + "###ICEArOverdueReminder", ref remind))
+                {
+                    C.ArOverdueReminder = remind;
+                    C.Save();
+                }
+                ImGuiEx.HelpMarker(remindHelp);
+
+                int minutes = ArOverdueRules.ClampThreshold(C.ArOverdueReminderMinutes);
+                ImGui.SetNextItemWidth(UiScale.Px(150));
+                if (ImGui.SliderInt("Overdue minutes".Loc() + "###ICEArOverdueMinutes", ref minutes, ArOverdueRules.MinThresholdMin, ArOverdueRules.MaxThresholdMin)
+                    && minutes != C.ArOverdueReminderMinutes)
+                {
+                    C.ArOverdueReminderMinutes = minutes;
+                    C.SaveDebounced();
+                }
+
+                ImGui.SameLine();
+                if (AutoRetainerOverdue.Last is { } s)
+                    ImGui.TextColored(ImGuiColors.DalamudGrey, "Last check: ?? overdue, oldest ?? min".Loc(s.Overdue, s.OldestMin));
+                else
+                    ImGui.TextColored(ImGuiColors.DalamudGrey3, "Last check: ?".Loc());
+
+                var canRequest = AutoRetainerOverdue.CanRequest(out var why);
+                using (ImRaii.Disabled(!canRequest))
+                {
+                    if (ImGui.Button("Run once and return".Loc() + " (AutoRetainer)###ICEArRoundTrip"))
+                        AutoRetainerOverdue.Request("設定頁按鈕");
+                }
+                if (!canRequest && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui_Tools.TooltipInDisabled(why);
+                if (!canRequest)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextColored(ImGuiColors.DalamudGrey3, why);
                 }
             }
         }

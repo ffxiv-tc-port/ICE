@@ -714,6 +714,10 @@ namespace ICE.Config
         public bool CriticalFirstDuringAlert { get; set; } = true;
         /// <summary>前往下一個採集／釣魚任務前，預測先用宇宙返回回基地比直飛快才先回基地（Task_HubShortcut）。預設關。</summary>
         public bool TravelViaHubWhenFaster { get; set; } = false;
+        /// <summary>ICE 跑的時候 AutoRetainer 探險逾期超過門檻就在聊天欄提醒一次（AutoRetainerOverdue）。預設關。</summary>
+        public bool ArOverdueReminder { get; set; } = false;
+        /// <summary>提醒門檻：逾期最久的僱員已逾期幾分鐘（夾在 10～180）。</summary>
+        public int ArOverdueReminderMinutes { get; set; } = 30;
         public bool ShowDebugGatherInfo { get; set; } = false;
 
         /// <summary>
