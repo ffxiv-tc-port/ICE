@@ -149,8 +149,11 @@ namespace ICE.Scheduler.Tasks
                 IceLogging.Debug($"NPC: {npcEntry.Name} | {npcEntry.NpcId} | Zone: {zoneId}");
             }
 
-            return NpcApproach.Step(npcEntry);
+            return NpcApproach.Step(npcEntry, stall: RepairStall);
         }
+
+        private static readonly NavStallGuard RepairStall = new("前往修理 NPC 的移動");
+
         public static unsafe bool? RepairAtNpc()
         {
             if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Repair, out var npcEntry))

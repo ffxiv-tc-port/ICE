@@ -18,13 +18,14 @@ namespace ICE.Scheduler.Tasks
         private static bool PathfoundToRed = false;
         private static int PreviousScore = 0;
         private static bool HasInteracted = false;
+        private static readonly NavStallGuard TurninStall = new("前往緊急任務繳交點的移動");
         private static int TickRate = 0;
 
         public static void Enqueue()
         {
             // 這三個跟 Task_AbandonMission 是同一組收尾任務，同樣可能卡在區域切換／視窗等待上，
             // 用 NeoTaskManager 的 30 秒預設逾時 + AbortOnTimeout 會把整個佇列清掉。
-            P.TaskManager.Enqueue(() => TurninMission(), "Turning in the mission to the moon gods", Utils.TaskConfig);
+            P.TaskManager.Enqueue(() => TurninMission(), "Turning in the mission to the moon gods", Utils.NavWaitTaskConfig);
             P.TaskManager.Enqueue(() => JobSwapCheck(), "Checking to see if you need to swap jobs", Utils.TaskConfig);
             P.TaskManager.Enqueue(() => GoldCheck(), "Checking if Gold Check Task needs to be completed", Utils.TaskConfig);
             P.TaskManager.Enqueue(() => CommandCheck(), "Checking for post mission commands", Utils.TaskConfig);
@@ -118,6 +119,7 @@ namespace ICE.Scheduler.Tasks
                                 IceLogging.Debug("Attempting to turnin/chekcing if we need to navmesh stop");
                             }
 
+                            TurninStall.Reset();
                             if (P.Navmesh.IsRunning())
                             {
                                 if (EzThrottler.Throttle("Telling navmesh to stop"))
@@ -165,6 +167,13 @@ namespace ICE.Scheduler.Tasks
                             // （location 已在上面 critical 分支的開頭查過，這裡沿用。）
                             if (expectedLocation is { } expectedPos)
                             {
+                                // 重算後要重新挑點送路：PathfoundToRed 不放掉的話 vnav 停了就不會再送。
+                                if (TurninStall.Tick(expectedPos))
+                                {
+                                    PathfoundToRed = false;
+                                    return false;
+                                }
+
                                 if (collectionPoint == null)
                                 {
                                     // We still need to get within range of it. So just going to tell it to pathfind and moveto if it wasn't already.

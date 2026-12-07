@@ -18,7 +18,7 @@ namespace ICE.Scheduler.Tasks
             // 整個佇列被中止後又從頭開始，永遠回報不了（狀態一直停在 HubReturn）。
             P.TaskManager.EnqueueMulti
             (
-                new(PathToRelicNPC, "Heading to the relic NPC for turnin", Utils.TaskConfig),
+                new(PathToRelicNPC, "Heading to the relic NPC for turnin", Utils.NavWaitTaskConfig),
                 new(TalkToResearchWay, "Talk to researchway", Utils.TaskConfig),
                 new(SelectReport, "Selecting Report", Utils.TaskConfig),
                 new(SelectRelicClass, "Selecting the class to turnin on", Utils.TaskConfig)
@@ -33,8 +33,10 @@ namespace ICE.Scheduler.Tasks
                 return true;
             }
 
-            return NpcApproach.Step(npcEntry);
+            return NpcApproach.Step(npcEntry, stall: RelicStall);
         }
+
+        private static readonly NavStallGuard RelicStall = new("前往靈器 NPC 的移動");
 
         public static bool? TalkToResearchWay()
         {

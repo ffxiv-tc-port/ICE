@@ -1,3 +1,4 @@
+using System.Numerics;
 using ICE.Utilities;
 
 int checks = 0;
@@ -117,6 +118,67 @@ for (var i = 0; i < Max; i++)
 Check(!b.TryUse(now + Max), "local recovery beyond budget refused");
 Check(b.Evaluate(T, T, now) == NavStallAction.None, "cooldown also applies after local recovery");
 Check(b.Evaluate(T, T, now + Max + T) == NavStallAction.GiveUp, "shared budget: vnav stall after local recoveries -> give up");
+
+// ── 距離判到達的等待（NpcApproach 修理／靈器、走回製作位置、緊急任務繳交點）共用 NavWaitWatch ──
+var npc = new Vector3(100, 0, 100);
+const long D = NavWaitWatch.DeadlineMs;
+
+// 端點回 0／缺端點（讀到 0）＝期限內永遠不動作；vnav 沒在跑時不看沒有進展的值（停了由呼叫端照舊重送）。
+var w = new NavWaitWatch();
+now = 10_000_000;
+var t0 = now;
+for (long t = 0; t < D; t += 1000)
+    Check(w.Step(npc, running: true, noProgressMs: 0, nowMs: t0 + t) == NavWaitAction.None, "wait: 0 -> never acts within deadline");
+w = new NavWaitWatch();
+Check(w.Step(npc, running: false, noProgressMs: int.MaxValue, nowMs: now) == NavWaitAction.None, "wait: not running -> value ignored");
+
+// 門檻前不動作、跨過才重算；重試用完才停；停了之後同一趟不再回報。
+w = new NavWaitWatch();
+now = 20_000_000;
+Check(w.Step(npc, true, T - 1, now) == NavWaitAction.None, "wait: below threshold");
+Check(w.Step(npc, true, T, now) == NavWaitAction.Recompute && w.Used == 1, "wait: recompute #1");
+for (var n = 2; n <= Max; n++)
+{
+    now += T;
+    Check(w.Step(npc, false, 0, now) == NavWaitAction.None, $"wait: stopped, caller re-sends #{n}");
+    now += T;
+    Check(w.Step(npc, true, T, now) == NavWaitAction.Recompute && w.Used == n, $"wait: recompute #{n}");
+}
+now += T;
+Check(w.Step(npc, true, T, now) == NavWaitAction.GiveUp, "wait: budget used -> give up");
+now += T;
+Check(w.Step(npc, true, int.MaxValue, now) == NavWaitAction.None, "wait: give up only once");
+
+// 同一個 NPC 位置（實際送路點每次隨機）共用額度；換目的地超過 1 米＝新的一趟。
+w = new NavWaitWatch();
+now = 30_000_000;
+Check(w.Step(npc, true, T, now) == NavWaitAction.Recompute && w.Used == 1, "wait: first stall");
+now += T;
+Check(w.Step(npc + new Vector3(0.5f, 0, 0), true, T, now) == NavWaitAction.Recompute && w.Used == 2, "wait: same target within 1 m keeps budget");
+now += T;
+Check(w.Step(npc + new Vector3(5, 0, 0), true, T, now) == NavWaitAction.Recompute && w.Used == 1, "wait: new target resets budget");
+
+// 隔 60 秒以上才又進來＝新的一趟（額度與期限都歸零）。
+w = new NavWaitWatch();
+now = 40_000_000;
+Check(w.Step(npc, true, T, now) == NavWaitAction.Recompute && w.Used == 1, "wait: trip A stall");
+now += NavWaitWatch.NewTripGapMs + 1;
+Check(w.Step(npc, true, T, now) == NavWaitAction.Recompute && w.Used == 1, "wait: after long gap budget restarts");
+
+// 走到了（Reset）＝下一趟從頭。
+w.Reset();
+Check(w.Step(npc, true, T, now + 1) == NavWaitAction.Recompute && w.Used == 1, "wait: reset on arrival");
+
+// 整趟期限：時間到不往下做，回 DeadlineExceeded（呼叫端停 ICE），只回一次；沒進展值是 0（舊版 vnav）也一樣。
+w = new NavWaitWatch();
+now = 50_000_000;
+t0 = now;
+for (long t = 0; t < D; t += 30_000)
+    Check(w.Step(npc, (t / 30_000) % 2 == 0, 0, t0 + t) == NavWaitAction.None, "wait: before deadline");
+Check(w.Step(npc, true, 0, t0 + D) == NavWaitAction.DeadlineExceeded, "wait: deadline -> stop, not proceed");
+Check(w.Step(npc, true, T, t0 + D + 1000) == NavWaitAction.None, "wait: deadline reported once");
+// 任務管理器的保險時限晚於期限。
+Check(D + 60_000 <= int.MaxValue, "task limit fits int");
 
 Console.WriteLine($"NavStall: all {checks} checks passed");
 

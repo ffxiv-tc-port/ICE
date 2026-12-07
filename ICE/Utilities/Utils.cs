@@ -67,6 +67,12 @@ public static unsafe class Utils
     }
     public static TaskManagerConfiguration TaskConfig => new(timeLimitMS: 10 * 60 * 3000, abortOnTimeout: false);
 
+    /// <summary>
+    /// 含 <see cref="NavStallGuard"/> 的移動步驟用：期限由 guard 自己判（到了停 ICE），這裡的時限晚一分鐘、逾時清佇列，只當保險，
+    /// 不像 <see cref="TaskConfig"/> 那樣時間到就丟掉這一步、在原地往下做。
+    /// </summary>
+    public static TaskManagerConfiguration NavWaitTaskConfig => new(timeLimitMS: (int)NavWaitWatch.DeadlineMs + 60_000, abortOnTimeout: true);
+
     public static unsafe void SetFlagForNPC(uint territoryId, float x, float y)
     {
         var map = ExcelHelper.TerritorySheet.GetRow(territoryId).Map.Value;

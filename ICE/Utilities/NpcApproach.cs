@@ -20,7 +20,8 @@ internal static class NpcApproach
     /// 契約：只在框架執行緒呼叫；停導航只停 ICE 自己發起的路徑（<see cref="IPC.NavmeshIPC.StopOwn"/>）。
     /// </summary>
     /// <param name="requireNavmeshInstalled">vnavmesh 沒載入就原地等、不呼叫任何導航端點（兌換流程原本的做法）。</param>
-    public static bool Step(NpcData.NPCInfo npc, bool requireNavmeshInstalled = false)
+    /// <param name="stall">給了就套用卡住處理（以 NPC 位置當這一趟的目的地，因為實際送路的點每次隨機）；不給＝同改前。</param>
+    public static bool Step(NpcData.NPCInfo npc, bool requireNavmeshInstalled = false, NavStallGuard? stall = null)
     {
         if (requireNavmeshInstalled && !P.Navmesh.Installed)
             return false;
@@ -31,12 +32,16 @@ internal static class NpcApproach
             return false;
         }
 
+        if (stall != null && stall.Tick(npc.NpcLocation))
+            return false;
+
         var distance = Player.DistanceTo(npc.NpcLocation);
         if (distance <= ArrivedRange)
         {
             if (!P.Navmesh.IsRunning())
             {
                 IceLogging.Debug($"Distance to the npc is correct: {npc.Name}");
+                stall?.Reset();
                 return true;
             }
 
@@ -44,6 +49,7 @@ internal static class NpcApproach
             {
                 var r = P.Navmesh.StopOwn();
                 IceLogging.Info($"已走到 {npc.Name} 附近，停下導航：{r.Why}（{r.Kind}）", "[NpcApproach]");
+                stall?.Reset();
                 return true;
             }
 

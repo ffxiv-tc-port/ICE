@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Numerics;
 
 namespace ICE.Utilities;
 
@@ -75,6 +76,77 @@ internal sealed class NavStallBudget
         }
         used++;
         return NavStallAction.Recompute;
+    }
+}
+
+internal enum NavWaitAction
+{
+    None,
+    Recompute,
+    GiveUp,
+    DeadlineExceeded,
+}
+
+/// <summary>
+/// 「用距離判到達、vnav 停了會自己重送」的等待共用判斷：同一趟（同一個目的地）共用 <see cref="NavStallBudget"/>，
+/// 另加整趟期限，到了回 <see cref="NavWaitAction.DeadlineExceeded"/>（呼叫端停 ICE，不往下做）。
+/// 換目的地超過 <see cref="SameTargetDistance"/> 米，或隔 <see cref="NewTripGapMs"/> 以上才又進來＝新的一趟，全部歸零。
+/// 停下（GiveUp／DeadlineExceeded）之後同一趟只回 None。
+/// </summary>
+internal sealed class NavWaitWatch
+{
+    internal const long DeadlineMs = 30 * 60 * 1000;
+    internal const long NewTripGapMs = 60_000;
+    internal const float SameTargetDistance = 1.0f;
+
+    private readonly NavStallBudget budget = new();
+    private Vector3 target;
+    private long tripStartMs;
+    private long lastCallMs;
+    private bool started;
+    private bool stopped;
+
+    internal int Used => budget.Used;
+
+    internal void Reset()
+    {
+        started = false;
+        stopped = false;
+        budget.Reset();
+    }
+
+    /// <param name="running">vnav 路徑在跑（沒在跑時只看期限，不讀沒有進展的值）。</param>
+    internal NavWaitAction Step(Vector3 dest, bool running, int noProgressMs, long nowMs)
+    {
+        if (!started || nowMs - lastCallMs > NewTripGapMs || Vector3.Distance(dest, target) > SameTargetDistance)
+        {
+            Reset();
+            started = true;
+            target = dest;
+            tripStartMs = nowMs;
+        }
+        lastCallMs = nowMs;
+
+        if (stopped)
+            return NavWaitAction.None;
+        if (nowMs - tripStartMs >= DeadlineMs)
+        {
+            stopped = true;
+            return NavWaitAction.DeadlineExceeded;
+        }
+        if (!running)
+            return NavWaitAction.None;
+
+        switch (budget.Evaluate(noProgressMs, NavStallBudget.GroundThresholdMs, nowMs))
+        {
+            case NavStallAction.Recompute:
+                return NavWaitAction.Recompute;
+            case NavStallAction.GiveUp:
+                stopped = true;
+                return NavWaitAction.GiveUp;
+            default:
+                return NavWaitAction.None;
+        }
     }
 }
 

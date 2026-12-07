@@ -60,7 +60,7 @@ namespace ICE.Scheduler
                     //    收尾沒跑 → RepairNpc 還是 true、狀態還停在 HubReturn → Tick 再排一次
                     //    → 又走一半又逾時，變成無聲的無限迴圈。
                     new(() => IceLogging.Info("Starting repair task at the npc", "Task_HubActivities")),
-                    new(Task_Repair.PathToRepair, "Pathing to the repair NPC", Utils.TaskConfig),
+                    new(Task_Repair.PathToRepair, "Pathing to the repair NPC", Utils.NavWaitTaskConfig),
                     new(Task_Repair.RepairAtNpc, "Repairing at the NPC Vendor", Utils.TaskConfig),
                     new(Task_Repair.CloseRepair, "Closing the repair window", Utils.TaskConfig)
                 );
@@ -90,7 +90,7 @@ namespace ICE.Scheduler
             (
                 new(() => ResetAll(), "Setting all task to false"),
                 new(() => IceLogging.Info("Checking to see if we need to path back to the spot")),
-                new(PathBackToCraftingSpot, "Pathing back to our crafting spot", Utils.TaskConfig),
+                new(PathBackToCraftingSpot, "Pathing back to our crafting spot", Utils.NavWaitTaskConfig),
                 // 緊急任務那一趟回 Start：檢查狀態排在精製／自行修理之前，回到 Start 才補得回來。
                 new(() => SchedulerMain.State = critical != 0 ? IceState.Start : IceState.GrabMission, "Swapping back to start")
             );
@@ -103,6 +103,8 @@ namespace ICE.Scheduler
 
             return true;
         }
+
+        private static readonly NavStallGuard CraftSpotStall = new("走回製作位置的移動");
 
         public static bool? PathBackToCraftingSpot()
         {
@@ -124,10 +126,15 @@ namespace ICE.Scheduler
                         Utils.VnavBuildInfo();
                         return false;
                     }
+                    else if (CraftSpotStall.Tick(craftingSpot))
+                    {
+                        return false;
+                    }
                     else if (!P.Navmesh.IsRunning() && Player.DistanceTo(craftingSpot) < 1)
                     {
 
                         craftingSpot = Vector3.Zero;
+                        CraftSpotStall.Reset();
                         return true;
                     }
                     else
