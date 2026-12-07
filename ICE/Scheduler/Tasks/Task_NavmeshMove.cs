@@ -34,13 +34,8 @@ namespace ICE.Scheduler.Tasks
             }
             else if (P.Navmesh.IsRunning())
             {
-                if (C.JumpIfStuck)
-                {
-                    if (CheckAndHandleStuck(pos))
-                    {
-                        return false; // Let the stuck handler take control
-                    }
-                }
+                if (HandleStall(pos))
+                    return false;
 
                 if (!mounted && Player.DistanceTo(pos) > minMountDistance)
                 {
@@ -161,13 +156,8 @@ namespace ICE.Scheduler.Tasks
             }
             else if (P.Navmesh.IsRunning())
             {
-                if (C.JumpIfStuck)
-                {
-                    if (CheckAndHandleStuck(pos))
-                    {
-                        return false; // Let the stuck handler take control
-                    }
-                }
+                if (HandleStall(pos))
+                    return false;
 
                 if (!mounted && Player.DistanceTo(pos) > minMountDistance)
                 {
@@ -261,10 +251,11 @@ namespace ICE.Scheduler.Tasks
         }
 
         /// <summary>
-        /// 卡住偵測：錨點＝最後一次「移動超過 <see cref="StuckDistance"/>」的位置與時間。
-        /// 停在原地超過 <see cref="StuckMs"/> 先跳一次，再停住仍沒動就停掉 vnavmesh 讓它重算路；
-        /// 同一個目的地最多脫困 <see cref="MaxRecoveries"/> 次，之後只記一次 log、不再插手。只在框架執行緒讀寫。
-        /// 中間有一段沒在走（算路中、宇宙航線）就重設錨點，算路花的時間不算卡住。
+        /// 卡住偵測，兩道共用同一份「停掉重算」額度（<see cref="NavStallBudget.MaxRecomputes"/> 次，換目的地或抵達才歸零）：
+        /// ① 使用者開了 <c>JumpIfStuck</c>：ICE 自己的錨點，停在原地超過 <see cref="StuckMs"/> 先跳一次，仍沒動就停掉重算；
+        ///    中間有一段沒在走（算路中、宇宙航線）就重設錨點。
+        /// ② 不論設定：vnavmesh 回報 ICE 自己的路超過門檻沒有進展就停掉重算；額度用完再卡住就停下 ICE 並在聊天欄說明。
+        /// 只在框架執行緒讀寫。
         /// </summary>
         private static Vector3 _target;
         private static long _lastCheckMs;
@@ -272,22 +263,36 @@ namespace ICE.Scheduler.Tasks
         private static bool _anchorValid;
         private static long _anchorMs;
         private static bool _jumped;
-        private static int _recoveries;
         private static bool _gaveUpLogged;
+        private static long _lastStallCallMs;
+        private const long NewTripGapMs = 60_000;
+        private static readonly NavStallBudget _budget = new();
         private const float StuckDistance = 1.0f;
         private const long StuckMs = 3000;
-        private const int MaxRecoveries = 3;
+        private const string StallHandle = "[導航卡住]";
 
-        private static unsafe bool CheckAndHandleStuck(Vector3 target)
+        /// <summary>導航中每幀呼叫。回 true＝這一幀已經處理卡住（跳躍、停掉重算或停下 ICE），呼叫端回 false。</summary>
+        private static bool HandleStall(Vector3 target)
         {
-            var currentPos = Player.Position;
+            // 隔很久才又進來＝另一趟導航（中途被停下或換流程），額度不沿用上一趟的。
             var nowMs = Environment.TickCount64;
-
-            if (Vector3.Distance(target, _target) > StuckDistance)
+            var newTrip = nowMs - _lastStallCallMs > NewTripGapMs;
+            _lastStallCallMs = nowMs;
+            if (newTrip || Vector3.Distance(target, _target) > StuckDistance)
             {
                 ResetInfo();
                 _target = target;
             }
+
+            if (C.JumpIfStuck && CheckAndHandleStuck())
+                return true;
+            return CheckVnavNoProgress(target);
+        }
+
+        private static unsafe bool CheckAndHandleStuck()
+        {
+            var currentPos = Player.Position;
+            var nowMs = Environment.TickCount64;
 
             var gap = nowMs - _lastCheckMs > 500;
             _lastCheckMs = nowMs;
@@ -303,12 +308,12 @@ namespace ICE.Scheduler.Tasks
             if (nowMs - _anchorMs <= StuckMs)
                 return false;
 
-            if (_recoveries >= MaxRecoveries)
+            if (_budget.Exhausted)
             {
                 if (!_gaveUpLogged)
                 {
                     _gaveUpLogged = true;
-                    IceLogging.Info($"卡住自動脫困已試 {MaxRecoveries} 次仍沒離開原地（{currentPos.X:F1}, {currentPos.Y:F1}, {currentPos.Z:F1}），這段導航不再跳躍或重算路，交給 vnavmesh 自己處理。", "[Nav Stuck]");
+                    IceLogging.Info($"卡住自動脫困已試 {NavStallBudget.MaxRecomputes} 次仍沒離開原地（{currentPos.X:F1}, {currentPos.Y:F1}, {currentPos.Z:F1}），這段導航不再跳躍或重算路；vnavmesh 再回報超過 {NavStallBudget.GroundThresholdMs / 1000} 秒沒有進展就停下 ICE（舊版 vnavmesh 沒有這項回報＝照舊等）。", "[Nav Stuck]");
                 }
                 return false;
             }
@@ -323,19 +328,48 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 _jumped = false;
-                _recoveries++;
-                IceLogging.Warning($"Player still stuck after jump attempt, stopping navmesh（第 {_recoveries}/{MaxRecoveries} 次，停掉讓 vnavmesh 重算路）");
+                _budget.TryUse(nowMs);
+                IceLogging.Warning($"Player still stuck after jump attempt, stopping navmesh（第 {_budget.Used}/{NavStallBudget.MaxRecomputes} 次，停掉讓 vnavmesh 重算路）");
                 P.Navmesh.Stop();
             }
             return true;
+        }
+
+        private static bool CheckVnavNoProgress(Vector3 target)
+        {
+            var noProgressMs = P.Navmesh.OwnNoProgressMs();
+            var action = _budget.Evaluate(noProgressMs, NavStallBudget.GroundThresholdMs, Environment.TickCount64);
+            if (action == NavStallAction.None)
+                return false;
+
+            var cur = Player.Position;
+            IceLogging.Info($"vnavmesh 回報往（{target.X:F1}, {target.Y:F1}, {target.Z:F1}）的路已 {noProgressMs / 1000.0:F1} 秒沒有進展（門檻 {NavStallBudget.GroundThresholdMs / 1000} 秒），目前位置（{cur.X:F1}, {cur.Y:F1}, {cur.Z:F1}），距目的地 {Vector3.Distance(cur, target):F1} 米。", StallHandle);
+            if (action == NavStallAction.Recompute)
+            {
+                var r = P.Navmesh.StopOwn();
+                IceLogging.Info($"停掉重算第 {_budget.Used}/{NavStallBudget.MaxRecomputes} 次：{r.Why}（{r.Kind}），下一幀重新送路。", StallHandle);
+                return true;
+            }
+
+            StopIceForStall("ICE 的導航", target, cur);
+            ResetInfo();
+            return true;
+        }
+
+        /// <summary>重算額度用完仍卡住：停下 ICE（只停 ICE 自己的移動），聊天欄提示一次並記一行 Information。</summary>
+        internal static void StopIceForStall(string what, Vector3 target, Vector3 cur)
+        {
+            IceLogging.Info($"{what}往（{target.X:F1}, {target.Y:F1}, {target.Z:F1}）已停掉重算 {NavStallBudget.MaxRecomputes} 次仍卡在（{cur.X:F1}, {cur.Y:F1}, {cur.Z:F1}），停止 ICE。", StallHandle);
+            IceLogging.ChatError($"{what}卡在（{cur.X:F0}, {cur.Y:F0}, {cur.Z:F0}）：往（{target.X:F0}, {target.Y:F0}, {target.Z:F0}）的路超過 {NavStallBudget.GroundThresholdMs / 1000} 秒沒有前進，已重新算路 {NavStallBudget.MaxRecomputes} 次仍卡住，已停止 ICE。請把角色移出卡住的位置後再按開始。", "[ICE]");
+            SchedulerMain.DisablePlugin(StopReasons.Error);
         }
 
         public static void ResetInfo()
         {
             _anchorValid = false;
             _jumped = false;
-            _recoveries = 0;
             _gaveUpLogged = false;
+            _budget.Reset();
         }
     }
 }

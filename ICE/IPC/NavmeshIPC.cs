@@ -15,8 +15,13 @@ public class NavmeshIPC
     public NavmeshIPC()
     {
         EzIPC.Init(this, Name);
+        noProgress = new NoProgressReader(
+            unowned: () => NoProgressMsRpc(),
+            owned: owner => NoProgressMsOwnedRpc(owner),
+            nowMs: () => System.Environment.TickCount64,
+            logInfo: message => IceLogging.Info(message, NavFaultHandle));
         routing = new VnavOwnedRouting(
-            owner: "ICE",
+            owner: RouteOwner,
             pathfindAndMoveToOwned: (dest, fly, owner) => (PathfindAndMoveToOwnedRpc ?? throw new IpcNotReadyError("vnavmesh.SimpleMove.PathfindAndMoveToOwned"))(dest, fly, owner),
             pathfindAndMoveToLegacy: (dest, fly) => PathfindAndMoveToRpc(dest, fly),
             stopIfOwner: owner => (StopIfOwnerRpc ?? throw new IpcNotReadyError("vnavmesh.Path.StopIfOwner"))(owner),
@@ -123,6 +128,17 @@ public class NavmeshIPC
 
     /// <summary>ICE 送過移動、還沒被 <see cref="StopOwn"/> 結案（舊端點送的看到結束也會放）。</summary>
     internal bool IssuedPathfind => routing.HasIssued;
+
+    /// <summary>ICE 送路時帶的擁有者名（vnavmesh 帶擁有者端點用）。</summary>
+    internal const string RouteOwner = "ICE";
+
+    // 「路徑多久沒有進展」（vnavmesh 新端點）。型別照 vnavmesh IPCProvider 鏡像；舊版沒有這兩支，由 NoProgressReader 接住當 0。
+    [EzIPC("Path.NoProgressMs")] private readonly Func<int> NoProgressMsRpc;
+    [EzIPC("Path.NoProgressMsOwned")] private readonly Func<string, int> NoProgressMsOwnedRpc;
+    private readonly NoProgressReader noProgress;
+
+    /// <summary>ICE 自己送的路多久沒有前進（毫秒）。在走的不是 ICE 的路、舊版 vnavmesh、問不到，或 vnavmesh 認為可以不動時回 0。只在框架執行緒呼叫。</summary>
+    internal int OwnNoProgressMs() => noProgress.Read(routing.HasIssued, !routing.LastSendLegacy, RouteOwner);
 
     /// <summary>ICE 自己送的路此刻在不在算／走：新版 vnavmesh 問擁有者端點；沒送過回 false；舊版或問不到回 null。</summary>
     internal bool? OwnRouteActive() => routing.OwnRouteActive(o => IsRunningOwnedRpc(o), o => PathfindInProgressOwnedRpc(o));

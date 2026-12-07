@@ -473,7 +473,8 @@ namespace ICE.Scheduler.Tasks
             // If no close spot found, return the first entry
             return spots[0];
         }
-        public static bool? InitiateMoving(Vector3 fishingPos)
+        /// <param name="continuing">停掉重算後重新送路（沿用這一趟的重算額度與起始時間）；呼叫端開新的一趟一律用預設 false。</param>
+        public static bool? InitiateMoving(Vector3 fishingPos, bool continuing = false)
         {
             if (!P.Navmesh.IsReady())
             {
@@ -486,7 +487,12 @@ namespace ICE.Scheduler.Tasks
                 //    NeoTaskManager 預設 TimeLimitMS = 30000 + AbortOnTimeout = true ——
                 //    在月面走遠一點就一定超過 30 秒，一超過就把整個佇列清掉，
                 //    表現出來是「走到一半突然重來」而且完全沒有訊息。
-                P.TaskManager.Enqueue(() => !P.Navmesh.IsRunning(), "Waiting for vnav movement to finish", Utils.TaskConfig);
+                if (!continuing)
+                {
+                    _moveBudget.Reset();
+                    _moveStartMs = Environment.TickCount64;
+                }
+                P.TaskManager.Enqueue(() => WaitForFishingMove(fishingPos), "Waiting for vnav movement to finish", FishingMoveWaitConfig);
                 return true;
             }
             else
@@ -498,6 +504,54 @@ namespace ICE.Scheduler.Tasks
                 }
                 return false;
             }
+        }
+
+        // 釣點移動的重算額度與這一趟的起點；重算時 InitiateMoving 會重新進來，所以只在開新的一趟時歸零。只在框架執行緒讀寫。
+        private static readonly NavStallBudget _moveBudget = new();
+        private static long _moveStartMs;
+
+        /// <summary>一趟釣點移動最多等多久；到了就停下 ICE，不當成已到。</summary>
+        private const long FishingMoveDeadlineMs = 30 * 60 * 1000;
+
+        // 任務管理器的時限只當保險，比上面的期限晚一分鐘；正常一定先由 WaitForFishingMove 自己處理。
+        private static ECommons.Automation.NeoTaskManager.TaskManagerConfiguration FishingMoveWaitConfig => new(timeLimitMS: (int)FishingMoveDeadlineMs + 60_000, abortOnTimeout: true);
+
+        /// <summary>
+        /// 等 vnavmesh 走到釣點。vnavmesh 停了＝走完（同改前）；ICE 自己的路超過門檻沒有進展＝停掉重算（重新排一次 InitiateMoving），
+        /// 額度用完或整趟超過 <see cref="FishingMoveDeadlineMs"/>＝停下 ICE 並在聊天欄說明。
+        /// </summary>
+        private static bool? WaitForFishingMove(Vector3 fishingPos)
+        {
+            if (!P.Navmesh.IsRunning())
+                return true;
+
+            var now = Environment.TickCount64;
+            var cur = Player.Position;
+            if (now - _moveStartMs >= FishingMoveDeadlineMs)
+            {
+                IceLogging.Info($"往釣點（{fishingPos.X:F1}, {fishingPos.Y:F1}, {fishingPos.Z:F1}）的移動已超過 {FishingMoveDeadlineMs / 60000} 分鐘還沒走完，目前位置（{cur.X:F1}, {cur.Y:F1}, {cur.Z:F1}），停止 ICE。", "[導航卡住]");
+                IceLogging.ChatError($"往釣點的移動超過 {FishingMoveDeadlineMs / 60000} 分鐘還沒走完（目前在（{cur.X:F0}, {cur.Y:F0}, {cur.Z:F0}）），已停止 ICE，沒有在這個位置開始釣魚。", "[ICE]");
+                SchedulerMain.DisablePlugin(StopReasons.Error);
+                return true;
+            }
+
+            var noProgressMs = P.Navmesh.OwnNoProgressMs();
+            var action = _moveBudget.Evaluate(noProgressMs, NavStallBudget.GroundThresholdMs, now);
+            if (action == NavStallAction.None)
+                return false;
+
+            IceLogging.Info($"vnavmesh 回報往釣點（{fishingPos.X:F1}, {fishingPos.Y:F1}, {fishingPos.Z:F1}）的路已 {noProgressMs / 1000.0:F1} 秒沒有進展（門檻 {NavStallBudget.GroundThresholdMs / 1000} 秒），目前位置（{cur.X:F1}, {cur.Y:F1}, {cur.Z:F1}），距釣點 {Vector3.Distance(cur, fishingPos):F1} 米。", "[導航卡住]");
+            if (action == NavStallAction.Recompute)
+            {
+                var r = P.Navmesh.StopOwn();
+                IceLogging.Info($"釣點移動停掉重算第 {_moveBudget.Used}/{NavStallBudget.MaxRecomputes} 次：{r.Why}（{r.Kind}），重新送路。", "[導航卡住]");
+                // 停掉後 IsRunning 會是 false，不能讓這一格把它當成走完；改由 InitiateMoving 重新送路、再排一次等待。
+                P.TaskManager.Insert(() => InitiateMoving(fishingPos, continuing: true), "Vnav moving to fishing (recompute)", Utils.TaskConfig);
+                return true;
+            }
+
+            Task_NavmeshMove.StopIceForStall("往釣點的移動", fishingPos, cur);
+            return true;
         }
     }
 }
