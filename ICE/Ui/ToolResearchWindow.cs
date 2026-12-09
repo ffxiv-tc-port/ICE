@@ -1,3 +1,4 @@
+using TcUiKit;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.GameHelpers;
@@ -57,9 +58,9 @@ internal sealed class ToolResearchWindow : Window
         if (!PlayerHelper.IsInCosmicZone())
             ImGui.TextWrapped("You have to be in a cosmic area for us to view this info. Blame square for not making it always accesable".Loc());
 
-        ImGui.TextDisabled("(?)");
+        TcUi.InfoMarker(sameLine: false);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(("Each cell is current / needed for this stage (at the final stage: current / max). Hover a cell for the research name and max.\n" +
+            TcUi.Tooltip(("Each cell is current / needed for this stage (at the final stage: current / max). Hover a cell for the research name and max.\n" +
                               "Values come from the game's cosmic research data for every job, read in place without switching jobs.\n" +
                               "? means the value could not be read (outside a cosmic area, research data not loaded yet, or the job is not unlocked); hover it for the reason.\n" +
                               "When you switch to a job within 30 seconds of reading it here, the log records whether the values before and after match.").Loc());

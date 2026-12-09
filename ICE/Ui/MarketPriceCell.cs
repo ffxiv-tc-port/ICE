@@ -1,5 +1,6 @@
 using Dalamud.Interface.Colors;
 using ICE.IPC;
+using TcUiKit;
 
 namespace ICE.Ui;
 
@@ -52,16 +53,19 @@ internal static class MarketPriceCell
         var now = window.NowUnixMs;
         if (MarketValueMath.NoRecentSale(p.ToQuote(), false, window))
         {
-            Grey("No sale in ?? days, price not counted".Loc(window.MaxDays),
-                 "No sale on your home world in the last ?? days, so this price is not counted and your manual setting is used.".Loc(window.MaxDays)
-                 + "\n\n" + Details(p, now));
+            ImGui.TextColored(ImGuiColors.DalamudGrey, "No sale in ?? days, price not counted".Loc(window.MaxDays));
+            if (TcUi.Hovered())
+                TcUi.Tooltip("No sale on your home world in the last ?? days, so this price is not counted and your manual setting is used.".Loc(window.MaxDays)
+                             + "\n\n" + Details(p, now));
             return;
         }
 
         var unit = MarketValueMath.NetUnitPrice(p.ToQuote(), false, window);
         if (unit == null)
         {
-            Grey("No price".Loc(), Details(p, now));
+            ImGui.TextColored(ImGuiColors.DalamudGrey, "No price".Loc());
+            if (TcUi.Hovered())
+                TcUi.Tooltip(Details(p, now));
             return;
         }
 
@@ -72,7 +76,9 @@ internal static class MarketPriceCell
         if (age != null)
             text += $" · {age}";
         ImGui.TextUnformatted(text);
-        Tooltip(Details(p, now));
+        // 細節表每列要組七行字，只在滑鼠指著時才組。
+        if (TcUi.Hovered())
+            TcUi.Tooltip(Details(p, now));
     }
 
     /// <summary>「幾天內有成交才算市價」設定：轉盤與點數購物共用同一個值，兩個分頁都畫。</summary>
@@ -120,7 +126,7 @@ internal static class MarketPriceCell
 
     private static void Tooltip(string text)
     {
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(text);
+        if (TcUi.Hovered())
+            TcUi.Tooltip(text);
     }
 }

@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface;
+﻿using TcUiKit;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
@@ -151,7 +152,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui_Tools.TooltipInDisabled(showWeatherHelp);
                 }
@@ -168,7 +169,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui_Tools.TooltipInDisabled(showTimedHelp);
                 }
@@ -186,7 +187,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui_Tools.TooltipInDisabled(showJobScoreHelp);
                 }
@@ -330,7 +331,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 return;
 
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui_Tools.TooltipInDisabled(tooltip);
         }
@@ -354,10 +355,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 C.Save();
             }
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Draws range hints on the ground for mecha event skills while piloting or assisting.\n" +
+                TcUi.Tooltip(("Draws range hints on the ground for mecha event skills while piloting or assisting.\n" +
                                   "Display only - never casts skills or moves for you.").Loc());
             }
 
@@ -372,10 +373,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 C.Save();
             }
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Off by default. Prints one chat line when the mecha ops pilot sign-up window opens, " +
+                TcUi.Tooltip(("Off by default. Prints one chat line when the mecha ops pilot sign-up window opens, " +
                                   "with the event name and the sign-up deadline.\n" +
                                   "Notification only - it never signs you up, and there is deliberately no button here " +
                                   "that would. Open the game's own mecha ops panel and sign up yourself.\n" +
@@ -393,7 +394,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("On (default): the mecha ops status becomes a collapsible section inside the ICE " +
@@ -413,7 +414,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Off (default): only your own role's targets are drawn - as ground support you no " +
@@ -475,7 +476,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Marks where the targets actually are, and colours them by whether your skill range " +
@@ -495,7 +496,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("The game decides a hit against the target's hitbox, not against its centre point, " +
@@ -510,7 +511,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("On: a target counts as covered as soon as its hitbox touches the shape - " +
@@ -534,7 +535,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.SaveDebounced();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("How far out to look for targets, in yalms.\n" +
@@ -549,7 +550,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("This filter no longer applies to mission objectives: anything an objective " +
@@ -571,7 +572,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                             C.Save();
                         }
                         ImGui.SameLine();
-                        ImGui.TextDisabled("?");
+                        TcUi.InfoMarker(sameLine: false);
                         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         {
                             ImGui_Tools.TooltipInDisabled(("Only matters while 'Targetable Objects Only' is off.\n" +
@@ -608,7 +609,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Draws the mecha event's own objective markers in the world: an outlined ring where " +
@@ -628,7 +629,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.Save();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("On (recommended): only draws a marker once a real object has been found at that " +
@@ -647,7 +648,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.SaveDebounced();
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     {
                         ImGui_Tools.TooltipInDisabled(("How close an object has to be to a marker to count as that objective, in yalms.\n" +
@@ -704,10 +705,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     {
                         ImGui.Indent();
                         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + UiScale.Px(360f));
+                        // 完整原因在上面「!」的說明裡；列上只留後果與建議。
                         ImGui.TextColored(ImGuiColors.DalamudRed,
-                            ("This reads game memory that ICE cannot verify beforehand. If the assumption behind it " +
-                             "ever breaks, the game closes immediately and nothing can catch it. " +
-                             "Turn it back off unless you are specifically fighting stale markers.").Loc());
+                            "If this ever breaks, the game closes on the spot. Turn it back off unless stale markers get in your way.".Loc());
                         ImGui.PopTextWrapPos();
                         ImGui.Unindent();
                     }
@@ -730,7 +730,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Shows a small window with the remaining cooldown of each mecha skill.\n" +
@@ -744,7 +744,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Highlights when a mecha skill becomes usable through a proc\n" +
@@ -758,7 +758,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Shows how far along the pilot sign-up flow you are: applied, selected, cutscene, joined.").Loc());
@@ -771,7 +771,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Shows the event and personal progress bars, your contribution, and the remaining time.\n" +
@@ -810,7 +810,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Shows when the next mecha event starts, as a clock time and a countdown.\n" +
@@ -827,7 +827,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     ImGui_Tools.TooltipInDisabled(("Shows whether you are carrying a pilot application - you can only hold one, " +
@@ -844,7 +844,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     // 🔴 這個 tooltip 必須誠實說出「這一項還沒有實機驗證過」——
@@ -871,10 +871,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("Off by default. When on, the mecha ops window gets a Start button while you are " +
+                    TcUi.Tooltip(("Off by default. When on, the mecha ops window gets a Start button while you are " +
                                       "ground support in a mecha event (Phaenna's two events; Sinus Ardorum's two events as a trial).\n" +
                                       "After you press Start, ICE presses the event's ground support tool for you whenever one " +
                                       "of your own small targets is in range - those are spawned for you alone, so nobody " +
@@ -896,10 +896,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.SaveDebounced();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip("Each cast roots you for about 2 seconds, so while you are moving it holds off until this many of your targets are in range (1 = cast for a single target even while moving).".Loc());
+                    TcUi.Tooltip("Each cast roots you for about 2 seconds, so while you are moving it holds off until this many of your targets are in range (1 = cast for a single target even while moving).".Loc());
                 }
 
                 bool autoMove = C.MechaHelperAutoMove;
@@ -914,9 +914,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!C.MechaHelperAutoCast && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Ground Support Auto-Cast first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(MechaAutoCastRow.AutoMoveAbout());
+                    TcUi.Tooltip(MechaAutoCastRow.AutoMoveAbout());
 
                 var moveOn = C.MechaHelperAutoCast && C.MechaHelperAutoMove;
                 bool gameFace = C.MechaHelperGameFace;
@@ -931,9 +931,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(MechaAutoCastRow.GameFaceAbout());
+                    TcUi.Tooltip(MechaAutoCastRow.GameFaceAbout());
 
                 int patrolZones = C.MechaHelperPatrolZones;
                 using (ImRaii.Disabled(!moveOn))
@@ -949,9 +949,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(("Auto-move only patrols this many spawn areas - the ones nearest to you when you press Start - and only " +
+                    TcUi.Tooltip(("Auto-move only patrols this many spawn areas - the ones nearest to you when you press Start - and only " +
                                       "goes after targets inside them. If you take over and stop closer to another area, it picks again from there.").Loc());
 
                 int zoneMin = C.MechaHelperZoneMinTargets;
@@ -969,9 +969,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
+                    TcUi.Tooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
                                       "until then it waits in the area it is in. 0 = same as Min Targets While Moving.").Loc());
 
                 int zoneLead = C.MechaHelperZoneLead;
@@ -989,9 +989,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(("A second way to switch area: auto-move also walks to another patrol area when it can see at least this many more " +
+                    TcUi.Tooltip(("A second way to switch area: auto-move also walks to another patrol area when it can see at least this many more " +
                                       "of your targets there than in the area you are in - even if there are still targets where you are. " +
                                       "Either this or Targets Needed to Switch Area is enough. Until it has walked into that area it only goes after " +
                                       "targets there, and for 10 seconds after arriving it prefers that area and does not switch again this way. 0 = off.").Loc());
@@ -1011,9 +1011,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(("When auto-move sets off for another patrol area and a field probe is close to the way there, it hands in at that probe " +
+                    TcUi.Tooltip(("When auto-move sets off for another patrol area and a field probe is close to the way there, it hands in at that probe " +
                                       "first if going past it adds no more than this many meters to the walk and you carry 5 of 20 or more (scaled to the event's own limit). " +
                                       "If the hand-in does not go through it carries on to that area as planned, says so in chat once, and skips that probe for 60 seconds. " +
                                       "Hand-ins when you are nearly full work as before. 0 = off.").Loc());
@@ -1028,9 +1028,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         MechaJoinChain.Stop("Turned off in settings".Loc());
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(MechaJoinRow.About());
+                    TcUi.Tooltip(MechaJoinRow.About());
 
                 using (ImRaii.Disabled(!C.MechaHelperAutoJoin))
                 {
@@ -1097,7 +1097,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                         C.MechaJoinReturnToBase = returnToBase;
                         C.Save();
                     }
-                    JoinHint(("On (default): after an event, it uses Cosmic Return to go back to the base, and only then resumes ICE. " +
+                    JoinHint(static () => ("On (default): after an event, it uses Cosmic Return to go back to the base, and only then resumes ICE. " +
                               "Only for events auto-join teleported you to; never as a pilot. It waits while you are moving or casting, " +
                               "and skips it if you are already at the base or the next event starts within ?? seconds (getting to the NPC for that one returns anyway).\n" +
                               "If it cannot return within 30 seconds, it says why in chat and leaves you where you are.").Loc(MechaJoinDecision.ReturnHandOverSec));
@@ -1128,10 +1128,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("Adds ICE entries to the right-click menu while you are in a cosmic zone: mark an object " +
+                    TcUi.Tooltip(("Adds ICE entries to the right-click menu while you are in a cosmic zone: mark an object " +
                                       "in the mecha overlay, and copy the mecha event diagnostics.\n" +
                                       "Display only - nothing there acts for you.").Loc());
                 }
@@ -1143,10 +1143,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("Off (default): other players' character names are shortened to initials both on the " +
+                    TcUi.Tooltip(("Off (default): other players' character names are shortened to initials both on the " +
                                       "overlay and in ICE's own log history.\n" +
                                       "Mecha ops is group content, so the log - which has a 'copy to clipboard' button - " +
                                       "would otherwise carry other people's character names out of the game with it.\n" +
@@ -1165,13 +1165,22 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
             }
         }
 
-        /// <summary>自動參加細項的「?」說明；停用中也看得到。</summary>
+        /// <summary>自動參加細項的說明圖示；停用中也看得到。</summary>
         private static void JoinHint(string text)
         {
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui_Tools.TooltipInDisabled(text);
+        }
+
+        /// <summary>說明要帶參數組字時用這個：只在滑鼠指著時才組，不每幀配置。</summary>
+        private static void JoinHint(Func<string> text)
+        {
+            ImGui.SameLine();
+            TcUi.InfoMarker(sameLine: false);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui_Tools.TooltipInDisabled(text());
         }
     }
 }

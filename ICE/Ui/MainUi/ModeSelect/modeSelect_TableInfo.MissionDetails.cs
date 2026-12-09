@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface;
+﻿using TcUiKit;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility.Raii;
@@ -333,10 +334,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.Text("Gold rate: -- (no attempts recorded yet)".Loc());
                     }
                     ImGui.SameLine();
-                    ImGui.TextDisabled("?");
+                    TcUi.InfoMarker(sameLine: false);
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("Share of attempts that ended in a gold turn-in, counting abandoned runs as attempts.\n" +
+                        TcUi.Tooltip(("Share of attempts that ended in a gold turn-in, counting abandoned runs as attempts.\n" +
                                          "Time lost to abandons so far: ??\n" +
                                          "Used by the optional 'Minimum gold rate' rule in Mission Picking Rules, and by the " +
                                          "'Effective Score/Min' sort order. Display is never filtered by that rule.").Loc(
@@ -358,14 +359,16 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.Separator();
                         ImGui.Text("Estimated Score Per Hour:".Loc());
                         ImGui.SameLine();
-                        ImGui.TextDisabled("?");
+                        TcUi.InfoMarker(sameLine: false);
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text("This is ASSUMING:".Loc());
                             ImGui.Text("1: You have immaculate rng of getting the mission you want every time".Loc());
                             ImGui.Text("2: You're hitting the threshold every time".Loc());
                             ImGui.Text("This is based on your average time. \nSo get a good couple of runs to get a good feel for the timing".Loc());
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
 
@@ -489,10 +492,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 ImGui.TableSetColumnIndex(0);
                                 ImGui.Text("Average".Loc());
                                 ImGui.SameLine();
-                                ImGui.TextDisabled("?");
+                                TcUi.InfoMarker(sameLine: false);
                                 if (ImGui.IsItemHovered())
                                 {
-                                    ImGui.SetTooltip(("This is judged based off your current completion rate of bronze/silver/gold.\n" +
+                                    TcUi.Tooltip(("This is judged based off your current completion rate of bronze/silver/gold.\n" +
                                                      "It calculates the average score you get across all, and assuming you get that you were to consistently get that average across the hour, \n" +
                                                      "then it will tell you what it would be for that one mission. \n" +
                                                      "This is just really nerdy way of getting a more accurate average based off your completion rate").Loc());
@@ -517,10 +520,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 ImGui.TableSetColumnIndex(0);
                                 ImGui.Text("Effective".Loc());
                                 ImGui.SameLine();
-                                ImGui.TextDisabled("?");
+                                TcUi.InfoMarker(sameLine: false);
                                 if (ImGui.IsItemHovered())
                                 {
-                                    ImGui.SetTooltip(("Same as Average, but the time spent on abandoned runs is added to the denominator.\n" +
+                                    TcUi.Tooltip(("Same as Average, but the time spent on abandoned runs is added to the denominator.\n" +
                                                      "If you abandon when gold becomes unreachable, that time is a real cost of your farming loop, " +
                                                      "and leaving it out systematically overrates missions you gold inconsistently.\n" +
                                                      "Time lost to abandons so far: ??\n" +
@@ -561,13 +564,15 @@ namespace ICE.Ui.MainUi.ModeSelect
 
                             ImGui.Text($"Actual {timeUnit}: {ActualSPM:F2}");
                             ImGui.SameLine();
-                            ImGui.TextDisabled("?");
+                            TcUi.InfoMarker(sameLine: false);
                             if (ImGui.IsItemHovered())
                             {
                                 ImGui.BeginTooltip();
+                                ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                                 ImGui.Text("This is judged based off your current completion rate of bronze/silver/gold");
                                 ImGui.Text("It calculates the average score you get across all, and assuming you get that you were to consistently get that average across the hour, then it will tell you what it would be for that one mission");
                                 ImGui.Text("This is just really nerdy way of getting a more accurate average based off your completion rate");
+                                ImGui.PopTextWrapPos();
                                 ImGui.EndTooltip();
                             }
                             if (missionInfo.Attributes.HasFlag(MissionAttributes.ProvisionalSequential))
@@ -575,13 +580,15 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 string averageSequenceScore = $"Average pts/minute [Sequence]: {MissionStatsCalculator.CalculateAverageSequenceScorePerMinute(id, 5):N2}";
                                 ImGui.Text(averageSequenceScore);
                                 ImGui.SameLine();
-                                ImGui.TextDisabled("?");
+                                TcUi.InfoMarker(sameLine: false);
                                 if (ImGui.IsItemHovered())
                                 {
                                     ImGui.BeginTooltip();
+                                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                                     ImGui.Text("This is ASSUMING: You're getting gold across all prior missions (Because you have to do this one)");
                                     ImGui.Text("This is really only here for people who are debating on doing sequential missions, \nso they can get the average and compare against just normal mission spamming");
                                     ImGui.Text("For example, I found out it was ~30 points per minute worse than if I were to just spam the single mission for one series \n(not using food/pots, but also saving on resources)");
+                                    ImGui.PopTextWrapPos();
                                     ImGui.EndTooltip();
                                 }
                             }

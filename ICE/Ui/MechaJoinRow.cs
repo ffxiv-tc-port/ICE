@@ -2,6 +2,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ICE.Utilities.ImGuiTools;
 using ICE.Utilities.MechaOps;
+using TcUiKit;
 
 namespace ICE.Ui;
 
@@ -106,6 +107,6 @@ internal static class MechaJoinRow
     private static void Tooltip(string text)
     {
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(text);
+            TcUi.Tooltip(text);
     }
 }

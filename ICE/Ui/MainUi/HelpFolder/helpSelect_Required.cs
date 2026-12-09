@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.HelpFolder
 {
@@ -17,7 +18,8 @@ namespace ICE.Ui.MainUi.HelpFolder
 
         public static void Draw()
         {
-            ImGui.TextWrapped("These are a list of the following plugins that are required for the plugin to function. If you don't have these installed, it will not function properly".Loc());
+            ImGui.TextUnformatted("Requirements".Loc());
+            TcUi.InfoMarker("These are a list of the following plugins that are required for the plugin to function. If you don't have these installed, it will not function properly".Loc());
 
             ImGui.Separator();
             ImGuiEx.IconWithText(FontAwesomeIcon.Hammer, "Crafting".Loc());

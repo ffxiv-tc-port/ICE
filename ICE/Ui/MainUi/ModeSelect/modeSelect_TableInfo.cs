@@ -11,6 +11,7 @@ using ICE.Utilities.GatheringHelper;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using static MissionTimer;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.ModeSelect
 {
@@ -473,8 +474,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Enable/disable mission for automation".Loc());
                     ImGui.Text("Left click for options".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 if (ImGui.BeginPopup("Enabled Options"))
@@ -545,7 +548,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Manual mode - requires manual intervention".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -559,7 +564,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Mission ID number".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -573,7 +580,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Mission completion status".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -587,7 +596,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Click mission name to view details".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -601,7 +612,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Cosmic Credits reward".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -615,7 +628,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Planetary Credits reward".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -629,7 +644,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Class Score reward".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -644,11 +661,13 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Tokens that can be earned from this mission".Loc());
                     ImGui.Text("Phaenna missions give Phaenna Exploration Vouchers.".Loc());
                     ImGui.TextUnformatted(vouchersActive
                         ? "The table is sorted by this column (Settings > Table > Sort By).".Loc()
                         : "Click to sort the table by this column (same as Settings > Table > Sort By).".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 if (!vouchersActive && ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
@@ -670,7 +689,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                     if (ImGui.IsItemHovered())
                     {
                         ImGui.BeginTooltip();
+                        ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                         ImGui.Text("Relic XP Type ?? reward".Loc(xpLabels[i]));
+                        ImGui.PopTextWrapPos();
                         ImGui.EndTooltip();
                     }
                     columnIndexCount++;
@@ -685,7 +706,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Configure mission turnin settings".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -699,7 +722,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Select gathering profile for gather missions".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -713,7 +738,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
+                    ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                     ImGui.Text("Additional mission information and requirements".Loc());
+                    ImGui.PopTextWrapPos();
                     ImGui.EndTooltip();
                 }
                 columnIndexCount++;
@@ -870,7 +897,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.TextUnformatted(MissionSupport.ReasonText(unsupportedReason));
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         if (ImGui.IsItemClicked())
@@ -1020,6 +1049,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             if (missionConfig.AutoTurnin)
                                 ImGui.Text("Auto Turnin - True".Loc());
                             else
@@ -1032,6 +1062,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                     ImGui.Text("Bronze Enabled".Loc());
                             }
 
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
 
@@ -1125,7 +1156,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text("Select profile to use".Loc());
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         if (ImGui.BeginPopup("Selecting Gathering Profile"))
@@ -1210,7 +1243,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text($"{missionInfo.StartTime}:00 - {missionInfo.EndTime-1}:59");
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         notesCount++;
@@ -1223,6 +1258,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                             var prevMissions = GetOnlyPreviousMissionsRecursive(Id);
 
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text("Sequence Missions".Loc());
                             ImGui.Separator();
                             for (int i = 0; i < prevMissions.Count; i++)
@@ -1240,6 +1276,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 ImGui.Separator();
                                 ImGui.TextUnformatted(MissionStage.Explain(chainStage));
                             }
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         notesCount++;
@@ -1266,7 +1303,9 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text("Weather: ??".Loc(missionInfo.Weather));
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         notesCount++;
@@ -1286,6 +1325,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text("The following missions are required to have gold before you can do this one".Loc());
                             foreach (var mission in unlock)
                             {
@@ -1295,6 +1335,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                                 var unlockName = CosmicHelper.SheetMissionDict.TryGetValue(mission, out var unlockEntry) ? unlockEntry.Name : "???";
                                 ImGui.Text($"[{mission}] - {MissionSupport.NameWithMarker(mission, unlockName)}");
                             }
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                         notesCount++;
@@ -1322,9 +1363,11 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (ImGui.IsItemHovered())
                         {
                             ImGui.BeginTooltip();
+                            ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                             ImGui.Text(notes.NoteInfo);
                             ImGui.Text("Average Score Per Minute: ??".Loc(notes.SPM.ToString("N2")));
 
+                            ImGui.PopTextWrapPos();
                             ImGui.EndTooltip();
                         }
                     }

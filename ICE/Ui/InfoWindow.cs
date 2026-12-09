@@ -1,4 +1,5 @@
 ﻿using Dalamud.Interface;
+using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.Reflection;
 using FFXIVClientStructs;
@@ -11,6 +12,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using TcUiKit;
 
 namespace ICE.Ui
 {
@@ -54,8 +56,7 @@ namespace ICE.Ui
         public override void Draw()
         {
             ImGui.Text("Hi! Welcome to Ice's Cosmic Exploration [Short form, I.C.E.]".Loc());
-            ImGui.Bullet();
-            ImGui.TextWrapped(("This plugin is meant to help you with your cosmic exploration needs, " +
+            TcUi.InfoMarker(("This plugin is meant to help you with your cosmic exploration needs, " +
                               "from automating the gathering and crafting process, to the buying of shop items or spending those planetary credits away.").Loc());
 
             helpSelect_Required.Draw();
@@ -63,9 +64,8 @@ namespace ICE.Ui
             ImGui.Separator();
 
             ImGuiEx.IconWithText(FontAwesomeIcon.Feather, "Gathering Setup".Loc());
+            TcUi.InfoMarker("If you would like to auto setup gathering to where all missions have their gathering buffs to what I would recommend".Loc());
             ImGui.Dummy(new Vector2(0, 5));
-
-            ImGui.Text("If you would like to auto setup gathering to where all missions have their gathering buffs to what I would recommend".Loc());
 
             if (!HasGatheringSetup)
             {
@@ -86,6 +86,7 @@ namespace ICE.Ui
                                    "This will wipe out all your current profiles, and apply what I would suggest for each one.\n" +
                                    "For most of you this would be fine, this is really only here if you don't know what to apply for each one." +
                                    "If you're okay with this, hold left shift and apply").Loc());
+                ImGui.TextColored(ImGuiColors.DalamudOrange, "Hold Left Shift to press; wipes all your gathering profiles.".Loc());
             }
             else
             {

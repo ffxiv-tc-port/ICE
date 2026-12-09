@@ -4,6 +4,7 @@ using ICE.Config;
 using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
 using static MissionTimer;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.ModeSelect
 {
@@ -32,6 +33,7 @@ namespace ICE.Ui.MainUi.ModeSelect
             if (ImGui.IsItemHovered())
             {
                 ImGui.BeginTooltip();
+                ImGui.PushTextWrapPos(TcUi.TooltipWrap);
                 ImGui.TextUnformatted(description.Loc());
                 if (sortOption is SortGoldRate or SortGoldPerHour)
                     ImGui.TextUnformatted(UngradedNoteLoc());
@@ -39,6 +41,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 ImGui.TextUnformatted(active
                     ? "The table is sorted by this column (Settings > Table > Sort By).".Loc()
                     : "Click to sort the table by this column (same as Settings > Table > Sort By).".Loc());
+                ImGui.PopTextWrapPos();
                 ImGui.EndTooltip();
             }
             if (!active && ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))

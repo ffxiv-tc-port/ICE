@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using TcUiKit;
 
 namespace ICE.Ui.SettingTabs
 {
@@ -61,8 +62,9 @@ namespace ICE.Ui.SettingTabs
             ImGuiEx.HelpMarker("This will make the Gamba prefer wheels with less items.".Loc());
             DrawWeightSource();
             ImGui.Separator();
-            ImGui.TextUnformatted("Configure the weights for each item in the Gamba. Higher weight = more desirable.".Loc());
-            ImGui.Spacing();
+            ImGui.TextUnformatted("Item weights".Loc());
+            TcUi.InfoMarker("Configure the weights for each item in the Gamba. Higher weight = more desirable.".Loc());
+            ImGui.SameLine(0, TcUi.Px(16f));
             DrawSortButtons();
             foreach (GambaType type in Enum.GetValues(typeof(GambaType)))
             {
@@ -115,15 +117,15 @@ namespace ICE.Ui.SettingTabs
             }
 
             ImGui.TextUnformatted("Sort:".Loc());
-            var common = "Sorts the items inside each type; click again to reverse.\nOnly changes how this list is shown; the Cosmowheel does not use this order.".Loc();
-            SortButton(GambaSort.ItemId, "Item ID".Loc(), common);
-            SortButton(GambaSort.Name, "Name".Loc(), common + "\n" + "Items not released on this client go last.".Loc());
-            SortButton(GambaSort.Weight, "Weight".Loc(), common + "\n" + "Uses the weights at the moment you click, so rows do not move while you edit; click again to re-sort (in the other direction).".Loc());
+            SortButton(GambaSort.ItemId, "Item ID".Loc(), null);
+            SortButton(GambaSort.Name, "Name".Loc(), "Items not released on this client go last.".Loc());
+            SortButton(GambaSort.Weight, "Weight".Loc(), "Uses the weights at the moment you click, so rows do not move while you edit; click again to re-sort (in the other direction).".Loc());
             if (C.GambaUseMarketPrice)
-                SortButton(GambaSort.Market, "Market".Loc(), common + "\n" + "Sorted by the price shown on each row. Items without a market price (no data, no recent sale, still being looked up) go last.".Loc());
+                SortButton(GambaSort.Market, "Market".Loc(), "Sorted by the price shown on each row. Items without a market price (no data, no recent sale, still being looked up) go last.".Loc());
         }
 
-        private static void SortButton(GambaSort kind, string label, string tooltip)
+        /// <param name="extra">接在共用說明後面的那一段；說明只在滑鼠指著時才組。</param>
+        private static void SortButton(GambaSort kind, string label, string? extra)
         {
             ImGui.SameLine();
             if (sortBy == kind)
@@ -140,7 +142,10 @@ namespace ICE.Ui.SettingTabs
                 weightsAtSort = sortBy == GambaSort.Weight ? SnapshotWeights() : null;
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(tooltip);
+            {
+                var common = "Sorts the items inside each type; click again to reverse.\nOnly changes how this list is shown; the Cosmowheel does not use this order.".Loc();
+                TcUi.Tooltip(extra == null ? common : common + "\n" + extra);
+            }
         }
 
         private static Dictionary<uint, int> SnapshotWeights()

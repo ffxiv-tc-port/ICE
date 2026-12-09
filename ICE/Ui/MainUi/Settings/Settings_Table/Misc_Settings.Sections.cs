@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface;
+﻿using TcUiKit;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
@@ -43,9 +44,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     C.Save();
                 }
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(moonSprintHelp);
+                    TcUi.Tooltip(moonSprintHelp);
             }
 
             var removeStellarLabel = "Auto-Remove Stellar Status".Loc();
@@ -253,9 +254,9 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 C.Save();
             }
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(timeHistoryHelp);
+                TcUi.Tooltip(timeHistoryHelp);
         }
 
         private static bool visualizeRadius = false;

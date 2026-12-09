@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface.Utility.Raii;
+﻿using TcUiKit;
+using Dalamud.Interface.Utility.Raii;
 using ICE.Config;
 using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.GatheringHelper;
@@ -417,7 +418,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 ImGui.SameLine();
                 ImGui.Dummy(new(5, 0));
                 ImGui.SameLine();
-                ImGui.TextDisabled("?");
+                TcUi.InfoMarker(sameLine: false);
                 if (ImGui.IsItemHovered())
                 {
                     ImGui.SetNextWindowSize(new Vector2(UiScale.Px(400.0f), 0.0f)); // Fixed width, auto height
@@ -986,6 +987,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                                "This will wipe out all your current profiles, and apply what I would suggest for each one.\n" +
                                "For most of you this would be fine, this is really only here if you don't know what to apply for each one." +
                                "If you're okay with this, hold left shift and apply").Loc());
+            ImGui.TextColored(Dalamud.Interface.Colors.ImGuiColors.DalamudOrange, "Hold Left Shift to press; wipes all your gathering profiles.".Loc());
         }
 
         public static void SetupAllProfiles()

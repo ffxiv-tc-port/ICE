@@ -1,6 +1,5 @@
 using System.Collections.Generic;
-using Dalamud.Interface.Utility.Raii;
-using ICE.Ui;
+using TcUiKit;
 
 namespace ICE.Utilities.ImGuiTools;
 
@@ -10,7 +9,7 @@ public static partial class ImGui_Tools
     private static readonly HashSet<string> ExpandedHelp = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 固定說明收成一行「(?) 說明」：滑鼠移上看全文，點一下展開成原本的換行文字、再點收起。
+    /// 固定說明收成一行「說明圖示＋說明」：滑鼠移上看全文，點圖示或字一下展開成原本的換行文字、再點收起。
     /// 只給不會變的說明用；狀態、警告類的字是要掃視的，照舊直接畫，不要包進來。
     /// </summary>
     /// <param name="text">已在地化的全文；同時當展開狀態的鍵。</param>
@@ -20,15 +19,21 @@ public static partial class ImGui_Tools
             return;
 
         var open = ExpandedHelp.Contains(text);
-        ImGui.TextDisabled(open ? "(?) Hide details".Loc() : "(?) Details".Loc());
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        var hovered = TcUi.InfoMarker(sameLine: false, clickable: true);
+        var clicked = ImGui.IsItemClicked();
+        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+        ImGui.TextDisabled(open ? "Hide help".Loc() : "Help".Loc());
+        if (TcUi.Hovered())
         {
-            if (!open)
-                WrappedTooltip(text);
+            hovered = true;
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         }
+        clicked |= ImGui.IsItemClicked();
 
-        if (ImGui.IsItemClicked())
+        if (hovered && !open)
+            WrappedTooltip(text);
+
+        if (clicked)
         {
             if (open)
                 ExpandedHelp.Remove(text);
@@ -41,16 +46,6 @@ public static partial class ImGui_Tools
             ImGui.TextWrapped(text);
     }
 
-    /// <summary>有寬度上限的說明框；呼叫端自己判 hover。停用區段裡也全亮。</summary>
-    public static void WrappedTooltip(string text)
-    {
-        using (ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f))
-        {
-            ImGui.BeginTooltip();
-            ImGui.PushTextWrapPos(UiScale.Px(420f));
-            ImGui.TextUnformatted(text);
-            ImGui.PopTextWrapPos();
-            ImGui.EndTooltip();
-        }
-    }
+    /// <summary>有寬度上限（35 個字高）的說明框；呼叫端自己判 hover。停用區段裡也全亮。</summary>
+    public static void WrappedTooltip(string text) => TcUi.Tooltip(text);
 }

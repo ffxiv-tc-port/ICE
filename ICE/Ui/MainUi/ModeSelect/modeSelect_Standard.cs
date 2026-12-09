@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface;
+﻿using TcUiKit;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
@@ -252,10 +253,10 @@ namespace ICE.Ui.MainUi.ModeSelect
                             C.Save();
                         }
                         ImGui.SameLine();
-                        ImGui.TextDisabled("?");
+                        TcUi.InfoMarker(sameLine: false);
                         if (ImGui.IsItemHovered())
                         {
-                            ImGui.SetTooltip(("By default this only grinds relic Exp under the basic mission tab.\n" +
+                            TcUi.Tooltip(("By default this only grinds relic Exp under the basic mission tab.\n" +
                                                "Use the two options below to also consider the Critical and Provisional " +
                                                "[Sequence/Timed/Weather] tabs.").Loc());
                         }
@@ -693,7 +694,7 @@ namespace ICE.Ui.MainUi.ModeSelect
         private static void DrawProvisionalPrepositionRow()
         {
             bool preposition = C.ProvisionalPrepositionFishing;
-            if (ImGui.Checkbox("Go to the next mission's spot while waiting (fishing spot, gathering point, base for crafting)".Loc() + "###ICEProvisionalPrepositionFishing", ref preposition))
+            if (ImGui.Checkbox("Go to the next mission's spot while waiting".Loc() + "###ICEProvisionalPrepositionFishing", ref preposition))
             {
                 C.ProvisionalPrepositionFishing = preposition;
                 C.Save();

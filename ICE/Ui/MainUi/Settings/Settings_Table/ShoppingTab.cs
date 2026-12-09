@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface;
+﻿using TcUiKit;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Utility;
@@ -475,10 +476,10 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 C.SaveUrgent();
             }
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Off (default): ICE answers Yes to every shop confirmation, including the game's own warning that you have already learned the item.\n" +
+                TcUi.Tooltip(("Off (default): ICE answers Yes to every shop confirmation, including the game's own warning that you have already learned the item.\n" +
                                   "On: that warning is answered No instead, and the item is skipped for the rest of this shopping trip.\n" +
                                   "Leave this off if you deliberately buy already-learned items to resell them - the per-item Skip If Learned column blocks only the items you pick.").Loc());
             }

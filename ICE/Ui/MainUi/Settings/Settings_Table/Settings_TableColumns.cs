@@ -1,4 +1,5 @@
-﻿using Dalamud.Interface.Utility.Raii;
+﻿using TcUiKit;
+using Dalamud.Interface.Utility.Raii;
 using ICE.Config;
 using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.ImGuiTools;
@@ -149,7 +150,7 @@ public static class Settings_TableColumns
                 C.Save();
             }
             ImGui.SameLine();
-            ImGui.TextDisabled("?");
+            TcUi.InfoMarker(sameLine: false);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
                 ImGui_Tools.TooltipInDisabled(("Critical (emergency) missions stay in the pool even after you gold them.\n" +
@@ -292,10 +293,10 @@ public static class Settings_TableColumns
             C.Save();
         }
         ImGui.SameLine();
-        ImGui.TextDisabled("?");
+        TcUi.InfoMarker(sameLine: false);
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(("THIS IS YOUR HEADS UP ON HOW THIS WORKS. If I change this in the future, this tooltip will also change.\n" +
+            TcUi.Tooltip(("THIS IS YOUR HEADS UP ON HOW THIS WORKS. If I change this in the future, this tooltip will also change.\n" +
                              "1: This will check for your current CLASS [not menu class, actual current class] for relic turnin.\n" +
                              "2: You must not have the tool eqipped for this to run full auto. \n" +
                              "\t- This is due to the fact that I cba coding this in at this time. (might change my mind in the future *shrugs*)\n" +
