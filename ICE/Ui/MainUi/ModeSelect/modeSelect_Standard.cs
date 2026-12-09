@@ -116,7 +116,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.SetItemDefaultFocus();
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("Stand Mode \n" +
+                        TcUi.Tooltip(("Stand Mode \n" +
                                           "-> Used to select which missions you want to grind. It'll priortize in the following order:\n" +
                                           "-> Critical -> Provisional [Sequence/Timed/Weather] -> Standard [A->D]\n" +
                                           "-> Select which missions you want to do, and go at it.").Loc());
@@ -132,7 +132,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.SetItemDefaultFocus();
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("Relic Grind\n" +
+                        TcUi.Tooltip(("Relic Grind\n" +
                                           "-> Automatically select which missions that are best to finish up your relic\n" +
                                           "-> These are weighed based on what is needed to complete the tool to the next step\n" +
                                           "-> If you want to only do certain missions, enable the option and select which ones you want to do").Loc());
@@ -148,7 +148,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.SetItemDefaultFocus();
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("Provisional Grind\n" +
+                        TcUi.Tooltip(("Provisional Grind\n" +
                                           "-> Grind provisional missions [Weather | Timed | Sequence] that you have enabled\n" +
                                           "-> Use this to grind all classes. You can set the priority for which classes and " +
                                           "types of missions that you want to do\n" +
@@ -683,7 +683,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                 ImGui.SameLine(0, UiScale.Px(8));
                 ImGui.TextColored(ImGuiColors.DalamudGrey, CountLabel("Not offered yet: ??", stageLocked));
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("Checked missions that need a later construction stage on this planet. The game will not offer them yet, so Provisional Grind cannot take them.".Loc());
+                    TcUi.Tooltip("Checked missions that need a later construction stage on this planet. The game will not offer them yet, so Provisional Grind cannot take them.".Loc());
             }
 
             if (onlyUngolded)

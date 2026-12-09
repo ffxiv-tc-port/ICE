@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using static ICE.Utilities.Cosmic_Helper.IceLogging;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.HelpFolder
 {
@@ -78,7 +79,7 @@ namespace ICE.Ui.MainUi.HelpFolder
             }
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     "Entries below this level are not written at all: no string is built and nothing enters the 3000-entry buffer.\nInformation and above can never be filtered out - that is the channel used for asking you to report diagnostics."
                     .Loc());
             }

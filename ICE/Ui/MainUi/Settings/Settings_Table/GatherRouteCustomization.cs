@@ -3,6 +3,7 @@ using ICE.Utilities.GatheringHelper;
 using ICE.Utilities.ImGuiTools;
 using System.Collections.Generic;
 using System.IO;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.Settings.Settings_Table;
 
@@ -56,7 +57,7 @@ internal static class GatherRouteCustomization
             }
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(("Re-reads the custom folder right now - no need to restart the game. " +
+            TcUi.Tooltip(("Re-reads the custom folder right now - no need to restart the game. " +
                               "Unsaved edits made in the debug route editor are discarded.").Loc());
 
         ImGui.Dummy(new Vector2(0, 5));
@@ -68,7 +69,7 @@ internal static class GatherRouteCustomization
             C.Save();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(("On: after finishing a node, pick whichever node on the route is closest to you " +
+            TcUi.Tooltip(("On: after finishing a node, pick whichever node on the route is closest to you " +
                               "and can still be gathered. Off: walk the route in the order the file lists them, " +
                               "which is how it worked before - turn this off if you see the character moving back and forth.").Loc());
 

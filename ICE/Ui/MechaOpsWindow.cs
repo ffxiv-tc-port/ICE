@@ -4,6 +4,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.MechaOps;
 using System.Collections.Generic;
+using TcUiKit;
 
 namespace ICE.Ui
 {
@@ -304,7 +305,7 @@ namespace ICE.Ui
                 ImGui.TextColored(ImGuiColors.DalamudGrey3, "Unavailable".Loc());
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("ICE could not locate this data in the current game version (probably moved by a game update), " +
+                    TcUi.Tooltip(("ICE could not locate this data in the current game version (probably moved by a game update), " +
                                       "so this row is turned off until ICE is updated.\n" +
                                       "Every other feature works as usual.").Loc());
                 }
@@ -329,7 +330,7 @@ namespace ICE.Ui
             {
                 // ⚠️ 刻意不寫死 NPC 名字：駕駛申請書分成兩類、對應不同的探索區域，
                 //    兌換地點也就不只一處。座標是遊戲自己的提示文字（Addon 16964）在渴望灣的內容。
-                ImGui.SetTooltip(("You can only carry one - the game's own panel shows this as 0/1 or 1/1.\n" +
+                TcUi.Tooltip(("You can only carry one - the game's own panel shows this as 0/1 or 1/1.\n" +
                                   "Exchange it at the mecha ops counter in the exploration zone, paying that " +
                                   "zone's own credits (Sinus Ardorum: 22, 20 - lunar credits).\n" +
                                   "It is spent when you are picked as the pilot, and it is spent anyway if you " +
@@ -402,7 +403,7 @@ namespace ICE.Ui
                           $"EmergencyInfo = {em.InfoRowId}.{em.InfoSubRowId}\n" +
                           $"EndTime = {em.EndTime} ({FormatClock(end)})\n" +
                           $"ServerTime = {now}";
-                ImGui.SetTooltip(banner != null ? banner + "\n\n" + raw : raw);
+                TcUi.Tooltip(banner != null ? banner + "\n\n" + raw : raw);
             }
 
             return true;
@@ -454,7 +455,7 @@ namespace ICE.Ui
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     "WKSMechaEventModule.Flags = 0x??\nknown bits = 0x??\nother bits = 0x??".Loc(
                         ((uint)flags).ToString("X"),
                         ((uint)(flags & known)).ToString("X"),
@@ -659,7 +660,7 @@ namespace ICE.Ui
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Counted against the game's own server clock, not your PC clock.\n" +
+                TcUi.Tooltip(("Counted against the game's own server clock, not your PC clock.\n" +
                                   "If the server time is unavailable or the value is out of range, " +
                                   "the raw integer is shown as-is.\nRaw value: ??").Loc(raw));
             }
@@ -747,7 +748,7 @@ namespace ICE.Ui
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Objectives confirmed in the object table / map markers read from the event.\n" +
+                TcUi.Tooltip(("Objectives confirmed in the object table / map markers read from the event.\n" +
                                   "'?' means there is an event running but no marker could be read at all - " +
                                   "that is not the same as zero.\n" +
                                   "By default only confirmed objectives are drawn, so a low number here " +
@@ -773,7 +774,7 @@ namespace ICE.Ui
                     ImGui.TextColored(ImGuiColors.DalamudGrey3, "~");
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("Markers come from scanning every marker slot. That never dereferences a " +
+                        TcUi.Tooltip(("Markers come from scanning every marker slot. That never dereferences a " +
                                           "game pointer, so it cannot crash - but the list can still contain " +
                                           "leftovers from an earlier stage.\n" +
                                           "Those are drawn with a faded ring and a '?' next to them.\n" +
@@ -787,7 +788,7 @@ namespace ICE.Ui
                     ImGui.TextColored(ImGuiColors.DalamudYellow, "*");
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("You enabled the game's own marker list, but it failed its shape check " +
+                        TcUi.Tooltip(("You enabled the game's own marker list, but it failed its shape check " +
                                           "this pass, so ICE fell back to scanning all marker slots.\n" +
                                           "The fallback is safe, but positions may include stale entries.").Loc());
                     }
@@ -806,7 +807,7 @@ namespace ICE.Ui
                 ImGui.TextDisabled(eventName);
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("The mecha event currently running.\n" +
+                    TcUi.Tooltip(("The mecha event currently running.\n" +
                                       "Its objective objects often have no name in the game data at all, in which case " +
                                       "the overlay falls back to numbering them.").Loc());
                 }
@@ -842,7 +843,7 @@ namespace ICE.Ui
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("What your own role is supposed to do this event.\n" +
+                TcUi.Tooltip(("What your own role is supposed to do this event.\n" +
                                   "The pilot and the ground support have different objectives, so the objects you " +
                                   "should be going for are not the same ones.\n" +
                                   "Your role is worked out from the mecha actions currently on your hotbar; if it " +
@@ -947,7 +948,7 @@ namespace ICE.Ui
             ImGui.TextColored(color, $"{cov.Covered}/{cov.InReach}");
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Targets covered / targets within this skill's reach.\n" +
+                TcUi.Tooltip(("Targets covered / targets within this skill's reach.\n" +
                                   "Green rings on the ground are covered, red ones are not.\n" +
                                   "The ring is the target's hitbox - that is what the game checks, not the centre dot.").Loc());
             }

@@ -8,6 +8,7 @@ using Pictomancy;
 using System.Collections.Generic;
 using System.IO;
 using static FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentWKSMission;
+using TcUiKit;
 
 namespace ICE.Ui.DebugWindowTabs
 {
@@ -568,7 +569,7 @@ namespace ICE.Ui.DebugWindowTabs
 
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(("Writes this route into the custom route folder and reloads.\n" +
+                    TcUi.Tooltip(("Writes this route into the custom route folder and reloads.\n" +
                                      "Unlike Export, this one actually takes effect.").Loc());
                 }
 

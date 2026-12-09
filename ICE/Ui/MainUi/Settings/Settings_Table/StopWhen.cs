@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.Settings.Settings_Table
 {
@@ -152,7 +153,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(stopStandardGoldHelp);
+                    TcUi.Tooltip(stopStandardGoldHelp);
                 }
             }
 
@@ -204,7 +205,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(praiseOnStopHelp);
+                    TcUi.Tooltip(praiseOnStopHelp);
                 }
             }
 
@@ -220,7 +221,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(praiseOnStuckHelp);
+                    TcUi.Tooltip(praiseOnStuckHelp);
                 }
             }
 
@@ -241,7 +242,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(toastHelp);
+                    TcUi.Tooltip(toastHelp);
                 }
             }
 
@@ -258,7 +259,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(flashHelp);
+                    TcUi.Tooltip(flashHelp);
                 }
             }
             // 狀態提示跟著看得到的那一列走；兩列都被搜尋藏掉時才不畫。

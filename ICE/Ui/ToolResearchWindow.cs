@@ -145,7 +145,7 @@ internal sealed class ToolResearchWindow : Window
             else
                 ImGui.TextUnformatted(text);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("??\nCurrent: ??\nNeeded for this stage: ??\nMax: ??".Loc(TypeName(row.JobId, type), v.Current, v.Needed, v.Max));
+                TcUi.Tooltip("??\nCurrent: ??\nNeeded for this stage: ??\nMax: ??".Loc(TypeName(row.JobId, type), v.Current, v.Needed, v.Max));
         }
 
         ImGui.TableNextColumn();

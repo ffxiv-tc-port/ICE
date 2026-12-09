@@ -937,7 +937,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                     {
                         ImGui.TextColored(ImGuiColors.DalamudGrey, stageLocked ? MissionStage.LockedMarker : MissionStage.UnknownMarker);
                         if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip(MissionStage.Explain(stage));
+                            TcUi.Tooltip(MissionStage.Explain(stage));
                         if (ImGui.IsItemClicked())
                             selectedMission = Id;
                         ImGui.SameLine(0, UiScale.Px(4));
@@ -948,7 +948,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                     else
                         ImGui.Text(missionInfo.Name);
                     if (stageLocked && ImGui.IsItemHovered())
-                        ImGui.SetTooltip(MissionStage.Explain(stage));
+                        TcUi.Tooltip(MissionStage.Explain(stage));
                     if (ImGui.IsItemClicked())
                     {
                         selectedMission = Id;
@@ -997,7 +997,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         if (chain.Sum > 0)
                         {
                             var own = VoucherPriority.Vouchers(missionInfo.RewardItem, missionInfo.RewardItemAmount);
-                            ImGui.SetTooltip("Phaenna Exploration Vouchers: ??".Loc(own)
+                            TcUi.Tooltip("Phaenna Exploration Vouchers: ??".Loc(own)
                                              + (chain.Segments > 1 ? "\n" + "Chain average ?? (total ?? / ?? steps)".Loc(chain.Average.ToString("0.#"), chain.Sum, chain.Segments) : string.Empty));
                         }
                     }

@@ -17,6 +17,7 @@ using System.Windows.Forms;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 using AtkUnitBase = FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase;
 using AtkValueType = FFXIVClientStructs.FFXIV.Component.GUI.ValueType;
+using TcUiKit;
 
 namespace ICE.Ui
 {
@@ -674,7 +675,7 @@ namespace ICE.Ui
             {
                 ImGui.TextColored(ImGuiColors.DalamudGrey, "Next provisional mission: unknown (re-checking every 5 s)".Loc());
                 if (unknown.Count > 0 && ImGui.IsItemHovered())
-                    ImGui.SetTooltip("These checked missions cannot be predicted: ??".Loc(string.Join(", ", unknown.Select(id => $"[{id}]"))));
+                    TcUi.Tooltip("These checked missions cannot be predicted: ??".Loc(string.Join(", ", unknown.Select(id => $"[{id}]"))));
             }
         }
 

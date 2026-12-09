@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using ICE.Ui;
+using TcUiKit;
 
 namespace ICE.Utilities.ImGuiTools;
 
@@ -136,7 +137,7 @@ internal static class SettingsSearch
             Apply(ReadBuffer());
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(("Shows only the settings whose name or description contains the text; " +
+            TcUi.Tooltip(("Shows only the settings whose name or description contains the text; " +
                               "separate words with spaces to require all of them.\n" +
                               "The search text is not saved.").Loc());
         }

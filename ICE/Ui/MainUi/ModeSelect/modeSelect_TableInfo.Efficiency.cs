@@ -72,7 +72,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                         ImGui.PopStyleColor();
                 }
                 if (text.Tooltip.Length > 0 && ImGui.IsItemHovered())
-                    ImGui.SetTooltip(text.Tooltip);
+                    TcUi.Tooltip(text.Tooltip);
             }
         }
 
@@ -133,7 +133,7 @@ namespace ICE.Ui.MainUi.ModeSelect
             var source = !estimated ? "including time lost to abandoned runs".Loc()
                 : timeLimitSeconds > 0 ? "estimate: no turn-in records yet, uses the time limit".Loc()
                 : "estimate: no turn-in records and no time limit, assumes ?? minutes".Loc(RelicXpRate.DefaultEstimateMinutes.ToString("F0"));
-            ImGui.SetTooltip("?? XP per turn-in, about ?? min per successful turn-in (??), so about ?? XP per minute.\nTravel between missions is not counted."
+            TcUi.Tooltip("?? XP per turn-in, about ?? min per successful turn-in (??), so about ?? XP per minute.\nTravel between missions is not counted."
                 .Loc(xpAmount, minutes.ToString("F1"), source, RelicXpRate.PerMinute(xpAmount, minutes).ToString("F1")));
         }
 

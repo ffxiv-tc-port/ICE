@@ -164,7 +164,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     else
                         ImGui.TextUnformatted($"{buyPosition}");
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip(BuyPositionTooltip(marketRank != null));
+                        TcUi.Tooltip(BuyPositionTooltip(marketRank != null));
 
                     ImGui.TableNextColumn();
                     using (ImRaii.Disabled(i == 0))
@@ -270,7 +270,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     }
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(("On: stop buying this item once the game reports that you have already learned it.\n" +
+                        TcUi.Tooltip(("On: stop buying this item once the game reports that you have already learned it.\n" +
                                           "Orchestrion rolls and emote manuals disappear from your bags when learned, so Keep can never be reached and Keep Buying would drain your credits.\n" +
                                           "Leave this off if you buy this item in order to resell it.").Loc());
                     }

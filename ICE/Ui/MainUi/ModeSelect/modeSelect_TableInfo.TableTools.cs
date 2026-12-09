@@ -10,6 +10,7 @@ using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.GatheringHelper;
 using System.Collections.Generic;
 using static MissionTimer;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.ModeSelect
 {
@@ -328,7 +329,7 @@ namespace ICE.Ui.MainUi.ModeSelect
             ImGui.Text("?? or more remaining".Loc(GameTextUtil.FormatDuration((int)(rawValue / 10))));
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(("Silver and gold on this mission are judged on how much time is left when you " +
+                TcUi.Tooltip(("Silver and gold on this mission are judged on how much time is left when you " +
                                   "turn in, not on a score.\nRaw sheet value: ?? (remaining seconds x 10).").Loc(rawValue));
             }
         }

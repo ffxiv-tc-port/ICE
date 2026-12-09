@@ -5,6 +5,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.ImGuiTools;
 using System.Collections.Generic;
+using TcUiKit;
 
 namespace ICE.Ui.MainUi.ModeSelect
 {
@@ -28,7 +29,7 @@ namespace ICE.Ui.MainUi.ModeSelect
             ImGui.SameLine(0, UiScale.Px(10));
             ImGui.TextColored(ImGuiColors.DalamudYellow, $"只接補金星清單（{(C.GoldListMissions ?? []).Count}）");
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("開著時一律照標準模式的順序挑清單上的任務，目前選的模式暫時不用。到下面的「補金星清單」分節關掉。");
+                TcUi.Tooltip("開著時一律照標準模式的順序挑清單上的任務，目前選的模式暫時不用。到下面的「補金星清單」分節關掉。");
         }
 
         internal static void Draw()
@@ -58,12 +59,12 @@ namespace ICE.Ui.MainUi.ModeSelect
                         C.Save();
                     }
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip(WhenNoneHelp(option));
+                        TcUi.Tooltip(WhenNoneHelp(option));
                 }
                 ImGui.EndCombo();
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(WhenNoneHelp(whenNone));
+                TcUi.Tooltip(WhenNoneHelp(whenNone));
 
             var removeOnGold = C.GoldListRemoveOnGold;
             if (ImGui.Checkbox("拿到金星後移出清單###ICEGoldListRemoveOnGold", ref removeOnGold))
@@ -116,7 +117,7 @@ namespace ICE.Ui.MainUi.ModeSelect
                     status = AddNeverGolded();
             }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(goldReadable
+                TcUi.Tooltip(goldReadable
                     ? "加入跑過至少一次、遊戲說還沒拿到金星的任務（緊急任務沒有金星，不列）。已在清單上的不重複加。"
                     : "要在宇宙探索的區域裡才讀得到金星狀態。");
 

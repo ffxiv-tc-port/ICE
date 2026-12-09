@@ -529,7 +529,7 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 C.Save();
             }
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(praiseOnGoldHelp);
+                TcUi.Tooltip(praiseOnGoldHelp);
         }
 
         private static void PostMissionCommands()
