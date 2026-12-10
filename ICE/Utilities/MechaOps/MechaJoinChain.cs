@@ -242,6 +242,18 @@ internal static class MechaJoinChain
         return true;
     }
 
+    /// <summary>整串已為這一場出發（前往～加入）時 ICE 被啟動：回 true＝呼叫端不要啟動，改由整串打完這場接回。</summary>
+    public static bool TryDeferIceStart()
+    {
+        if (!Running || target.Start == 0 || Phase < MechaJoinPhase.Travel || Phase > MechaJoinPhase.Joined)
+            return false;
+        var first = !MechaJoinIcePause.StartDeferred;
+        MechaJoinIcePause.DeferStart($"階段 {Phase}，evRow {target.Row}，相對開始 {serverNow - target.Start} 秒");
+        if (first)
+            Chat("This mecha event is already under way; ICE takes over after it ends. To skip this event, press \"Stop Auto-Join\", then start ICE again.".Loc());
+        return true;
+    }
+
     public static void NotePauseTooLate(string why)
     {
         if (target.Start == 0)
@@ -1237,9 +1249,10 @@ internal static class MechaJoinChain
 
     private static void ResumeIceIfOurs()
     {
+        var startDeferred = MechaJoinIcePause.StartDeferred;
         if (!MechaJoinIcePause.ConsumePaused())
             return;
-        if (!C.MechaJoinResumeIce || SchedulerMain.State != IceState.Idle)
+        if ((!C.MechaJoinResumeIce && !startDeferred) || SchedulerMain.State != IceState.Idle)
         {
             IceLogging.Info("ICE 是整串停的，但打完接回沒開（或 ICE 已經在跑），不接回", Prefix);
             return;

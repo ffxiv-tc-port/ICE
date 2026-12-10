@@ -13,6 +13,9 @@ namespace ICE.Scheduler
     {
         internal static bool EnablePlugin()
         {
+            // 整串已為這一場出發：延後到打完再接手，不讓整串略過這一場（也不停掉它開的自動施放）。
+            if (MechaJoinChain.TryDeferIceStart())
+                return false;
             lastStopReason = "";
             // 機甲協助員自動施放與 ICE 排程互斥：排程一啟動就停。
             MechaAutoCast.Stop("ICE automation started".Loc(), chat: true);

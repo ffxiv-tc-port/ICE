@@ -19,6 +19,20 @@ internal static class MechaJoinIcePause
     /// <summary>ICE 是在安全點被整串停下的；只有這種情況事件結束後才自動接回。</summary>
     public static bool PausedByChain { get; private set; }
 
+    /// <summary>使用者在整串已出發時按了 ICE 開始而被延後；打完這場一定接回（不看「打完接回」設定）。</summary>
+    public static bool StartDeferred { get; private set; }
+
+    /// <summary>整串已為這一場出發時 ICE 被啟動：不啟動，改記成整串暫停，打完這場接回。</summary>
+    public static void DeferStart(string why)
+    {
+        Requested = false;
+        PausedByChain = true;
+        if (StartDeferred)
+            return;
+        StartDeferred = true;
+        IceLogging.Info($"協調：ICE 被啟動，但整串已為這一場出發（{why}）：先不啟動，打完這場接回", Prefix);
+    }
+
     public static void Request(string why)
     {
         if (Requested)
@@ -36,6 +50,7 @@ internal static class MechaJoinIcePause
         if (forgetPause && PausedByChain)
         {
             PausedByChain = false;
+            StartDeferred = false;
             IceLogging.Info($"協調：不再接回 ICE（{why}）", Prefix);
         }
     }
@@ -75,6 +90,7 @@ internal static class MechaJoinIcePause
     {
         var was = PausedByChain;
         PausedByChain = false;
+        StartDeferred = false;
         Requested = false;
         return was;
     }
