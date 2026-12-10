@@ -7,6 +7,7 @@ using ICE.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 using TcUiKit;
@@ -66,22 +67,21 @@ namespace ICE.Ui.SettingTabs
             TcUi.InfoMarker("Configure the weights for each item in the Gamba. Higher weight = more desirable.".Loc());
             ImGui.SameLine(0, TcUi.Px(16f));
             DrawSortButtons();
-            foreach (GambaType type in Enum.GetValues(typeof(GambaType)))
+            foreach (var group in DisplayGroups())
             {
-                var itemsType = SortForDisplay(C.GambaItemWeights.Where(x => x.Type == type).OrderBy(x => x.ItemId).ToList());
-                if (itemsType.Count == 0) continue;
-                if (ImGui.TreeNodeEx("?? (??)".Loc(type.ToString().Loc(), itemsType.Count) + $"##gamba_type_{type}", ImGuiTreeNodeFlags.DefaultOpen))
+                if (ImGui.TreeNodeEx(group.Header, ImGuiTreeNodeFlags.DefaultOpen))
                 {
                     ImGui.Indent();
-                    foreach (var gamba in itemsType)
+                    foreach (var row in group.Rows)
                     {
-                        var itemName = ReleasedName(gamba.ItemId) ?? "(not released on this client)".Loc();
+                        var gamba = row.Item;
                         int weight = gamba.Weight;
                         ImGui.SetNextItemWidth(UiScale.Px(120f));
-                        if (ImGui.InputInt($"[{gamba.ItemId}] {itemName}##gamba_weight", ref weight))
+                        if (ImGui.InputInt(row.Label, ref weight))
                         {
                             gamba.Weight = weight;
                             C.Save();
+                            displayGroups = null;
                         }
                         if (C.GambaUseMarketPrice)
                         {
@@ -98,7 +98,62 @@ namespace ICE.Ui.SettingTabs
                 Task_Gamba.EnsureGambaWeightsInitialized(true);
                 if (sortBy == GambaSort.Weight)
                     weightsAtSort = SnapshotWeights();
+                displayGroups = null;
             }
+        }
+
+        private sealed record GambaRow(Config.Gamba Item, string Label);
+        private sealed record GambaGroup(string Header, List<GambaRow> Rows);
+
+        // 契約：每幀只算指紋不配置；排序與列標籤只在指紋變了（清單內容／物件身分、排序方式、市價資料）或被設成 null 時重組。
+        // 指紋含物件身分：清單被整份重建時舊列不能留著，否則改的是已經不在清單裡的物件。
+        private static List<GambaGroup>? displayGroups;
+        private static int displayKey;
+
+        private static List<GambaGroup> DisplayGroups()
+        {
+            var key = DisplayKey();
+            if (displayGroups != null && key == displayKey)
+                return displayGroups;
+            displayKey = key;
+            displayGroups = BuildGroups();
+            return displayGroups;
+        }
+
+        private static int DisplayKey()
+        {
+            var list = C.GambaItemWeights;
+            var h = new HashCode();
+            h.Add(RuntimeHelpers.GetHashCode(list));
+            h.Add(list.Count);
+            foreach (var g in list)
+            {
+                h.Add(RuntimeHelpers.GetHashCode(g));
+                h.Add(g.ItemId);
+                h.Add(g.Type);
+            }
+            h.Add(sortBy);
+            h.Add(sortDescending);
+            h.Add(weightsAtSort == null ? 0 : RuntimeHelpers.GetHashCode(weightsAtSort));
+            if (sortBy == GambaSort.Market)
+            {
+                h.Add(TCToolboxMarketIPC.Revision);
+                h.Add(C.MarketRecentSaleDays);
+            }
+            return h.ToHashCode();
+        }
+
+        private static List<GambaGroup> BuildGroups()
+        {
+            var result = new List<GambaGroup>();
+            foreach (GambaType type in Enum.GetValues(typeof(GambaType)))
+            {
+                var itemsType = SortForDisplay(C.GambaItemWeights.Where(x => x.Type == type).OrderBy(x => x.ItemId).ToList());
+                if (itemsType.Count == 0) continue;
+                var rows = itemsType.Select(g => new GambaRow(g, $"[{g.ItemId}] {ReleasedName(g.ItemId) ?? "(not released on this client)".Loc()}##gamba_weight")).ToList();
+                result.Add(new GambaGroup("?? (??)".Loc(type.ToString().Loc(), itemsType.Count) + $"##gamba_type_{type}", rows));
+            }
+            return result;
         }
 
         // 排序只影響這頁怎麼畫：轉盤用 FindWeight 依 ID 找權重、不看清單順序 ⇒ 不改 C.GambaItemWeights。

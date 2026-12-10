@@ -62,6 +62,9 @@ internal static class TCToolboxMarketIPC
     /// <summary>連得上、版本也夠。</summary>
     public static bool Available => linked;
 
+    /// <summary>市價資料每次更新（問到一批、連上、斷線清空）就加一；畫面用它判斷要不要重排。</summary>
+    public static int Revision { get; private set; }
+
     /// <summary>連不上時給使用者看的原因（已在地化）；連得上是空字串。</summary>
     public static string UnavailableReason { get; private set; } = string.Empty;
 
@@ -119,6 +122,7 @@ internal static class TCToolboxMarketIPC
                 prices[p.ItemId] = p;
                 anyPending |= p.State == MarketValueMath.StatePending;
             }
+            Revision++;
         }
         catch (Exception ex)
         {
@@ -149,6 +153,7 @@ internal static class TCToolboxMarketIPC
         }
 
         linked = true;
+        Revision++;
         UnavailableReason = string.Empty;
         lastCallTick = 0;
         fallbackNoticed.Clear();
@@ -161,6 +166,7 @@ internal static class TCToolboxMarketIPC
         if (linked || UnavailableReason != reason)
             IceLogging.Info($"讀不到 {Name} 的市價：{reason}", "[MarketPrice]");
         linked = false;
+        Revision++;
         UnavailableReason = reason;
         prices.Clear();
         anyPending = false;
