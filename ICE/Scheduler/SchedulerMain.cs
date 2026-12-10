@@ -1,4 +1,5 @@
 ﻿using ECommons.Automation.NeoTaskManager;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using ECommons.GameHelpers;
 using ICE.IPC;
@@ -123,15 +124,25 @@ namespace ICE.Scheduler
         /// <param name="playSound">通知後緊接著播停止提示音（仍看 <c>C.PlaySoundAlert</c>）。</param>
         internal static void StopWithNotice(string reason, string stopReason, bool needsHelp = false, bool playSound = false)
         {
+            var started = stopCostLogged ? 0 : Stopwatch.GetTimestamp();
             EnterIdle(stopReason);
             if (needsHelp)
                 TataruPraiseIPC.NotifyNeedsHelp(reason);
             else
                 TataruPraiseIPC.NotifyStopped(reason);
             NotificationMasterIPC.NotifyStopped(reason, needsHelp);
-            if (playSound && C.PlaySoundAlert)
+            var sound = playSound && C.PlaySoundAlert;
+            if (sound)
                 _ = SoundPlayer.PlaySoundAsync();
+            if (!stopCostLogged)
+            {
+                stopCostLogged = true;
+                IceLogging.Info($"停止收尾在主執行緒花了 {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms（本次載入第一次；含 TataruPraise／NotificationMaster 通知{(sound ? "、提示音交給背景" : "、沒有提示音")}）", "[ICE 停止]");
+            }
         }
+
+        // 每次載入只量第一次停止收尾（第一次才有 JIT），之後不再計時。
+        private static bool stopCostLogged;
 
         /// <summary>
         /// 排程器統一的「中止這一串任務」出口：清掉佇列，並<b>只有在排程本來就在跑的時候</b>

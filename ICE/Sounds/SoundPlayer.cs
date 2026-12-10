@@ -3,13 +3,23 @@ using NAudio.Wave.SampleProviders;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ICE.Sounds
 {
     public static class SoundPlayer
     {
-        public static async Task PlaySoundAsync()
+        private static int failureLogged;
+
+        // 呼叫端多在主執行緒（停止收尾、設定頁試聽）：MP3 解析、WaveOutEvent.Init 與第一次 JIT 一律丟到執行緒池。
+        public static Task PlaySoundAsync()
+        {
+            var volume = C.SoundVolume;
+            return Task.Run(() => PlayCoreAsync(volume));
+        }
+
+        private static async Task PlayCoreAsync(float volume)
         {
             try
             {
@@ -31,7 +41,7 @@ namespace ICE.Sounds
                 var sampleProvider = reader.ToSampleProvider();
                 var volumeProvider = new VolumeSampleProvider(sampleProvider)
                 {
-                    Volume = C.SoundVolume // Apply volume at sample level (0.0 to 1.0)
+                    Volume = volume // Apply volume at sample level (0.0 to 1.0)
                 };
 
                 var waveOut = new WaveOutEvent();
@@ -52,7 +62,9 @@ namespace ICE.Sounds
             }
             catch (Exception ex)
             {
-                PluginLog.Error($"Failed to play sound: {ex}");
+                // 跑在執行緒池上：例外不可逃出去；同一次載入只記第一次，之後的失敗多半同因。
+                if (Interlocked.Exchange(ref failureLogged, 1) == 0)
+                    PluginLog.Error($"Failed to play sound (later failures in this session are not logged): {ex}");
             }
         }
     }
