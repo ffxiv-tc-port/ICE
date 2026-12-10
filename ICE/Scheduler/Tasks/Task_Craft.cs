@@ -108,7 +108,7 @@ namespace ICE.Scheduler.Tasks
                     //    建立 CraftState 的那一刻才決定要用哪個求解器。
                     //    這一支是冪等的，而且任何失敗都只是「照原樣製作」。
                     CosmicSolverOverride.ApplyBeforeCraft(craftId, "[Task Craft: Throttle Artisan]");
-                    P.Artisan.CraftItem(craftId, amount);
+                    CosmicCraftHandback.SendCraft(craftId, amount);
                 }
 
                 if (P.TaskManager.IsBusy)

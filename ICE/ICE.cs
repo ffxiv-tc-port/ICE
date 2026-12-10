@@ -215,6 +215,8 @@ public sealed partial class ICE : IDalamudPlugin
                 NotificationMasterIPC.ArmStopNotice();
                 SchedulerMain.Tick();
             }
+            // ICE 停了就收回它交給 Artisan 的宇宙製作：沒送過製作指令時第一行就回去。
+            CosmicCraftHandback.Tick();
             WeatherForecastHandler.Tick();
             // 機甲行動偵察＋繪製快照：遊戲結構只在 Framework 執行緒讀。
             MechaOpsMonitor.Tick();

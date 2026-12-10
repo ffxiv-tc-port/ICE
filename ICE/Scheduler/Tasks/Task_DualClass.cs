@@ -156,7 +156,7 @@ namespace ICE.Scheduler.Tasks
                 // We have enough to craft. Telling it to craft the item... x amount of times
                 CraftProgressGuard.Arm(recipeId, itemId, mainCraft.RequiredItems);
                 if (dismounted == true)
-                    P.Artisan.CraftItem(recipeId, dualCraftAmount);
+                    CosmicCraftHandback.SendCraft(recipeId, dualCraftAmount);
                 P.TaskManager.Tasks.Clear();
                 InsertArtisanWait();
                 IceLogging.Info($"Told artisan to craft {dualCraftAmount} of the following recipe: {recipeId}");
@@ -167,7 +167,7 @@ namespace ICE.Scheduler.Tasks
                 // We have enough for atleast 1 more craft, telling artisan to craft. Uno mas.
                 CraftProgressGuard.Arm(recipeId, itemId, mainCraft.RequiredItems);
                 if (dismounted == true)
-                    P.Artisan.CraftItem(recipeId, 1);
+                    CosmicCraftHandback.SendCraft(recipeId, 1);
                 P.TaskManager.Tasks.Clear();
                 InsertArtisanWait();
                 IceLogging.Info($"Told Artisan to craft 1 item of the following recipe: {recipeId}");
