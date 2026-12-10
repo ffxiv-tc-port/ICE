@@ -43,9 +43,53 @@ namespace ICE.Ui
                 && (PlayerHelper.IsInCosmicZone());
         }
 
+        // 狀態列只在狀態或譯文前綴換了才重組，平常每幀不配置字串。
+        private IceState lastState;
+        private string? lastStatePrefix;
+        private string stateLine = "";
+
+        /// <summary>
+        /// 疊加層顯示用的狀態名稱。只給畫面用：IPC 對外照舊回 <c>State.ToString()</c>。
+        /// 對不到的值（日後新增的列舉、旗標組合）退回列舉名。
+        /// </summary>
+        private static string StateDisplayName(IceState state) => state switch
+        {
+            IceState.Idle => "Idle".Loc(),
+            IceState.Start => "Deciding next step".Loc(),
+            IceState.GrabMission => "Picking up a mission".Loc(),
+            IceState.ExecutingMission => "Executing mission".Loc(),
+            IceState.AbandonMission => "Abandoning mission".Loc(),
+            IceState.ForceTurnin => "Forcing turn-in".Loc(),
+            IceState.ScoreCheck => "Checking score".Loc(),
+            IceState.ManualMode => "Manual mode".Loc(),
+            IceState.Waiting => "Waiting".Loc(),
+            IceState.HubReturn => "Returning to base".Loc(),
+            IceState.Repair => "Repairing gear".Loc(),
+            IceState.Gambling => "Spinning the wheel".Loc(),
+            IceState.RelicTurnin => "Turning in relic".Loc(),
+            IceState.Spiritbond => "Extracting materia".Loc(),
+            IceState.Shopping => "Buying from shop".Loc(),
+            IceState.Craft => "Craft".Loc(),
+            IceState.Gather => "Gather".Loc(),
+            IceState.Fish => "Fish".Loc(),
+            IceState.DualClass => "Running dual-class mission".Loc(),
+            IceState.ScoringMission => "Scoring mission".Loc(),
+            IceState.AnimationLock => "Waiting for animation".Loc(),
+            IceState.TurninMission => "Turning in mission".Loc(),
+            _ => state.ToString(),
+        };
+
         public override void Draw()
         {
-            ImGui.Text("Current state: ".Loc() + SchedulerMain.State.ToString());
+            var state = SchedulerMain.State;
+            var statePrefix = "Current state: ".Loc();
+            if (state != lastState || !ReferenceEquals(statePrefix, lastStatePrefix))
+            {
+                lastState = state;
+                lastStatePrefix = statePrefix;
+                stateLine = statePrefix + StateDisplayName(state);
+            }
+            ImGui.Text(stateLine);
             var currentMissionId = CosmicHelper.CurrentLunarMission;
 
             // 沒有進行中的任務就把金星通知的門閂放掉：交件／放棄之後重接**同一個**任務時，
