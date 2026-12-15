@@ -13,38 +13,28 @@ namespace ICE.Scheduler.Handlers
 
         internal static List<WeatherForecast> weathers = [];
 
-        private static DateTime _lastProcessed = DateTime.MinValue;
-        private static TimeSpan _delay = TimeSpan.FromSeconds(300);
-        private static uint previousZoneForecast = 0;
+        // 上次建 weathers 時的輸入：區域、期起點（整秒）、目前天氣＋未來 24 期的天氣 id；forecastOffsets[k]＝weathers[k] 的期偏移。
+        private static ushort forecastTerritory;
+        private static long forecastPeriodStart = long.MinValue;
+        private static readonly byte[] forecastIds = new byte[25];
+        private static readonly int[] forecastOffsets = new int[25];
 
-        internal static unsafe void Tick()
-        {
-            if (!PlayerHelper.IsInCosmicZone()) return;
-
-            Weather currWeather = GetCurrentWeather();
-            var CorrectFirstWeather = true;
-            var NeedToRefreshBecauseRedAlert = true;
-            if (weathers.Count > 0)
-            {
-                CorrectFirstWeather = weathers[0].Name == currWeather.Name;
-
-                if (weathers[1].Time - DateTime.UtcNow < TimeSpan.Zero) NeedToRefreshBecauseRedAlert = true;
-            }
-
-            //Only allow refresh if territory changed
-            //Or weather is not in first spot (ex: Red Alert)
-            //Or already past 5 minutes since the last refresh
-            if (Svc.ClientState.TerritoryType == previousZoneForecast && CorrectFirstWeather && !NeedToRefreshBecauseRedAlert && DateTime.Now - _lastProcessed < _delay) return;
-            RefreshForecast();
-        }
+        // 上游這裡的提早返回條件恆不成立（NeedToRefreshBecauseRedAlert 初值就是 true）＝每幀重算；
+        // 這裡照樣每幀重算，輸入沒變就沿用上一份清單（見 GetForecast）。
+        internal static void Tick() => RefreshForecast();
 
         internal static void RefreshForecast()
         {
-            if (!PlayerHelper.IsInCosmicZone()) return;
-            
-            _lastProcessed = DateTime.Now;
+            if (!PlayerHelper.IsInCosmicZone() || WeatherFunctionsMissing()) return;
+
             GetForecast();
         }
+
+        // 這裡每幀都會走到（在宇宙區域時）；位址沒解出時 CS 包裝會擲例外，所以先問。
+        private static unsafe bool WeatherFunctionsMissing()
+            => GameFunctionGuard.Missing(WeatherManager.MemberFunctionPointers.GetCurrentWeather is null
+                                         || WeatherManager.MemberFunctionPointers.GetWeatherForDaytime is null,
+                                         "WeatherManager（天氣查詢）", "天氣預報不會顯示。");
 
         private static unsafe Weather GetCurrentWeather()
         {
@@ -55,16 +45,25 @@ namespace ICE.Scheduler.Handlers
 
         internal static unsafe uint GetCurrentWeatherId()
         {
-            if (!PlayerHelper.IsInCosmicZone()) return default;
+            if (!PlayerHelper.IsInCosmicZone() || WeatherFunctionsMissing()) return default;
 
             Weather currWeather = GetCurrentWeather();
             return currWeather.RowId;
         }
 
+        /// <summary>目前的實際天氣與這一期排定的天氣；緊急警報中兩者不同。不在宇宙區域或天氣函式沒解出＝null。只在框架執行緒呼叫。</summary>
+        internal static unsafe (uint Current, uint Scheduled)? CurrentAndScheduledWeather()
+        {
+            if (!PlayerHelper.IsInCosmicZone() || WeatherFunctionsMissing()) return null;
+            WeatherManager* wm = WeatherManager.Instance();
+            return (wm->GetCurrentWeather(), wm->GetWeatherForDaytime(Svc.ClientState.TerritoryType, 0));
+        }
+
         internal static unsafe (string, uint, string, uint, string) GetNextWeather()
         {
             if (!PlayerHelper.IsInCosmicZone()) return default;
-            if (weathers.Count == 0) return default;
+            // 只有一筆（預報期內天氣不變）時沒有「下一個天氣」可回
+            if (weathers.Count < 2) return default;
 
             var currentWeather = weathers[0];
             var nextWeather = weathers[1];
@@ -74,31 +73,59 @@ namespace ICE.Scheduler.Handlers
 
         internal static unsafe void GetForecast()
         {
-            previousZoneForecast = Svc.ClientState.TerritoryType;
+            if (WeatherFunctionsMissing()) return;
 
+            var territory = Svc.ClientState.TerritoryType;
             WeatherManager* wm = WeatherManager.Instance();
-            Weather currentWeather = GetCurrentWeather();
+            Span<byte> ids = stackalloc byte[25];
+            ids[0] = wm->GetCurrentWeather();
+            for (var i = 1; i <= 24; i++)
+                ids[i] = wm->GetWeatherForDaytime(territory, i);
+
+            // 契約：輸入與建清單時全同 ⇒ 天氣與筆數不變，只照重建的算法就地刷新 Time，結果與每幀重建相同。
+            var periodStart = PeriodStartSecond();
+            if (territory == forecastTerritory && periodStart == forecastPeriodStart && ids.SequenceEqual(forecastIds))
+            {
+                for (var k = 0; k < weathers.Count; k++)
+                    weathers[k].Time = GetRootTime(forecastOffsets[k] * WeatherPeriod);
+                return;
+            }
+
+            // 先作廢：建到一半擲例外時下一幀照舊重建。
+            forecastPeriodStart = long.MinValue;
+
+            Weather currentWeather = ExcelHelper.WeatherSheet.GetRow(ids[0]);
             Weather lastWeather = currentWeather;
 
             weathers = [BuildResultObject(currentWeather, GetRootTime(0))];
+            forecastOffsets[0] = 0;
 
             for (var i = 1; i <= 24; i++)
             {
-                byte weatherId = wm->GetWeatherForDaytime(Svc.ClientState.TerritoryType, i);
-                var weather = ExcelHelper.WeatherSheet.GetRow(weatherId)!;
+                var weather = ExcelHelper.WeatherSheet.GetRow(ids[i])!;
                 var time = GetRootTime(i * WeatherPeriod);
 
                 if (lastWeather.RowId != weather.RowId)
                 {
                     lastWeather = weather;
                     weathers.Add(BuildResultObject(weather, time));
+                    forecastOffsets[weathers.Count - 1] = i;
                 }
             }
+
+            // 建到一半跨過期界就不記輸入，下一幀照舊重建。
+            if (PeriodStartSecond() != periodStart) return;
+            forecastTerritory = territory;
+            forecastPeriodStart = periodStart;
+            ids.CopyTo(forecastIds);
         }
+
+        private static long PeriodStartSecond() => GetRootTime(0).Ticks / TimeSpan.TicksPerSecond;
 
         internal static unsafe List<WeatherForecast> GetTerritoryForecast(ushort territoryId)
         {
             List<WeatherForecast> territoryForecast = [];
+            if (WeatherFunctionsMissing()) return territoryForecast;
 
             WeatherManager* wm = WeatherManager.Instance();
             byte weatherId = wm->GetWeatherForDaytime(territoryId, 0);
@@ -126,7 +153,7 @@ namespace ICE.Scheduler.Handlers
             var name = weather.Name.ExtractText();
             var iconId = (uint)weather.Icon;
 
-            return new(time, name, iconId);
+            return new(time, name, iconId, weather.RowId);
         }
         private static DateTime GetRootTime(double initialOffset)
         {
@@ -158,10 +185,13 @@ namespace ICE.Scheduler.Handlers
         }
     }
 
-    internal class WeatherForecast(DateTime time, string name, uint iconId)
+    internal class WeatherForecast(DateTime time, string name, uint iconId, uint weatherId = 0)
     {
         public DateTime Time = time;
         public string Name = name;
         public uint IconId = iconId;
+
+        /// <summary><c>Weather</c> 列號：圖示會重複（陰雲有好幾列同一個圖示），比對天氣限定任務要用這個。</summary>
+        public uint WeatherId = weatherId;
     }
 }

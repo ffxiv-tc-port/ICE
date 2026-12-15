@@ -240,7 +240,11 @@ namespace ICE.Config
             }
             if (C.ConfigVersion == 2)
             {
-                foreach (var mission in C.MissionConfig.Where(x => x.Key > 544 && CosmicHelper.SheetMissionDict[x.Key].Jobs.Contains(18)))
+                // 🔴 這個 Where 選的是 key > 544；SheetMissionDict 不一定有那些 key，所以一定要用 TryGetValue：
+                //    遷移是在外掛載入時跑的，這裡丟例外＝外掛直接載不起來。
+                foreach (var mission in C.MissionConfig.Where(x => x.Key > 544
+                                                                   && CosmicHelper.SheetMissionDict.TryGetValue(x.Key, out var m)
+                                                                   && m.Jobs.Contains(18)))
                 {
                     var id = mission.Key;
                     if (GatheringUtil.FishingPreset.TryGetValue(id, out var fishPreset) && fishPreset.FishingPreset.Count > 0)
@@ -429,19 +433,61 @@ namespace ICE.Config
                 C.ConfigVersion = 11;
                 C.Save();
             }
+            if (C.ConfigVersion == 11)
+            {
+                // 只推版號：原本的機甲全域滑桿搬家只服務已下架的舊版；新檔從 9 起跑，仍要走到 12。
+                C.ConfigVersion = 12;
+                C.Save();
+            }
         }
 
+        /// <summary>「任務優先度」的類型清單補齊：舊設定沒有緊急任務＝補在最前面（維持原本的「緊急最先」）。有變才存檔。</summary>
+        public static void NormalizeMissionPrio()
+        {
+            var normalized = MissionTypeOrder.Normalize(C.MissionPrio, out var changed);
+            if (!changed)
+                return;
+            var before = string.Join(", ", C.MissionPrio);
+            Svc.Log.Information($"[Config Migrator] 任務優先度的類型清單補齊：{before} → {string.Join(", ", normalized)}");
+            C.MissionPrio = normalized;
+            C.Save();
+        }
+
+        /// <summary>
+        /// 保證：<c>SheetMissionDict</c> 的每個任務在 <c>C.MissionConfig</c> 都有設定（之後只會增加，不會移除）。
+        /// 確認過任務在表裡的流程因此直接索引 <c>C.MissionConfig</c>，不各自再查一次。
+        /// </summary>
         public static void UpdateConfigMissionList()
         {
+            // 🔴 key 0 是既有使用者設定檔裡可能殘留的垃圾資料（MissionTimer.AbandonMission() 曾在 currentMission 歸零時寫入）。
+            //    0 不是任務表的 row，任何「迭代 MissionConfig 再索引 SheetMissionDict」的地方都會被它炸掉。
+            //    寫入端的哨兵在 MissionTimer；這裡清掉既有檔案裡的殘留（Remove 回 false 就不存檔，冪等）。
+            if (C.MissionConfig.Remove(0))
+            {
+                IceLogging.Warning("已從任務設定中移除無效的任務 ID 0。", "[Config Migrator]");
+                C.Save();
+            }
+
+            var added = new HashSet<uint>();
             foreach (var entry in CosmicHelper.SheetMissionDict)
             {
                 var id = entry.Key;
                 if (!C.MissionConfig.ContainsKey(id))
                 {
                     C.MissionConfig[id] = new MissionSettings();
-                    C.Save();
+                    added.Add(id);
                 }
             }
+            if (added.Count == 0)
+                return;
+
+            // 新開放的任務（例如新星球）預設會落在 0 號預設配置，「自動建立採集配置檔」只在首次安裝跑一次；
+            // 這裡讓它們沿用同分類既有任務的配置。既有任務的配置不動。
+            var inherited = GatherProfileKinds.InheritProfilesForNewMissions(added, out var summary);
+            IceLogging.Info($"新增 {added.Count} 筆任務設定" +
+                            (inherited > 0 ? $"，其中 {inherited} 筆採集任務沿用同類任務的採集配置：{summary}" : "。"),
+                            "[Config Migrator]");
+            C.Save();
         }
 
         private static void SetBuff(GatherBuff buff, bool enabled, int minGp, int maxUse)

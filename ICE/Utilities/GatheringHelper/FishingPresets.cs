@@ -1,4 +1,8 @@
-﻿using System;
+﻿using ICE.Utilities;
+using ICE.Utilities.Cosmic;
+using ICE.Utilities.Cosmic_Helper;
+using ICE.Scheduler.Tasks;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,6 +19,154 @@ public static partial class GatheringUtil
         public bool UniqueFish = false;
         public Dictionary<string, List<uint>> Baits = new();
         public Dictionary<string, List<uint>> RequiredFish = new();
+
+        /// <summary>任意類任務（見 <see cref="MissionEndRules.AnyFishCountText"/>）實際計數的魚；null＝不是任意類，照 <see cref="RequiredFish"/> 計。</summary>
+        public HashSet<uint>? AnyFishItems;
+
+        /// <summary>總條數要數的道具：任意類用資料表補出來的集合，其餘用手寫清單。</summary>
+        public IEnumerable<uint> CountedFishItems => AnyFishItems ?? RequiredFish.Values.SelectMany(v => v);
+    }
+
+    /// <summary>
+    /// 任意類釣魚任務的計數魚種改由資料表決定：任務 <c>WKSMissionUnit.PlaceName</c> 底下每個 <c>FishingSpot</c> 的 <c>Item[]</c>。
+    /// 遊戲對這一類任何一條魚都算數；手寫清單只列了目標魚，會少算（例：任務 493 只列深月海龍）。
+    /// </summary>
+    private static void BackfillAnyFishFromSheet()
+    {
+        var unitSheet = ExcelHelper.MoonMissionSheet!;
+        var spotSheet = Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.FishingSpot>();
+
+        var spots = spotSheet
+            .Select(s => (s.PlaceName.RowId, (IEnumerable<uint>)s.Item.Select(i => i.RowId).ToList()))
+            .ToList();
+
+        var lines = new List<string>();
+        foreach (var (missionId, tools) in FishingPreset)
+        {
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var entry)
+                || entry.ToDoTextId != MissionEndRules.AnyFishCountText
+                || !unitSheet.TryGetRow(missionId, out var unit))
+                continue;
+
+            var hand = tools.RequiredFish.Values.SelectMany(v => v).Distinct().Count();
+            tools.AnyFishItems = MissionEndRules.AnyFishItems(
+                unit.PlaceName.RowId, spots, tools.RequiredFish.Values.SelectMany(v => v));
+            lines.Add($"{missionId}＝{tools.AnyFishItems.Count} 種（手寫 {hand} 種）");
+        }
+
+        IceLogging.Info($"任意類釣魚任務改以同地名釣場的全部魚計數（共 {lines.Count} 個）：" + string.Join("｜", lines), "[FishingPresets]");
+    }
+
+    /// <summary>
+    /// 用資料表補上還沒手寫的 <see cref="FishingTools.AmountRequired"/>。
+    /// 在 <c>DictionaryCreation()</c> 之後呼叫一次。
+    /// </summary>
+    /// <remarks>
+    /// 來源鏈：<c>WKSMissionUnit[任務].MissionToDo[0]</c> → <c>WKSMissionToDo[todo].Unknown17</c>。
+    /// </remarks>
+    public static void BackfillAmountRequiredFromSheet()
+    {
+        // 契約：在 ExcelHelper.Init 與 DictionaryCreation 之後呼叫，兩張表都已取好。
+        var unitSheet = ExcelHelper.MoonMissionSheet!;
+        var toDoSheet = ExcelHelper.ToDoSheet!;
+
+        BackfillAnyFishFromSheet();
+
+        var filled = 0;
+        var skippedNoRequiredFish = new List<uint>();
+
+        foreach (var (missionId, tools) in FishingPreset)
+        {
+            if (tools.AmountRequired != 0)
+                continue; // 手寫值優先，絕不覆蓋
+
+            if (!unitSheet.TryGetRow(missionId, out var unit))
+                continue;
+
+            var toDoId = unit.MissionToDo[0].RowId;
+            if (toDoId == 0 || !toDoSheet.TryGetRow(toDoId, out var toDo))
+                continue;
+
+            int amount = toDo.Unknown17;
+            if (amount <= 0)
+                continue;
+
+            if (tools.RequiredFish.Count == 0 && tools.AnyFishItems is not { Count: > 0 })
+            {
+                // 沒有目標魚清單時不填數量：填了會讓這個任務永遠交不出去。
+                skippedNoRequiredFish.Add(missionId);
+                continue;
+            }
+
+            tools.AmountRequired = amount;
+            filled++;
+            IceLogging.Info($"任務 {missionId} 的 AmountRequired 由資料表補為 {amount}（WKSMissionToDo {toDoId}）。", "[FishingPresets]");
+        }
+
+        if (skippedNoRequiredFish.Count > 0)
+        {
+            IceLogging.Info(
+                $"這些任務資料表上有數量需求但 RequiredFish 是空的，維持 AmountRequired = 0 走分數保底："
+                + string.Join("、", skippedNoRequiredFish)
+                + "。（填了數量卻沒有魚種清單會讓任務永遠交不出去。）", "[FishingPresets]");
+        }
+
+        IceLogging.Info($"AmountRequired 資料表補值完成：補了 {filled} 筆、因缺 RequiredFish 跳過 {skippedNoRequiredFish.Count} 筆。", "[FishingPresets]");
+
+        ReportTimeGradedTurninCriteria();
+    }
+
+    /// <summary>
+    /// 把每個<b>時間型</b>釣魚任務的「交件依據會落在哪一層」寫進 log。
+    /// </summary>
+    /// <remarks>
+    /// 📌 <b>要使用者回報的診斷，啟動時只跑一次</b>：這是時間型釣魚任務的交件依據唯一能離線回答的證據。
+    /// ⚠️ 只列時間型（<c>IsTimeGraded</c>）：評價型的交件依據是分數，不走這條優先序。
+    /// </remarks>
+    private static void ReportTimeGradedTurninCriteria()
+    {
+        var noCriteria = new List<uint>();
+        var lines = new List<string>();
+
+        foreach (var (missionId, tools) in FishingPreset)
+        {
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var entry))
+                continue; // 空名佔位列／非本服任務，DictionaryCreation 就沒收進來
+            if (!entry.IsTimeGraded)
+                continue;
+            if (UnsupportedMissions.Ids.Contains(missionId))
+                continue; // 停用中的任務不會被接，報警只會製造雜訊
+
+            string basis;
+            if (tools.AmountRequired != 0)
+                basis = $"數量語意（AmountRequired = {tools.AmountRequired}"
+                      + $"{(tools.UniqueFish ? "，計不重複魚種" : "，計總條數")}"
+                      + $"、魚種 {tools.CountedFishItems.Distinct().Count()} 種{(tools.AnyFishItems != null ? "，任意類" : "")}）";
+            else if (entry.Gathering_Min.Count > 0)
+                basis = $"① 資料表 RequiredItem（{entry.Gathering_Min.Count} 項）";
+            else if (tools.RequiredFish.Count > 0)
+                basis = $"② preset RequiredFish 至少一條（{tools.RequiredFish.Count} 種）";
+            else
+            {
+                basis = "③ 無任何依據 ⇒ 會釣到逾時才放棄";
+                noCriteria.Add(missionId);
+            }
+
+            lines.Add($"{missionId}＝{basis}");
+        }
+
+        IceLogging.Info(
+            $"時間型釣魚任務的交件依據（共 {lines.Count} 個）：" + string.Join("｜", lines),
+            "[FishingPresets]");
+
+        if (noCriteria.Count > 0)
+            IceLogging.Info(
+                "⚠️ 這些時間型釣魚任務仍然沒有任何交件依據，接到的話會白白釣到逾時："
+                + string.Join("、", noCriteria)
+                + "。（要修：補該筆 preset 的 RequiredFish，或確認資料表上有 RequiredItem[]／Unknown17。）",
+                "[FishingPresets]");
+        else
+            IceLogging.Info("✅ 所有時間型釣魚任務都有可用的交件依據。", "[FishingPresets]");
     }
 
     public static Dictionary<uint, FishingTools> FishingPreset = new()
@@ -145,7 +297,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACq2US0/jMBDHvwqacyIlqfO8haogpMKiLXtCHAZn0liEOGs7PBb1u6+cJrQpZZFW3JwZz2/+83DeIO+MnKM2el6uIXuDRYP3NeV1DZlRHTlgnUvR0M5ZjK6LArIgSR24VkIqYV4h8x240IsXXncFFTuzvb/Zsi6l5JWF9YfAnnpOlDhw3t5UinQl6wIy3/Mm5H+je0YaTyK8L8XMq+5xVMB8j30hYYySdU3c7AX6+9eCr9NKVQisP2mpH0TRpKlsCDsTulq8kt5LHB4oDsOJ4mhsOj7QqhKlOUXR67YGPRpWBvmDhiwc2hglH7n71HSgXqMR1PDPVoP5XnSIiaYNDUaSEn9ojma7GaOIw+jgYByzIfqmwlrggz7DJ6ksYGIYq5s5U/tP4vKJFGS+7dmx1Y4SuxF7Ccd2nor1OT72defNuialxyR29gVks9hjH9RPUMlm48DixSicPLx3AXYuN3L1jO1FYzphhGzOUTRje1zfgWWn6JK0xjVBBuDAVa8JrmRDMBBeW4LM9ukIbym1+W/etSJNxxWCC5/4txl7/07PqiVuFNbzTilqzDdVeUD9tlqPqv1Q8dHs/a0zqTj1j+4Z23HYvbGw1v7dhClLnGGzVka29t2LZr0y1PZ/2F2Vw/bl6nuKy/dwvdpfjfjdkeVCQkGByGK3LIi7zPfIRc65W5TePc4CVnpeABsHlkKbH6XNoSG7vRsNw29/Z7BFbb+3CgaNtyyM7k5yraUyVJzkNa/oUXCsTy7RkBJY66kuxLjgjKHre7PQZUFMbpqWsRvxMKYojsKUlbD5C4vnvqjpBgAA",
+                "AH6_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -180,7 +332,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACq1Uy27bMBD8lWDPEiDJ1PPmGE5gwEmDOj0FOdDUxiKikCpJ5dHC/16QFmvLcRqgyI3a5c7OzC71G6a9kTOqjZ49bKD6DXNB1y1O2xYqo3oMwCaXXOA+WfvUooYqKcoAbhSXips3qOIAFnr+ytq+xnoftve3O6wrKVljwdwhsSeHkxUBXHa3jULdyLaGKo6iEfK/oR1GmY8qok/JzJr+6QNhJI7IJ4w8iGxbZMYrIXEUH15LPmchVc1p+wGROMmykcdkKLvgupm/oT5onB4xTtMR48zPgD7iquEP5pxyx9sGtA+sDGWPGqp0cDUr3uMeopYD6g01HAXDAz7ZcV02djDxpYr/whk1u83wXY+rkyP/J0P1bUNbTh/1BX2WygKMAl7OJBjHvyOTz6igiq1Jp1Y7K+wKHDT0/p3zzSV9ckKnYtOi0r6JHXYN1SSPyDv2I6hiuw1g/moUHT28vwTsIG7l6oV2C2F6brgUl5QLb08YB7DsFV6h1nSDUAEEcO04wbUUCAPCW4dQWZ9O4C2lNv+Nd6NQ42mGEMIH+V1Hl9/zWXXIjKLtrFcKhfkilUeoX6b1JNt3ik92d7cupGLoXtkL7fywXbC2Ufdu0pKUwbBZKyM7+9C52KwMdu4Pu1c5bN9UfY246QGcY/tD8J89WlyICMNJktchYZMiJDUpwzWp8zBLWUlKlqU5EtgGsOTafHuwPTRUd/c+MPz29wErave9YzBwvCNpcX82F89cSfGEwtD2bCG09ZNLcUQpy5KkjpIwTdk6JJTmIS3qJIyifJ2QtCjjNIXtH76wCNnkBgAA",
+                "AH6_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",
             },
             AmountRequired = 2,
             UniqueFish = true,
@@ -204,7 +356,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACs1VTW/bMAz9KwXPNuBvW76lWVoUSLtg7k5FD4pMx0IdK5PkfqzIfx/k2IudJgtQ9LCbQJGPj08k9Q6TRospVVpNixWk7zCr6bLCSVVBqmWDFpjLOa9xf5n3Vzc5pF5CLFhILiTXb5C6Ftyo2Surmhzzvdn4b3dYt0Kw0oC1B8+cWpwoseB6c19KVKWockhdxxkh/xu6xSDxKMI5S2ZaNuueQeA6wRkKfZSoKmR6EOgO3bzzaYXMOa1OSOp6UTQSNejCrrgqZ2+oBonDA8ZhOGIc9aLTJ8xKXuhLylvexqB6Q6Ype1KQhp2MUfIRd4hKOtQF1Rxrdqo1AteJDmGisaBejyT5b5xSveuMnsRhtHfwHH4XfV/SitMndUWfhTQAI0NfnW+N7T+QiWeUkLpGs2OtHSWmIwYJezkv+eqartu6J/WqQqn6JObtc0j92Ak+sB9BJdutBbNXLelo8P4SMO9yL7IXurmpdcM1F/U15XUvj+1aMG8k3qJSdIWQAlhw13KCO1EjdAhvG4TU6HQEby6U/jTeQqLC4wzBhhP3u4zt/Z5PtkGmJa2mjZRY6y+q8gD1y2o9yvZDxUezt15XQjJsh+6FbvrHbo25sbZzE5KAWF1nZVpszNzzepVp3LQbdl9l130T+TXFDeFatj9r/qtBgwtB7niOF3u27zvEDkhR2Mug8O04cl0nIiSkSQhbC+Zc6e+FyaEgfXjsDd3a3xtMUZA+vMPu0G20MPa80wXMm5rKiwnqEmUlGjWuxqxnI9ek0CintFmVes7XZt+ZryPHWnNGKzO/Jt3OYbIWTT1wO7bGQnI4yv54yyYmcSMLyjCrzKv2xZDwzAYLtxb8Nx/ivq0+3UzZC90Yy9So2go6bK+uqcxxZ967HWvzQfNRwljuF77tIFnawTIkNmHL2Ma4cAjmSeh5EWwf+3QdxYcgJI8XC1FR873kF9/M3znCdf3YcZfMscmycO3AQ2ZTc0K3YAGhJIkdCts/1YWfqiYJAAA=",
+                "AH6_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -258,7 +410,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACq2V226jMBCGX6Waa5CAcL5Lo7SKlHarpXtV9cIxQ7BKbdY2PWyVd1+Z4CbksJVWvYMZ+5v/H4/hA6adFjOitJpVa8g/YM7JqsFp00CuZYcOmOSScdwlS5talJAHaebAnWRCMv0Oue/AQs3faNOVWO7CZv1my7oRgtYG1j8E5qnnxKkD1+19LVHVoikh9z1vRP43umdkyWiH96WYWd09nzEW+l74hSILEU2DVFsnoe/5+8uCr1UIWTLSnBHiB3E86nE4bLtiqp6/o9orHB0ojqKR4tieAXnComaVviSs120CygYKTeiTgjwauhqnx9x9ajZQ74hmyOm5SQl9Lz7ExOOGBpYk2R+cEb0dFCvicHdwcByTYfd9TRpGntQVeRHSAEYB627ijOM/kYoXlJD7pmenJj1OzUTsFbTtvGTra/Lc+57ydYNS2SLm7EvIJ4kXHqkfodLNxoH5m5ZkdA8/BZhzuRfFK2kXXHdMM8GvCeO2Pa7vwLKTeINKkTVCDuDAba8JbgVHGAjvLUJu+nSCtxRK/zfvTqLC0wrBhTP5bcU+v9NTtEi1JM2skxK5/iaXB9Rv83pS7ZHjk9X7VVdCUuwv3Stp7WH3wdJE+3sTZWYit5NVaNGae8/4utDY9h/cncth+qbye8xN93C92l+c/e7QcGFSeVXmU88lXhy7IU0SNw2j2M3CsEySSUnJagUbB5ZM6R+VqaEgf3i0geEvsAsYU9v3rYJB40MY+48XJnlRkI7ixYKvJZYMuVZjQbSqsjRMYtdfpUaQ57mkXFEXJ9kKsywKkqCCzV+y46n58QYAAA==",
+                "AH6_H4sIAAAAAAAACu1b32+jOBD+V1Z+Tk5AgPx4S7PtXqR2W5VU+7DaBwMDsUrsnG3a5qr+7ycbEgIhp2zK3fZ0foMZ23xjf8wYxvOKprlkMyykmCUpmryiS4rDDKZZhiaS59BDnxmVM0wjyG4Yi5Zb8T1EWMgpJSssCaNFCzRJcCaghxY5pzOWZRDJ2yTZiWfLfHVal29ELlmux2+0U2CvCQUFdp5SxqGGq8Afb2/nMZo4o3EPfVkvlhzEkmUxmlhHzbrjhHEiN2hi99BcXL5EWR5DXImLZnujTUP2BFv5jNGYKOMCkGhC8yx7KxCXD3lF+sKpZjreGaah+qMGVNs6CWx3aFthjYfnzKDV6RQq8tTmrVph17bc8+atHWFp+s9DLPh7bHVd27LPmEen02kMKE5TQtO/AWmdAXLQ7VozHhOc6XecPgHfCg6WqPAAC7KCb4TG7HmnaGGJ7fj+6Z7g9gl4hNeHEPetdrvlzxURy8sNiAPf1jSqvl5ewyjPO2XF/G6x3+BHCJYkkReY6DdACcRWEEgcPQo08Y44GH90aMUJNoy7teEOSwI00rHlHhLV9xLzbKP4pbnS7nv8JnL/JN/jdAyekz9hhmURZ47NchOrc5qfHHSLdbHEGcGP4go/Ma7g1gRbsgx6dfk9ROwJOJrYiuBtkd4fHQSCk8zr+F24IOkXrCjziqY0zYCLrUlOO/8HQ8s9WJlTgI86fonzTJIlY49Ho4NjeU0fap8AtLutQOXr27cvL5Lj2l52x5B7ECBnLKcS+B1XN8EzXu/Mu2I8Au2rtLToo4WxkmrrvbFintoz30aAqfbXjVmqKadZFki2Fu3aYM30sM0hlYlt8rZYtOAkTYELNPn+o4ceKPkj131RZEUJ+Anu26Hj9t3h0OmHnjvsW6OB7Q9HoR3ZCXpTyzKljG5WLK9QXhMhbxNltRr3YCKVQuHRYaqaluucww0IgVNAE4R66Kt+B9CMiRV7ZnyFiq6LzVp507ce+sr4Cme/l3y7hz9ywiEOJJYKjNVDW4f8DbBuopoKkA08xW2p21+9UlQ80LWH4x56EKBJvi46KJW40A6e78x/EFAhUy2aDeraG0LRxPrNOpDjl1L+IOCOQ0QEYfTYmAcNqmEPVbWR2TPwJD8KtqnfG7ep2R82kJBlmB8btaGuBm0qdmO2sXfbqk1Xn8z2fVhjXlobNYxsa9PA3OpYtlQMJGfF7vl9ZLQGhoyGjO8k4zWkQGPMN4aPxjn+Quf4IOAzy0u/V20joPiiFRFet+kL0U/H9rJ3zZ866svexHYT28+ib0HEMyK7oaLZZv4TVDwvrhs2GjZ2HtcXfPut3B7XW/SFqJu4PvQc86FkPpTOJXBBxa4iuyGj+YX0bjJ2GNsNHw0f38NHsgKWy71ftMt8dSB8EDDLhWSr4r98LdLrwzg5LzLW6mIvdVfkg6ZSwmotq71DzmGBeapgWMeSYd748DjHv55kYrlsm9i9OWrtOqcy18JjaQ1PnfE5O7HR5gdMZsO4gV+T2Whno0ltmB37u9nY3TbJENK4R5PbMOcW/p/nFkxuwxyh+VBUNLkNc6DrI7DR5DbMicT/dGQ3uQ1zPPaDkdHkNsxx7Q/CR5Pb6D63oWpZpokEXpXS7BUEsLU6FUJoGkhY67Kg4JmsQkxkETjVjzxVWFAKqyRS66PKVrt0yk/1/sokSTa3NMijCITOTjUzTZfRks2WWO4qVnY16lgu4EUWJSyfiVhneKOquRYMi+qxO8lBWy3VAEikC92rczH19lcZFssFFo8h5vNor90FJ1QXkF0xDilnOa1gXwCs9+zS0nJl2lZ0ryAoCUcu4PGw73hJ0netMO6PQy/sh5Hnj0J7bDluiN5+bKt/yhybqioqBEXFj7pXdT3x7mll6dFcfMlYqFa5KmgRIMsaoO+ub//4pIb4FOA8gk9zmnKICVApUA2m6/j2MEzivjf2oO8Orbg/cuyon4Rjd5DgyPNjF739BVkOCFi5QAAA",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -274,7 +426,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACq2V227iMBCGX6Wa60TK0TncUQRVJdqtNt2rqhcmGYjVNE5tp4etePeVTbwQCltpxV2YyXzz/+Mx+YRJr/iUSiWnqzXknzBr6bLBSdNArkSPDujkgrW4S1Y2dV1BHqSZA3eCccHUB+S+A9dy9l42fYXVLqzf32xZN5yXtYaZh0A/GQ5JHbjq7muBsuZNBbnveSPyv9GGkSWjCu9bMdO6f7YKIt+LvpFgq3jTYKlOTCTyPX+/KvheBRcVo80Jnh8QMppxNJTNmaxnHyj3DMQHBuJ4ZIDYM6BPWNRspS4pMzZ0QNpAoWj5JCGPh6mS9Ct3n5oN1DuqGLblqU2JfI8cYsh4voElCfYbp1RtF8WKOKwODk4nHKrva9ow+iTn9JULDRgFrLvQGcd/YslfUUDu65kd23SS6gXZa2jHecnWV/TZ+J606waFtE302VeQh4kXfVE/QqWbjQOzdyXo6B7+FaDP5Z4Xb7S7blXPFOPtFWWtHY/rO7DoBd6glHSNkAM4cGs0wS1vEQbCR4eQ6zkd4S24VP/NuxMo8bhCcOFEftvR5Hd6ig5LJWgz7YXAVp3J5QH1bF6Pqv3i+Gh389acixLNpXujnT1sE6x01NybOIsyZ9isQvFO33vWrguFnfnD3bkctm8izmNusoczan+17KVHzQVMcOl7fuDSNArdKExDl8ar0iVelSUr4q1ISmDjwIJJ9WOle0jIHx5tYPgK7ALa1Pb3VsGg8SEiwePF5KWnipUXBX3uGpRjJcuAkNJLEpemaexGAfHdNIsjN4y9qkwSEnppAps/ch9WWuoGAAA=",
+                "AH6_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -351,7 +503,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACs1VTU/jMBD9K2jOiZTvOLmVqkVIhUVb9oQ4TJNJYxHirO3Asqj/feU02Tal3UqIw96s8fjNe+Pn8TtMWi2mqLSaFmtI32FW46qiSVVBqmVLFpjNBa9pt5kPW9c5pB5LLLiTXEiu3yB1LbhWs19Z1eaU78Imf7PFuhEiKw1Yt/DMqsOJmAVXzX0pSZWiyiF1HWeE/G/oDiOJRyecs2SmZft8QljgOsEZRgOIqCrK9KAkcB13P807z0LInGN1gojrRdGox0F/bM5VOXsjtVc4PGAchiPG0XAH+ETLkhf6EnnH2wTUEFhqzJ4UpGHf1Yh9xN1HTXrUO9Sc6uyUUwLXiQ5honFDvQFJ8t80Rb01ykDi8LR3cB1+f/q+xIrjk5rji5AGYBQY1PnWOP6dMvFCElLX9OyY0yNmHLFXcGjnJV9f4XOne1KvK5JqKGLuPofUj53gA/sRFNtsLJj90hJH7/AvAXMv92L5is11rVuuuaivkNdDe2zXgkUr6YaUwjVBCmDBbccJbkVN0CO8NQSp6dMRvIVQ+tN4d5IUHWcINpzY31bs9nd8lg1lWmI1baWkWn+RygPUL9N6lO0HxUerd1lzITPqHt0rNsNld8HcRLt3EyahZ/XOWmrRmHfP6/VSU9MN3J3K3n0T+TXi9uE6tj9q/rMlgwt54FFY+JEdx5FjBxnLbOZHhb2Ks8TJMUDPd2FjwYIr/a0wNRSkD49DoP8FdgEjCtKHd9gu+okWxgE7LWDR1igvpoIqzLDW5UiMmc6mW5NCk5xiuy71gj+bcWc+kpxqzTOszPM11bYJk2fR1ntpx6ZYmBy+ZH88ZJkp3MoCM1pW5lIHLUl4ZoCFGwv+m+9x56pPe2n5io2JTE1Xu4buu6v3lFluw7u0Yy7f857rMgfJITtZFY4dOC6zMY58G1mx8rzc8YMkgc3jUK6n+BBE4eNFF5IvlF/MhciVbotCjZ29YlGMOfPsmLmJHTBiNovj0PYwCoIQCzdOXNj8AX/IXB46CQAA",
+                "AH6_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -414,7 +566,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS2/bOBD+KwbPJiBRpCT65niTbAAnDeos9hD0QIkjm4gsuhSVNhv4vy+oh235ERdBDkWRmzyc+ebBjzPjVzSurJ6I0paTbI5Gr+iyEEkO4zxHI2sqGCJ3OFUFbA9ld3Qj0YjEfIjujdJG2Rc08ofoprz8meaVBLkVO/11g3WrdbpwYPUHcV81ThgP0fXqYWGgXOhcopHveT3kt6FrDB71LLyzwUwW1fJEYtT36JmIOhCd55Da0zj+rhU5H5Q2Uon8BJ5PwrBXctqaXalycfkCZVdR6ntsLwHGegmE3ZWIJ5gtVGYvhKrTcIKyE8ysSJ9KNGJtkcP4EHcXlbeo98IqKFLYiSfctwv7BSWdqVH/wUTYhijHWBfGB2Bk73aCFuxhIXIlnsor8ayNw+sJuuyCYV/+FVL9DAaNfFezEyHQnsOunBdqfi2Wdd7jYp6DKTsn7u4lGgWRRw+i70HF6/UQXf60RvSe5SYAdy8PevZDrG4KWymrdHEtVNGVGvtDNK0M3EJZijmgEUJDdFfHhO50AahFeFkBGrk6HcGb6tK+G+/eQAnHI0QYnThvPNbn23hmK0itEfmkMgYK+0FZ7qF+WK5Hoz3I+Kj3WutKmxTqR/dDrLrLroXSSetnxDgLhi2zZlav3LtXxXxmYVX3322WLfvG5mOS24Wro/2nUN8rcLiIxiTJZCpxlGQcU8ESLEjs4YCHkERMCj/jaD1EU1XaL5nzUaLR42vtzSWwaRJNdqdinFaFMIOpMM/Cod1psxT531o/Ofuu4fwLov7t5CXYzdPJRF5C95bbw906t6ImeepHrpF1mDNrdDH/AFQv2EGdwhwKKczL9on/IsJfukry/UwbDRLyjcJB2IcqvRiOaD0YtTrlKWIk2Kic8tVTesNbq+coPc4smImo5gs7VUs3k/zmYJ/r9XJSmWbouY+ddn6kZwcR44dD/Y2B7BaLrj11NPsK3ytlQM6ssJWbi25zOcG9X+PSeW58UuBdFHjvne80tszzAiJlggNOBaaCSJyk1MNZ5ntBmskw4xKtv3Wdrd1uHzeCprk9vqJ+l4tYfK7LXah0oUyvI/tvFedGQmFVKnJXEeepURgvdVX01Oouu79/BP3VMHaeKpOJFGa5a0Xb9nxm7WLrIfptdvztLHz3BHTGTjJxZawruDsT0QiNk1LnlYWBG+tqCQVBjVWjt7U7xt4+05I4kx6mWSIxZczHCWMEe4HPIIn8iMYJWg8PmES90xndal3MVZ5/suh3ZxF+H2kYAy6In2AWiRTTLCA45jHFIXAphKScU+8YaRg5ncCXlcgHl/BJmj+VNFEig9QHgTkkHNM0oZjLFDAECYkJDwkXRzvN+c38XhlhqrT6pM4fSp2QxyEjjGAmEsA0iCPMU8GxECBIFmZ+GPF6HWpw2xAfaRh9GxwMygEeXGkt+/8kgcQipUGKI8kIpjT0cML9GGckC4UMEkZJiNb/Aw5f6V25FAAA",
+                "AH6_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -489,7 +641,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1W227bOBD9FYPPEqArJerN9SbZAE42qFPsQ9CHETWyiciSS1Jts4H/vaAutuRL0hQB9oJ9k4czZ86MD4fzTKa1rmagtJrlS5I8k4sS0gKnRUESLWu0iDmcixL3h1l/dJ2RxIuZRe6kqKTQTyRxLXKtLr7zos4w25uN/7bFuqkqvjJgzYdnvhocGlvkanO/kqhWVZGRxHWcEfLL0A0Gi0YRzqtkZqt6faawwHWCVxj1IFVRINd9JYHruEM373UWlcwEFGeIuB6lox4HXdilUKuLJ1SDxOEB4zAcMab9fwCPuFiJXH8A0fA2BtUbFhr4oyJJ2HWVxse4Q1TWod6BFlhyHPChh3F03EGvD5XiL5yBbpXRZz2M9g7673fR9ysoBDyqS/haSQMwMvTl+NbY/hF59RUlSVzTpFPSprGRwCBh378PYnkF66bQabksUKo+ifmzM5L4kRMcsR9BxdutRS6+awndxTOdv68W32BzXepaaFGVVyDKvh+2a5F5LfEGlYIlkoQQi9w2JMhtVSKxWoSnDZLENOYE3rxS+pfx7iQqPM2Q2OTMeZuxOd/zWWyQawnFrJYSS/1OVR6gvlutJ9keVXwye+PVCmShq425r6JcLjRumkG5596JaCrfh/IQruHwqRRfajS4BMKQ5a6X2z7Q0A5YFtsMXdeGgKNH48D30CNbi8yF0n/kJociyUMrT1PA7nKHLAzPc7w0sv8GGuVkKvVKVkUt0eDeVnINxe9V9WiQ+pHxJ0Lzu72F5lShNqX097EztfUGbmRmTh+80LIql28Jd/xB+ByXWGYgnwxC57ibBjkUCq23Af9W1WmxK2nk4VG2c9jTPutyitrQ65PCeyk2LbOeUms5SH9Y0BgsCj1DvI084vWG2BcId37mIkxzjXIG9XKl52JtXiC3PTi8Ic3uUcv2iTMfg1nejtmQHT/SL7y3ZlHoZ1OvwY/4pRYSs4UGXZtnz2wih8L8Of29VWZ/k2xOKuSnpPAv/c8H84+DH4DvODbFNLODGMEGLwPbj5DxPA4Y8xjZfu4HYLetPuwM7Qx8eCbjYRhFzvlhOK9LkJMrCUpNZiA3o+HtvtSg6wxLLTgUpismW+swXVd1OXJrBvLhxuGPt7/YZKplDhwXhRlh+0n+yqIVbi3yj9nb98/mLz+WJthYZqaNTQeHz2f3aJrP1rx3OyXYgbiCEF2f5mBzCDw74Dm1GdDYdmiYug5jwMKUbK1j8bxQwA1wWaUS+ErU60kjJaH+V9B/VEEs4pQzmtop454dpLlvQx47NlDq5L7P3MiHZjy1uB3FhyByPk8W9WaDcnKxRrnEkj+NFz+fUSfzqWdHGYvtIHJzOw0Daruh5+VOipRHnGx/APkQ6LAREAAA",
+                "AH6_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",
             },
             AmountRequired = 13,
             UniqueFish = false,
@@ -586,9 +738,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1WTW/bOBD9KwbPIiBRJPVxc7xJNoCbDeos9hAUC1oa2URk0qWottnA/72gZMWSYidNN4cFtjeJnHnzZvg4w0c0ra2eicpWs2KF0kd0rsSyhGlZotSaGjzkNudSwWEz77aucpSSOPHQjZHaSPuA0sBDV9X5t6ysc8gPy85+12J90DpbO7Dmg7ivBofHHrrc3q4NVGtd5igNfH+A/DJ0g5FEAw//VTKzdb05kRgNfPoKow5ElyVktsuEBn7QNyOvs9Aml6I8QSQgnA9qTPduF7Janz9A1QvMRowZGzDm3RmIe1isZWHPhGx4u4WqW1hYkd1XKGX7qvL4OW4fNdmj3ggrQWXQ48PHfnxYQdK5GvkPzIRtldFFHXuTUf3DvfftWpRS3FcX4os2DmCw0KUTesP1j5DpL2BQGrgiHZM2j50EegG7+p3J1aXYNIlO1aoEU3VB3GHnKA0jnz5jP4CKdzsPnX+zRuwvnqv8rV58FdsrZWtppVaXQqquHjjw0Lw28AGqSqwApQh56Lohga61AuS1CA9bQKkrzBG8ua7sT+PdGKjgOEOE0Yn9NmKzf+Cz2EJmjShntTGg7DtlOUJ9t1yPsn2W8dHojVUrkIXVW3dfpVotLGybRnngvhfR1LwP5T5cw+FPJT/X4HARZ4wUueA4XDLAlLMAizApcB6GOWOEFcJfop2H5rKyfxQuRoXSu1aeLoEngklymuG0LCet65jmtTYbUf6u9b0D6jrGXyCa//YSut0KrMuku477pRaHBpFrOZ3zwhqtVm9x98Oe+xxWoHJhHt6M8Juul+UT94EF4cmTwYHfSZMBhyNWt0ZuT0WKGAmfTE7FGhi9EG1v59Q6LSyYmahXazuXGzcmgnZjLOPmgVCbdg65j17DbXshS8bz48XR7KZ510A6pXyEz7U0kC+ssLWbTe65MJbPj6nkh8Xw68z/1ZnTN555r0nRwI+zgvk4AcEx5STHy4RHOBNJkfMkiCgFtPvUdan9k/LuaaFtVHePqN+xKIuS8HTPujRC5ZOZ0V+VFbKcnIG1YtC/gpeqdJWDsjITpSuNC9kaTDe6VgMzRyQZvw3C4TstdpFqU4gMFqVrQl0Gzy7S+EnEdh76z7ywDwPup8eac3YrM1fGpoL9QYdSJJRWf9/RiGLyaTJNJxda55Wti2JyvgGzApU9oBamdTwAHdN1T4MkDimhhOKlz5aYMiGwoDzHge8HLAiLhFE3KJ9rjJxOcV4rYSYLWVkwVSbKYb6/9PV/0ldWQESWUYJpVHBMA1LgmMUx5nkIWcziZSDCpse1uPskGibhC0x6EYQPBAj3cZAUMaYkITgu8gzTxKehEDynPkO7783hftMDEAAA",
-                "AH4_H4sIAAAAAAAACuVW227bOBD9FYPPEqALdX1zXCdrwE2DOsE+BMWCkkY2EVl0SSppNvC/FxTFWnJkpy2CYoF9k4YzZ86Mjmb4gqaNZDMipJiVa5S+oHlNsgqmVYVSyRuwkDpc0hoOh4U5WhQo9eLEQjecMk7lM0pdCy3E/FteNQUUB7Py32usj4zlGwXWPnjqqcUJYwtd7W43HMSGVQVKXccZIJ+HbjGSaBDhvElmtmm2hgF2HfwGBRPFqgpy2Qt0+27e22kZLyipFMC0qtjTp0fgOdktZqazI412vTActBp3YJdUbObPIHp0gqM6gmBQR2g+BXmA1YaW8oLQthplEMawkiR/ECgNuuaG8WvcPmrSod4QSaHOoccnPI4Lh331TCin/8KMSC0Qk/U42jv6Kn4XfbshFSUP4pI8Mq4ABgZTjm8N7Z8hZ4/AUeqqJo0pPIyVMHoJTf8u6PqKbNtCp/W6Ai5MEiWBAqV+5OBX7AdQ8X5vofk3yUn3/6nO37LVE9ktatlQSVl9RWht+mG7Flo2HD6CEGQNKEXIQtctCXTNakCWRnjeAUpVY0bwlkzI38a74SBgnCGy0YlznbE9P/BZ7SCXnFSzhnOo5TtVeYT6brWOsn1V8Wj21ksLZCXZTv2vtF6vJOzaeXng3oloyt+Hch+u5XBX068NKFwUxlFQYkjswssdGxO/sOMwSOzY8fwMHMfL8xDtLbSkQn4qVQ6B0nstT1XAD4JJcprhtKomOvSY5jXjW1L9xdiDAjIT428g7bv+CdWpAKkqMb9jZ9I42I3UyDHBK8lZvf6VcMfvhS9hDXVB+PMvI9wJ+MCazt84aospaBDmhYq2djiQPukyIDbidSfgltPdML22jKePAk/R1i6nCAyczlDo/JSup6UEPiPNeiOXdKsWiqsPjgXf3igarjeWeuiNZj01g+T1Jj6zVNX6N6PGaOozfG0oh2IliWzUFlP3i2Oh/Zyeflo2Y45/Tgj/u2/eG2fEiUnuYdd2wfFtXGaJTRw/t0PPD0McRGWWEbT/YuZZdwe9/2HQI+3+BfVnGw6ixD893a44qYvJjLOnWhJaTS5ASjKYdO65Li0KqCXNSaVao1Jqh+mWNfXATRFJjm8R/vBGF6tMDS9JDqtKjStTQRK8cXkK9hb6z1zJD6vwtxegClaWmWqjluMT2em1KMx47G9JpZ6a1f/c4wjb/pfJNJ1cMlYI2ZTlZL4FvoY6f0Z9nB72iNR7snQyz49wFtpeWICNYw/bSeZHth/FblwmcRBh3MpS43Z1tUy8M0x6GXwnLLw8xrbjuo6NS8+1YycEG2cZZDGOiyQp0P470FuRLucNAAA=",
-                "AH4_H4sIAAAAAAAACu1WTW/jNhD9KwbPEiDqW7o5rpMG8KbBOkUPwaKgxJFNRCa9FLVZN/B/LyiJtqTYzibIoYfeJHLmzZvh4wxf0LRWYkYqVc2KFUpf0JyTrIRpWaJUyRospDcXjMNxk5qtW4pSN04sdC+ZkEztUIotdFvNf+ZlTYEel7X9vsX6IkS+1mDNh6u/GpwwttDN9mEtoVqLkqIUO84A+TJ0g5FEAw/nTTKzdb0xDHzs+G9QMF6iLCFXPUfcN3PfDiskZaQ8U1LshuGgqH7nds2q9XwHVS9wMGIcBAPGoSk6eYLlmhXqirCGt16ozMJSkfypQmnQlTGMX+P2UZMO9Z4oBjw/Jw0fO+EYJhwW1DVIkv0DM6JaZRgSY293dBxe5/2wJiUjT9U1+SGkBhgsmOw8a7j+FXLxAyRKsa7ZKWmHsVZEL6Ap5xVb3ZBNk/eUr0qQlQmiz56i1Isc/xX7AVS831to/lNJ0l08fRAPYvlMtrdc1UwxwW8I46YeNrbQopbwBaqKrAClCFnoriGB7gQHZLUIuy2gVBfmBN5CVOrDePcSKjjNENnozH4bsdk/8lluIVeSlLNaSuDqk7IcoX5arifZvsr4ZPTGqhXIUomtvr6Mr5YKtk2jPHLvRDSVn0O5D9dw+JOz7zVoXBRg8LIk8mzAsW/71MV25tDM9r0cO4EX5zTHaG+hBavUH4WOUaH0sZWnTuBAMEnOM5yW5aR1HdO8E3JDyt+FeNJApoH8BaT5by+h3q1A6UzMdeyWWhwfR7oDGeelkoKv3uPueD33BayAUyJ370b4TdRZeeA+sHDD5GBw5HfWZMDhhNWDZNtzkaLA9Q4m52INjC5E6+y0WqeFAjkj9WqtFmyjpwZuN8Yybh4ItWzHkv7oNdwTXdWLgmQ8XS5Oaj3cTT8xwvkK32smgS4VUbWeXPr1MFbTr4nml7XxvwQ+JAFz5v47z7zXs6IsiUIfgx0mmWP7NA/tmOaO7ReQkTx2aZAEaP/NNK3uhfl4WGj71uML6jcwP4gS73wLu5GE08lMimeuCCsnV6AUGbQzfKlKtxS4YjkpdWl0yNZguhE175mdejUFyfjl4A0fdbEOXMuC5LAsdYsyCb26V+MHU7C30H/m/X0cfx8eetpZr8x0VVt1PpNtOworU9T+ZEQpIlzwvx/9yLfdb5NpOrkWglaqLorJfANyBTzfoT5OD/uE8nsqjYPIDQta2A4GsH0n9OwYZ7GdYew4XoQzkkWNSlvcLq+GCb7ApBcBUzcMo8Sz84T4tu+GgR1TiOwwK7LMw15BIET7fwGbARl41A0AAA==",
+                "AH6_H4sIAAAAAAAACu0cW2/bOu+vFHq2B99j5y1N230F2nVoUuyh2INs04lQx8qR5Hb9iv73A/mSi2NvWZuzJKveEkqmSIoiKVHUCxrkgg4xF3yYTFD/BZ1nOExhkKaoL1gOGjqjmRjiLIL0mtJoWoNvIcJcDDIyw4LQrOyB+glOOWhonLNsSNMUInGTJAvwcJrPtvvkGxFTmhf4G/0ksVckA0ns5SSjDNboKumP67+XMepbfqChz/PxlAGf0jRGfaOTra+MUEbEM+qbGrrk5z+iNI8hXoLLbivYBiF9hBo+pFlMJHMjEJLAWTHWBPXv698R6t9/1xAuv3j9riFA/SxP09fXkreKnBdU/LCWcxIvRFAw5fkNpkxjK7Z2wFdBrtZOVtB7i6yNnRElRSjVrEtujmk4bxNcO4kV6v9QIapF8ROGzDeI3NqpxEcZnkxINvkJkcYbiLR3qxaUxQSnheHIHoHVgI3JLM3KmMzgG8li+rRoaDEupuV525uXm0dgEZ5vkrjKtbMDTVth+4Lw6fkz8A2D2WRqfb7cBlOuu82Mebul/Ro/wGhKEnGKSbECJIDXgJHA0QNHfbfDFnn+Jhdb8BDsa6V/xYJAFhWu7RYSOco5Zumz1MQCQ8dUeU0mva0MmrU3Phn5PwyxKP1c19Q1ubK2M9P2vrgaT3FK8AO/wI+USRxrgFpXbW0dfgsRfQSG+qZcX23Ri+dveKytBOHtSxCnZPIZS419QYNskgLjNfNWuwrbPcPZmO1tWPT3xeJ1ngoypfSh0+FZhtt0C+YWLO0uEFq6r/bg7YdgeC3mXzJwCxzEkOaZAPaVyT+jJzyvR7ugLILC/BbA6psCGkuwZN/Qio3FTQQ4K/xPY4S1xkGajgSd8/bW0Zy2opT8tcHfM7saGjMymQDjZZe7jPyTF6Mg28S+AYmrQw97uhOasR5GvqeHHjbcOHB6YeShVzl7g4xmzzOaL/m5IlzcJFI2Eu+KvEuBygZJeeGgY9TXg0BDVzmDa+AcTwD1EdLQl2JJoUGanpSYyg/Hz3NAfftVQ18om+H0f5VS3sI/OWEQjwQWkhRDQ7V7+Qa46CK7chANasq/VdvqvFegckDH7AUauuNQrIR5+YFs4qeFu2IL5u84LCmTPZod1luvSYb6xidjA45/VPA7Dl8ZRIQTmnXh3OiwRLvZtIaZPgFL8k5im+0reJstq2hHAtIUsy6sjeYl0mbDAuf7tLzG1xaHrou9PVJtSLC1U0McbX0a3LXaqVppR4LRcn/xPrU1bKW2h6K2pRYcoTJewQSyGLNnpY/KjB6F5t5xOKN5ZSFr03gF5eEAj/B8rbla3yXot8OF6us1w2vJQxIVLhyG3S1CBHMzXHhBAvXRKRHF2RcbniENzWV3hvr3lvvJ0IxPxvfXIpKog4o6vtA2EZWh5yAS5BGWuEgsg2DTN+wOTMcaqZSrpTtOWTtuUwtGxdcHpLU/DWiU4qqN4eGZ2zsOY1afPLRGNKvNdZK5AO0moum5ltpLHsxeUsU0/8UiK9fLzmIatWQO6dTw6I5fSm3cZayiFPKQFPIvPsaWgqK5WOF8ms82gHcchjkXdFZunddCl+LeW87Kexzyx0pGuUwpDoSA2Vws0045gzFmE0lGe27Z7rlB84aEvIv1J9KUv513raTVNgMrwmyV/mUm8gLYlR1z5W26N+fH2kyLSpAdkmU5Olf3jrRXuzaqvJfSxj3lvZRCHvr9gaMzj410Vh3wqHzWh7z+cnTq+6tUkUqtKlU8nPyP0kaljftJ6rT5dZXVUZ79eBMmKsWowsxDypcofVT6+CGTIGvlZ26wWRP+x4u13pjbkKVTg0QAW1ZtrWys6VxGTiSbjATMi0ufoycyCzERpeOUcpQb9Aq4FHTrUFWvRTrlt77+QgVJnm+yUR5FwIsZ3EjbRlM6nGKxKHxavBuBxRh+yEulSENnhM9T/CxrDMcU8+WwC8hG3wJaEECi4vGJ5Y2g9f4XKebTMeYPIWaX0Uq/U0ayoqzxgjKYMJpnS7JPAeYrfBXQambaZnSlqgyDZUSQGLpjO47uBK6jh73Y1b3ADf2oF3oehEjmwcoSskoP7xeAsmxss6RstZzMcXuB1V1QdpVnmJ2MCBfAeIRTWCssM3+hYZcxZIJEOJUrs7MY0g2a5Z32VtXke6nvHOUswRGMUnl2vSHZih/3bcXJ7j4YUi+KvMs2j+aYgfR+WC75l84K5s1EerdKyPV5GY/pcArRw2KJrrzOYezuHYUjqFUu7A0ts0VVDazZbbG+0Aw2ql/lxxLSYqPKEuYaP9IlJngEtv4MRpuvLJ/LeN8lFeX26gixmqHW6PEJz8tp+oXDdAPLAt+KdDPElu5YPVsP3ADrhu35rhWZvuOZSBajNBW96RF/ol9nmD1wEsPJKebrZdbKG3a4d+UOP8wDW3/IHZo7d4e/Hzcpx6kc59/iOGNseJ7jgR47jqE7Zs/XcWgluhnYnmnZcRCCs5XjtLsd52eGs/hkyOhTJjBJT05BCPyXOdDaCnZsEpVb/KDvTv4Bt9h8J1BtEtUm8W87G92Jr7MjN4bAD3SjF4PuuJap+xDZeugFRmD3TDMKttokyneDu3zdNaUZo9HDyRBn8fPHcnLqJFT5OOXj1EGoOgjdn4/r2Ti0Imzohum4uhNAovs+NnU3inwjdhLH890icyj9VbxAVj1seck/pzSU6d+1M/LKt907Pef7yQWlMRd5kpycz4BNIIukm1shwbeCMDaTQI8t8HTHjn0dB+DpRmI4pufZVmy56PVfkeXZy2NgAAA=",
             },
             AmountRequired = 18,
             UniqueFish = false,
@@ -653,7 +803,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS2/bOBD+K1pe9iIt9KApyTfHTbIB7GxQZ9FD0MNIGtmEZdGhqKZp4P++oB62JD+6LXLooTd5OPzmm+G8/EYmpRJTKFQxTZdk/Eauc4gynGQZGStZokn04YzneDhM2qO7hIzdIDTJg+RCcvVKxo5J7orrr3FWJpgcxFp/V2PNhYhXGqz6cPVXhcMCk9xuH1cSi5XIEjJ2bLuHfBm6wgj93g37u2Smq3LTMqCOTQcUwgGF9pbIMozVmYhQx3a6t9zvsxAy4ZCdwXNcxnoxps21G16srl+x6DgwGjgwGvUcYO0bwBoXK56qK+CVG1pQtIKFgnhdkPGoiSoLjnG7qGGD+gCKYx5jhw8b3mP9gLrtVcm/4RRUnRmn0owFR2Du4HW8BuxxBRmHdXEDX4TUeD1B651n9uUfMRZfUJKxo2N2hgLtGWzDecWXt7Cp/J7kywxl0RpxTfKJq9Uig20LdQLZ82165FzPUrDbmeT6q5LQlKl+p0exeIHtXa5KrrjIb4HnbegtxySzUuIciwKWSMaEmOS+4kjuRY7ErBFet0jGOm4n8GaiUD+N9yCxwNMMiUXOnNcWq/MDn8UWYyUhm5ZSYq7eycsB6rv5epLtkccnrVdadf4slNjq6ub5cqFwW7XVA/cmxybyfSh34SoO/+b8uUSNS9wgDilz0IoS8C3qpKkV2RFaHnVSN0KWQJyQnUlmvFD/pNpGQcZPdXpqB/YEw/A8w0mWGfXVIc17ITeQ/S3EWgO1/eUTQvW7riR9WqDSnrQ1Nee5lj7yja5nl/5lm2QOX7uyQMt09+/rOt5e3tN3Kv3GVM2POq4f6FA2rBZKiryqzUZtX+gpZMW+8E/QHcDaXgd1hkvME5Cv7wX8QZRRtg9hT8Nl4V7hyJtjlVPUulqPkm/PWfJHrrdXOWerp3TBWqOni2aSKpRTKJcrNeMbPduc+mBYTdVWU8p6eOqPzlg42aFH4XAGXlwv9EbStrU2fz/ic8klJgsFqtTzVa88w6QevJkfXkqx/50yv1Pgx1KgfXP6g2/eaZ3M9cMo9Bwr9m3Pon7KLGCQWm4Uh9SLvdDBiOw+t72zWYuf9oK6fT69kW4fpaPA9oaddGJsYJnzlMeYKyPluRFJhHiFhaFWaLyAQvlnYRSlTCHGPw6N9wPItTGV4iVXwDPjCpWCXg92LsX0LsFc8RgyHUhNsFaYbESZ99Q07XC433j9zVR30kVNsF6WWn+Pym649Y12Jvll/lMchvRPj2Z9WUumOoxVBLvDuhnR+rMWH9RO5XhvlEOAkAYWiwAsSmNmRaPAsTwKDvMg8Dw6IjtzmG/+pck9FyKXIl4bU8iT118ndU79K/udSeY7ZVISIfgRhFaMmFp0FPlW4HuRxZI0cRl1HYS46mw1bkPxifrsszEZGzc8R+tWQoLG5LkExWPjQYoYi4LnS2OuuxWHTC+DHZtBFMXMZp4VQZJYlNrUimLGLJuxMB2FqR3YCdn9BzzfoCjPEAAA",
+                "AH4_H4sIAMVICGsC/+1XS2/bOBD+K1pdejEXej9yc90kGyDJBrUXPQQ9jCTKIiyLDkU1SYv89x3qYUuynD6QQw+9CcPhN98M56Vv+rySfAGlLBfpWj/7pp8XEOV0nuf6mRQVnenq8JoV9HCYdEdX+GUF4Uy/E4wLJp/1MxOl5flTnFcJTQ5ipf/SYN1wHmcKrP6w1FeN4wUz/XK3ygQtM56jxDSMAfLr0DVG6A9uGN8ls8iqbcfAMQ1nRCEcUehu8TynsTwREcQx+7es77PgImGQn8AzLc8bxNhpr12wMjt/pmXPAXfkgOsOHPC6N4ANXWYsle+B1W4oQdkJlhLiDaK6s+5ljnH7qGGLegeS0SKmPT7e+J43DKjVXRXsK12AbDJjKs2QxBjMGr2O3YKtMsgZbMoL+MKFwhsIOu/s2VD+kcb8C0V9U8XsBAVnYLAL53u2voRt7fe8WOdUlJ0RfPtPTGbLHHYd1ASy7RvOkXMDS8ELmjp/kgLaMlXvtOLLR9hdFbJikvHiEljRhZ5gBl5Xgt7QsoQ1MtP1mX5bc9RvORbzrEF43qFExW0C75qX8pfx7tAROs1QJ/qJ88ZifX7gs9xhqQnIF5UQtJBv5OUI9c18nWR75PGk9VqryZ+l5DtV3axYLyXd1W31wL3Nsbl4G8p9uJrDfwV7qKjC1a0gDh3PpCRKwCeOmaYkMiJKbPy0IuolECc64l2zUv6bKhuY9PdNeioH9gTD8DRDHDZac3VM85aLLeT/cL5RQF1/+URhc2gT6hR9UZ50NXXDCiVdsa2qZ8v5Gwv6Bp76skDJVPcf6pr2Xj7QN2v91lTDzzEtP1ChbFktpeBFXZut2r7QU8jLfeFP0B3BGnYP9ZquaZGAeH4r4A+8QuUuhAMNywv3CkfeHKtMUetrrQTbnbLku5a9Vzlla6D0irVWTxXNPJVULKBaZ7izbNVsM5uDcTXVWw3mYz081UdvLEx2aDd0j/aT04O9SfYViDWVrT18zHwuJd3uZDv81dbStb4uxz/Sh4oJmiAdWakZrNaiceKP3tUPX0vDH06rP2nyc2nS5YXzE3mh3rzXXj3LD6PQNknsGzZx/NQj4EFKrAjbrh3boUkj/eVz11/b1fl+L2haLPbbfq913MCwx912rm1hXbCUxThvtJQVWiQoxBktNZlR7REwIO9KraxECjH969CcP4DYaAvBHwsJDPs0lRIGfdp8LaZXCZpjMU46aAZsozDf8qoYqCna4XgHsofbq+q2y4Zgs1B1/h6V5ngzdPHmb/PfcRjkvzy+1WUlWagw1hHsD/R2jKvPRnxQm8rxwbiHgEIaEC8CII4TeyRyAxPHPZieDYFtOy6O+3G++a9Ndwx3IXiMSQRF8vz7pM7Un9ufTHqrTEoiCn4EIYkpTYnjRj4JfDsiXpImludYJjafurM1uC3Fe8f3PmvzM+2CFZRcCkioNn+ocGjF2h0mEXqF9rQb1a3wh7kcLqtBFMWe4dkkgiTB7DUcggKPGPj/nLphagQGLqv/A5474iTzEAAA",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -696,16 +846,30 @@ public static partial class GatheringUtil
             {
             },
         },
-        [479] = new FishingTools
+        // Export for Mission [479] - 【高難】協助月底魔泉瀑布的技術實驗
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [479] = new FishingTools()
         {
-            // Need Info on this one
+            FishingPreset = new List<string>()
+            {
+                "AH6_H4sIAAAAAAAACu1cXW+jvBL+K5WvYcVnIOjcpNl2T4+621WTao9U9cLAJFglmLVN27xV//srG/IBIW3azW6bFXfJ2B5mxo9nDOPxIxoUgg4xF3w4maLgEZ1kOExhkKYoEKwADX2mmRjiLIL0K6VRsiBfQoS5GGRkhgWhWdkDBROcctDQuGDZkKYpROJiMlmSh0kx223IDyISWij+jX5S2HOSgRT2bJpRBjW5Svnjxd+zGAWW39fQl3ycMOAJTWMUGFvV+s4IZUTMUWBq6IyfPERpEUO8Ipfd1rgNQnoHC/qQZjGRyo1ASAFn6llTFFwvfkcouL7REC5HPN1oCFCQFWn69FTqVonziNQPazUn8dIESqme31DKNHZSaw96KXG1drH63ltsbexNKGlCCbNtdnNMw3mb4dpFrFj/RkBUi+IZhcw3mNzaq8VHGZ5OSTZ9RkjjDULa+4UFZTHBqXIc2R2wBWFjMku3MiYz+EGymN4vG1qci2n1eru7l4s7YBHON0Vc19rZA9LW1D4lPDmZA99wmE2l6vPlNpRy3V1mrLdf2b/iWxglZCKOMVErQBL4gjASOLrlKHC3+KKev6nFDjr032ulf8eCQBap0HYJE/mUE8zSuUSi4rBlqnpNJXs7OTTr3fRk5B8YYlHGubaI3fM3lLJ289L2eyk1TnBK8C0/xXeUSR41wgKqtlanX0JE74ChwJTLa4spmgFrJ0P03ssQx2T6BUvAPqJBNk2B8YXyVquGtmc4G5O9i4b+b9TwEQkUoJHAouCDSJA7GH5GGsrlCBJzFFxbnm/cPCntlSG0l4eYvuGsD3l+H1ikgiSU3m6NqZbhNiOPuYPd9rfXWkXI9v3hg2C49lqxUuASOIghLTIB7DuTf0b3OF82n1IWgXLxG9RYkqX+hqZeXi4iwJmKcY1H1BoHaToSNOftraOctrKUCrbR2+L3mJHpFJic5xsNXWXkZ6HGIg9M2+rbnu5Htqc7sQW6P4FYNzwjNnue4/XDCXqSkzLIaDaf0WIl5Tnh4mIiNZZ8N3ylbJDyqNAuIeH2e46GzgsGX4FzPAUUIKShb2o9oiHlMxIdnQNECSpHj+e5DC1PGvpG2Qyn/60Adwk/C8IgLuGsLLCITj8Aqy6yKwfRNHv5v2osp68UtiKVT3RMr6+hKw4K5nk5QDbxYxXu2JLfFYeVaLJHs0O99SvJUGB8Mjbo+KGiX3H4ziAinNBsG8+NDiu2m001zvQe2KTYKmyzfY1vs2Wd7UhAmmK2jWujecW02bDk+St+vpxKya9tHdTN3r7TbViwtVPDHG19Gtq1OqEFakeC0fL9pInb9e8GL8PWsDvYfnTYlpH4mAj1DsdWYZjJIGx/MjTjUy12vw7nr10tH3RFnMMUshiz+R6cebcqOmf+B6B7xeEzLSpErjZJUH7j4BHO29pL0rZty1b3X42uId2S33q6XcvHcP8lbg5oL1IC8Q07kQ6KH3wDfaBQfHYL0KHxUF/nDg6NVxzGbPEVoD2ut7SXpP3Edc+1uhe7DsBvBXAJxX1F9g6MnTf9ZTDuMbZ3eOzw+Ct4JDOghVjbrSTFbIN4xWFYcEFnZcqhFunVma+ClWcY5I+1dGqZ6xoIAbNcrPYOBYMxZlMpRnti1fbc/uZJoD+TP3t1XrWyVtsMrBmz1fpnmSgUcVtqx5UnyV5K7rzKYXTJnc5fvE/Kph2N3dfpbmv/e9MlHSC7jyV/8GNJlwTpjm4c6re+Lgnyt54iOlAodkmQDo0fAY1dEqQ7lHnQ7rRLgvy9J4QPFIxdEqTD4wfB4wdKgqwVEb1nFqRumbfkNmRJz2AigK3KidY8Hs3l8RGSTUcCclUbNbonsxATUfoqaUfpOSviytCtj6p6LdMprxr9jQoymV9koyKKgKsZ3DhqHSV0mGCxLNxZ3pmAxRge5Il2pKHPhOcpnssCuzHFfPXYJWWjr6IqAUikLl5YHaCp9z9NMU/GmN+GmJ1Fa/2OGclUTd8pZTBltMhWYh8D5Gt6KWo1M20zulYX5caG6Vm2p7uALd2xXVP3Q+zqDtiW27M8D2MXyTxYWQRV4fB6SSgLnzaLouoFUb79TEHUNxwTRqJEJHNeK4gyXwDXWQyZIBFO5aLcUsQqi7EaK8veqYZ6H3WNC9QWbIIjGKUyObKljNDtu28rtXX3J2d36cUvudBRjhnIIIXlymyfZ1lm677i5gu5jM7iMR0mEN0uV9LaBRLG7y+/rXyrWnurKp476bptDdEcBeg/SENksdJ3qa09gLpa5YdomdEs/ZhuPuPEaAY152WrcIVzSWnxXWW57YI/0iUnuANWvxWiLXyWt0e0b/67+FZuBSu7t24T73FeGv+FyDix7dCxIdbxxA91pzcJ9dAJfd2OQt/vW2YvsmIkC85fiHzudtAMBE1TfPQ/SNP5RA7rol8X/Q70yqc/FP3cDx793C76ddHvL4h+2AYTO5ar+zZg3fH6WA97fl/veS5Yth3aEIJ6L5ShLF4yqy7eOONfUhrKNVLb7lRh79rx+jdHJ/8PjgYgEmAEp0enOE350clDDozMIBOoJk3cj8LIBEfvgQm648aeHlphpDtGZEWRjw2/76OnfwGHGg3ZSFEAAA==",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
         },
         // Export for Mission [480] - EX: Foodstuff Emergency
         [480] = new FishingTools()
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACs1X247iOBD9FeTnZJWLc3HeGJbubQl6WwOjXak1DyapgEWIGduZabbFv4+cCySBpmHUI+2bKbtOnarUjVc0LBQfUankKF2i6BWNc7rIYJhlKFKiAAPpywnL4XiZNFcPCYqckBjoSTAumNqhyDbQgxy/xFmRQHIU6/f7CmvKebzSYOXB0acSxw8NdL+drwTIFc8SFNmW1UG+DF1ikKCjYb1LZrQqNg0DbFv4HQqNFs8yiFVL0W4/c943y0XCaPZGSG3H9ztBxbXaHZOr8Q5ky7DXY+x5HcZ+E3S6htmKpeoTZSVvLZCNYKZovJYo8uow+uEpbhuV1KhPVDHIY2jx8ft6fjeCTqMq2H8woqpKhcZqX9vpxd+ttecrmjG6lnf0OxcaoCNo3HGNrvwzxPw7CBTZOkjnctkPdQq0DDbx+8SW93RTOjrMlxkI2RjRHztBkRtY+IR9Byrc7w00flGC1pWmIz/nsx90+5CrginG83vK8iYepm2gSSFgClLSJaAIIQM9liTQI88BGRXCbgso0oE5gzfhUv0y3pMACecZIhO9cV9ZLO+PfGZbiJWg2agQAnL1QV72UD/M17NsTzw+a718VSXITPGtrleWL2cKtmVnPHKvk2goPoZyG67k8CVn3wrQuCiObd+3PWJalheaGDA1aRjHZhJQxyY49T0CaG+gCZPq71TbkCh6rtJTO3AgSMjbDIdZNqhU+zQfudjQ7C/O1xqo6Rj/AC1/V0WobyUo7UlTjrWowsF2oFtOozxTgufLW9Qtt6U+gSXkCRW7mxH+5MUiO3DXL+ZsA6LXSaYsP1zpuv/DMtCUvrRkrq1lHQuOTw4Gjv7VTw4GUppJuKDZce165S8S5oJtqzg0blSS3+Ns4Dk6npWJG93t6N7ucK2uy3OYKhAjWixXasI2ei7a1UW/bssVqBDV4NWH1oQ5M0bcwCP9+XlxF9HrS9NAm0r5DN8KJiCZKaoKPZv1ftQvn+uq5OpiuC7nr8vZ65Kz/eo04a5NmGsz4zelQPPN8Y3fvNWkrYUV4sTFJo7BNnHsBiYhbmim4Ftx6i88qpv016ZL1zv080FQNernV9Tu2NgLwgs9e8p5Lni8Hoxonuw6jdu+FJ6HBHLFYprpmGhb1YPhhhd555lmQPpLkdtdUENtqRApjWGW6e57diPGpwXVXw29vYH+N38tjoP+l8f77AfdaslIR7UMaHvg12NeHyvx8dm57G1lWuASTDycms7CJyamLjFpbKUm9iwvxC4mgReXmVbh1hSfcWh9HYz/jQZ3nCdSFWk6GG9ALCGPdeq0DNgJ8VxMXdPCVmLihQ1muCDYdCzb9lwSegkO0P4n1PWsUnkOAAA=",
+                "AH4_H4sIABjFCmsC/61WXU/bMBT9K5WfGykfTpr0rXSFIRWGKGiTEA9uctNaTePiOIwO8d9nxzFNQoF246VKr32Oz7m+vvYzGpWCjUkhinG6QMNnNMnJPINRlqGh4CX0kRqc0hx2g4kZOpdfbhj10RWnjFOxRUNHRovJU5yVCSS7sJr/orkuGIuXiqz6cNVXxROEfXS2uVlyKJYskxHHtlvMH1NXHNGghbA/FTNelmujADs27kgIOxL63Qw0Zo/m7BHa5CzLIBYNfqfJ5n6ujvGEkuydzDtuELRyj2vYKS2Wky0UjYX9jjHfbxkLzN6QFcyWNBUnhFa6VaAwgZkg8Uqy+n2zY295m6xRzXpFBIU8hoaeoIsL2ol2DZTTPzAmQleMWbWLdjvb5NXomyXJKFkVp+SRcUXQChg7Xr8dv4ZY7qSc76gk7St5KQG3FjT5O6GLM7KujI7yRQa8MIu4GuoNbPxGfYsqfJFckyfBSX0gVeZv2Ow32ZznoqSCsvyM0Nzkw5I1NS05XEBRkIVcGqE+uqxEoEsmj21fM2w3MqISs4dvygrxz3xX0gjsV4gs9M64XrEa3+mZbeRp4SQbl5xDLr7IZYf1y7zuVfvG8d7Vq1m6QGaCbdR5pfliJmBT9Zid9rqIRvxrJDfpKg23OX0oQfGiOHaCwPEjy7b90MKAiUXCOLaSAXGdCKeBHwGSfFNaiB+pWkNW9Z0uT2XgVWAUva9QXis9De3KvGR8TbLvjK0UkekYP4Gsdt1PjUovyok5jnVI82BnoFqOAc8EZ/niGLjtNeBTWECeEL49muEbK+Vko72e8dpHUpIVXaAbRK+4nexjkS3FXfAeuRp7W8ANpxvtzszTkaMsDHxXmdfII020sEfbqNHqKI1SAXxMysVSvlnW6g5z9ED3jEnXOmk71+oRYfqTKcRreCgph0S2cVGqq0+9UrrVeVgRHlxrB5fUAbVzWJE0Z+3d+YO2+NC9/I9dq96isrdUTxv10bjD9fXqR/jNM/KDd9ZLqwfaczvEiYctHIMjf7yB7GZeaKUQ2HEazH2ieuC9aYL1S/buNaD7oPqvu27d9e5waN/3Jr+GvVPGkkKUadqbrIHL1MTbdhd2ksj3MPEsG9uJhecOWOE8wpZrO47vRaGf4AF6+Qtl8jRLtgsAAA==",
             },
             AmountRequired = 18,
             UniqueFish = false,
@@ -739,12 +903,47 @@ public static partial class GatheringUtil
                 },
             },
         },
-        [481] = new FishingTools { },
-        [482] = new FishingTools
+        // Export for Mission [481] - 【高難+】砷海的生態調查
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [481] = new FishingTools()
         {
-            // Need Info on this one
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [482] - 【高難+】大型水產品的捕獲調查
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [482] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
         },
         // Export for Mission [483] - Aquatic Inspection I
+        // 🔴 這裡的兩筆**不是死重，不要壓成一筆**。CreateAndSelectAnonymousPreset 是「每筆都 AddNewPreset、
+        //    但 SelectedPreset 只留最後一筆」，其餘的仍然存在於 AutoHook 的 preset 清單裡；這兩筆正是靠這點互相切換的：
+        //    [483-2] 的 PresetToSwap 指向 "anon_[483-1] …"、[483-1] 又指回 "anon_[483-2] …"（anon_ 前綴是那個 IPC 自己加的）。
+        //    砍掉任何一筆，另一筆的 PresetToSwap 就會指向不存在的 preset。
         [483] = new FishingTools()
         {
             FishingPreset = new List<string>()
@@ -798,9 +997,23 @@ public static partial class GatheringUtil
                 },
             },
         },
-        [484] = new FishingTools
+        // Export for Mission [484] - 【高難】檢驗釣場的多樣性
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [484] = new FishingTools()
         {
-            // Need Info on this one
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
         },
         // Export for Mission [485] - Fine-grade Water Filter Materials I
         [485] = new FishingTools()
@@ -818,8 +1031,66 @@ public static partial class GatheringUtil
             {
             },
         },
-        [486] = new FishingTools { },
-        [487] = new FishingTools { },
+        // Export for Mission [486] - 【高難】採集精密淨水裝置所需的材料
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [486] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            //    5 種含 45851（Weeping Minnow）：它在 preset 裡是 Enabled=false，那是「沒有專屬提鉤
+            //    規則」不是「不會咬」，同釣點照樣釣得到。
+            AmountRequired = 5,
+            UniqueFish = true,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            //    ⚠️ 45847（嘆息螯蝦）與同在儲淚池的 451／455 目標魚重疊 —— 身上若有那兩個任務留下的存貨，
+            //    會被算成已釣到的一種。這是 ICE 全域「用背包當進度代理」的既有限制。
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+                ["Astacus Lamentorum"] = new List<uint>()
+                {
+                    45847,
+                },
+                ["Teardrop Knifefish"] = new List<uint>()
+                {
+                    45848,
+                },
+                ["Weeping Crab"] = new List<uint>()
+                {
+                    45849,
+                },
+                ["Silvermoon Tilapia"] = new List<uint>()
+                {
+                    45850,
+                },
+                ["Weeping Minnow"] = new List<uint>()
+                {
+                    45851,
+                },
+            },
+        },
+        // Export for Mission [487] - 【高難+】採集精密淨水裝置所需的材料
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [487] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
         // Export for Mission [488] - EX: Coexisting Species I
         [488] = new FishingTools()
         {
@@ -836,13 +1107,169 @@ public static partial class GatheringUtil
             {
             },
         },
-        [489] = new FishingTools { },
-        [490] = new FishingTools { },
-        [491] = new FishingTools { },
-        [492] = new FishingTools { },
-        [493] = new FishingTools { },
-        [494] = new FishingTools { },
-        [495] = new FishingTools { },
+        // Export for Mission [489] - 【高難+】調查共生物種的生態
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [489] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [490] - 採集魔泉環境的樣本
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [490] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [491] - 【高難】採集魔泉環境的樣本
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [491] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [492] - 【高難+】採集魔泉環境的樣本
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        // 與上游不同（同步上游時不要蓋回）：拆成兩筆，由 ScoreStagedPresets 依目前分數切換。
+        //   最後一筆＝匯入後選取、未達銀星時用：傳說咬不設條件一律提（月蝠鱝最高約 11800，夠基礎、可能到銀星）。
+        //   第一筆＝銀星以上：傳說咬只提 24 秒以後或撒餌中 13 秒以後（留給月底走鯨拚金星）。
+        [492] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [493] - 【高難+】調查未知水生生物
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [493] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            //    **AmountRequired 刻意維持 0**：數量的真值來源是資料表（補值函式啟動時會填成表上的 Unknown17），不要手寫第二份。
+            //    魚種來源＝上面那串 AH6_ preset 的 ListOfFish（唯一一筆，"Enabled": true）。
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+                ["Deepmoon Seadragon"] = new List<uint>()
+                {
+                    45912,
+                },
+            },
+        },
+        // Export for Mission [494] - EX+: Unidentified Aquatic Specimens II（【高難+】調查未知水生生物 II）
+        // 🔴 這一筆是**整包資料夾**（AHFOLDER_）不是單筆 preset —— 匯入路徑完全不同，
+        //    見 Task_ExecuteMission.ImportPresetsSequentially 的 AHFOLDER 分支。
+        //    資料夾裡是 3 個 preset 組成的**狀態機**（彼此用 PresetToSwap 比對名稱字串互指）：整包裝進 AutoHook、只選進入點（第 1 筆）。
+        //    ⚠️ 絕不能逐筆丟給 CreateAndSelectAnonymousPreset —— 那個 IPC 每一筆都重設 SelectedPreset，只有最後一筆生效。
+        [494] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AHFOLDER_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",
+            },
+            //    6 種：本任務要用同一種餌釣到 6 種（資料夾 preset 的 ListOfFish 去重後正好 6 筆，45895~45900）。
+            //    交件判定走 RequiredFish＋UniqueFish 的「湊滿 6 種」語意，與 486 同構。
+            AmountRequired = 6,
+            UniqueFish = true,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+                ["Lunar Scorpion"] = new List<uint>()
+                {
+                    45895,
+                },
+                ["Eolactoria Arsenici"] = new List<uint>()
+                {
+                    45900,
+                },
+                ["Arsenical Proto-hropken"] = new List<uint>()
+                {
+                    45896,
+                },
+                ["Lunar Oil Eel"] = new List<uint>()
+                {
+                    45897,
+                },
+                ["Galactic Noise"] = new List<uint>()
+                {
+                    45898,
+                },
+                ["Onychodictyon"] = new List<uint>()
+                {
+                    45899,
+                },
+            },
+        },
+        // Export for Mission [495] - EX+: Unidentified Aquatic Specimens III（【高難+】調查未知水生生物 III）
+        // 整包資料夾，3 個 preset（- 1 觸發、- 4／- 5 刺突鮫），進入點是第 1 筆。
+        // 換階只看遊戲的漁師之識狀態（規則），不看「本次釣到幾條」：那是整場累計，第二輪重湊時恆成立。
+        [495] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AHFOLDER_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",
+            },
+            AmountRequired = 0,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
         // Export for Mission [508] - EX: Processed Aquatic Metals
         [508] = new FishingTools()
         {
@@ -864,7 +1291,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1Xy27bOhD9FYNrERD1lneub5oEcNIiTtELBF2MxJFNhBZdimqbW/jfL6hHLDl2ggZZdJGdRA7PnBkdzox+k1lt1BwqU82LFZn+JmclZBJnUpKp0TU6xG4uRIn7Td5vXXIy9ZLUIZ+1UFqYBzJlDrmszn7lsubI98vWftdiXSmVry1Y8+DZpwYnShxyvr1da6zWSnIyZa47Qn4eusFI49EJ90Uy83W9ORFYwNzgBUY9iJISc9NHEjCXDc28l1kozQXIE0SYF0WjHAfdsY+iWp89YDVwHB4wDsMR46j/BnCPy7UozAcQDW+7UPULSwP5fUWmYZfVKHmKO0RNO9TPYASWOQ74RIfnonEGvf6oFv/hHEyrjN7r4WnvIP9+d/p2DVLAffURfihtAUYLfTi+M16/wVz9QE2mzCbpmLSjxEpg4LDP3wexOodNE+isXEnUVe/EfmxOpn7sBk/Yj6CS3c4hZ7+Mhu7i2czfquVP2F6WphZGqPIcRNnngzKHLGqNV1hVsEIyJcQh1w0Jcq1KJE6L8LBFMrWJOYK3UJV5Nd5njRUeZ0goObHfemz293yWW8yNBjmvtcbSvFGUB6hvFutRtk8iPuq9sWoFsjRqa++rKFdLg9umUO65dyKa6behPIR7yvSn2GQgzEchZfXM/k1dVp/qHuFLKb7XaJkR8HI3izGiSRJwGiSY0yTjjMZJxsKwCNENM7JzyEJU5lNhWVZketcK3KbgsTyEqa0Gp6JcGpQS9GQJcqPKyY1CC3qt9AbkhVL3FqavOF8Rmne7XqF5vMsFyAr7u91t2hj7W94ttVkMWGwrWY+5NFqVg5b48nHXHxxf4ApLDvrhDXg1wP+oOpOHkbYWXpQ+GuxpnzQ5Rm1odavF9pSnOPT8R5NTvkZGz3jr7OzdmBUG9Rzq1dosxMY2JdZuHF6aZhypddv17MOgvB+p4X4cpk/b+DMd2Y4SffXqZXaD32uhkS8NmNo2RjurnNDeC1r6U8m8S+DPJPDab95XvbmqSzM855BPpXz4UuHXNZbXqhlaZz9ASCu1XmmD6pj5jCc8cGmWcKBB7iJNwWeUFVkYgMtYxDOy+9aXx24avntcaCvk3W9yUCo973SpvFDbrShXk0Vdrgp7bNgc2HPpveRYGpGDtDm13lqD2camYW92bDwO08MBxx8Pm4l1XOsCclxKW9seYwlfmOvCnUP+mt+E5RY0FrW8gJL3LOx4Fx7jMZJRlz9/9DPgjoaWV7d7e/hD76j5RsMe3jVt+9gu782OXahhcy94EOYMqB9lAQ2yKKNZCh5F3+NpkHos4TnZOU/l+UwAV0qVUpjJHPT2zaX5ai0e1/S7NP9aaSYQhVBARCPwGA0C5tEs81xaJGmY+Mj83IVj0mTp6QAWdQl6cgMCNlC9a/Ndm/R12vT9NItzcGnkezENWBJTKPKculnKIQbuR2HUdP0Wt6N4F7rpt8nZv9PJDRaiRD6xpXJyjnL8x5WnmRdzXtDCTXIaMDeh4GYZRT/i4Gd5HGeM7P4Hk8nM9cwTAAA=",
+                "AH4_H4sIAPFICGsC/+1Xy27bOhD9FUNrExD1VnaOb16AmwR2il4g6GIkUjYRWnQpKW1ukX+/pCTakp+okUUX2UnkzJkzo8MZ6rc1qkoxhqIsxtncuvhtXeWQcDri3LooZUWHlt6csJxuNonZulNPThQPrUfJhGTlm3WB1Wpx9SvlFaFks6zt3xusL0KkCw1WPzj6qcYJoqF1s3paSFosBFcr2LZ7yMeha4w47HnYJ8mMF9XyQGIetr0TjAyI4JympclEOeKumXOahZCEAT9ABDtB0Kux17pds2Jx9UaLTmB/i7Hv9xgH5hvAC50tWFZeAqt564XCLMxKSF8Uqj80X2YXt4sat6iPUDKap7TDJ9j2C/oVdIyrZP/RMZSNMkzUbW9nq/5u6/20AM7gpbiGVyE1QG/BpOMO++tTmopXquyxLtI+aSsKXi+gqd8lm9/Ask50lM85lYUJ4jSubmh7O+x7UNG7wrr6VUpoD56u/JOY/YTVXV5WrGQivwGWm3ogpalJJekXWhQwV6Eta2jd1ySse6GO57BBeFupFV2YPXgTUZRn4z2qROh+hhayDuw3Eev9DZ/ZSp0WCXxcSUnz8oOy3EL9sFz3st3JeG/02qoRyKwUK31eWT6flXRVN8oN91ZEI/kxlLtwu0x/smWiXK8Z58WR/WmVFw+VQfiasx8V1cwscFI7CWmAosgjyItoiqKEYBRGCfb9zKe2n1iK0YQV5UOmWaowz43AdQnW7cGPdTc4lKUqE+cgBzPgS5EPpoJq0Hshl8BvhXjRMKbjfKNQv+t1lcj6LGfAC2rOdrupczSnvF1qqujhUHcygzkrpcg7I/G0u+123Cd0TnMC8u0DeNXA/4hKGW9l2lg4Qbw22NA+aLKPWtfqSbLVoUih77hrk0OxekZHorV2+myMspLKMVTzhbpsLPVQws3G9qGpryNKMvXU0w+d9r6nh7uhH++O8SMTWV8lTPcyMpvSHxWTlKhQZaUHo76rHNDeCS39qWQ+JfBnEjj3m5uuNxZVXnb9htZDzt++FvTbgub3or60jl6BcS01o7ROd0xcTCLi2SiJCCAvtSmKwcUIZ4nvgY1xQFR3/G7aY3sbfl4vNB1StcutVuk4h1vlrVitVIEGkyqfZ9qtOxzwsfLeETWsWKrmFjTjsjEYLXUZNmbbjcu0760iu/3bZqQjVzIDdQC4bm7rZPwTFztfef41/wmzFUiaVfwWcmJY6Pudv49HT0dtAd3e34Ddu7WcPe+186UJVH+k7hBvp7Z+bJY3ZvtOVHe6Z8TzUwzIDRIPeUmQoCQGB1HXIbEXOzgiqRrEu/o8koD6gjln5WAMcvXh2jxbi/v++T6l+RdLM4LAhwwCFICDkedhByWJY6Msiv3IpdhNbdgnTRwfTkC1THXHnAKDJRSf2vzU5pnadN04CVOwUeA6IfJwFCLI0hTZSUwgBOIGflCP/Qa3pfjs2/H3wdW/F4MpzVhOyUC3ysEN5f1frjROnJCQDGV2lCp0O0JgJ4lqygEBN0nDMMHW+/+oWzrozRMAAA==",
             },
             AmountRequired = 0,
             Baits = new Dictionary<string, List<uint>>()
@@ -875,8 +1302,42 @@ public static partial class GatheringUtil
             },
         },
 
-        [510] = new FishingTools { },
-        [511] = new FishingTools { },
+        // Export for Mission [510] - 【高難+】如水晶一般的寶石
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [510] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
+        // Export for Mission [511] - 【高難+】製作鰻魚預製菜
+        // 來源：上游 Ices-Cosmic-Exploration Main-Branch @ 81d9961 的 Fishing_Sinus.cs。
+        // ⚠️ AH6_ 格式，需要同一波出貨的 AutoHook 才吃得下（舊版會靜默把匯入丟掉）。
+        [511] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH6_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",
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+            },
+        },
 
         #endregion
 
@@ -902,7 +1363,29 @@ public static partial class GatheringUtil
                 },
             },
         },
-        [543] = new FishingTools { },
+        // Export for Mission [543] -  Submerged Drone（搜索落水的無人機）
+        // ⚠️ **提鉤時序是沿用 542 的，沒有針對 45939 調校過**（台服沒有這筆公開資料）。
+        //    最壞情況是每分鐘釣到的數量變少、任務逾時後由 ICE 放棄 —— 那是既有的安全路徑。
+        //    交件判定不受影響：走的是下面 AmountRequired = 3 ＋ RequiredFish 的實際道具計數。
+        [543] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AH4_H4sIAPyvdGoC/+1WzW7bRhB+FWPPWoDLf/qmyI4bwHGNyEUORg5LcigtTHGV5TKNa/iSBug1516C9FaghxwKFAiQtykcP0Z3Sa5FSZRDBO6l6G01nPnmV9/MFRpXkk9oKctJNkP7V+iwoHEO4zxH+1JUMEIHvJATWiSQP+U8maP9jOalkmujY1bAyig1Jk/Uyw6j3bangnHB5CXaJ0q7PHyd5FUK6Uqsca4bH63lFaoftn7V+H44QkfLs7mAcs5zJSGWtYZ8P3SNEQWDYrS+GuRkXi1MZC6x3L7QBjgyaDzPIZEdQDLE3P56mFykjOYG2CfuIGC3NX/MyvnhJZSdwLyNTD1vUKa+aS69gOmcZfIRZXW+WlAawVTS5EJ580am5dv+hniLWm+nVDJQip34/U08f1inbAMp2E8wobIZURPlJqo9sP9Oi3o2pzmjF+Vj+ooLDbwmMGVxRuvyZ5DwV6D0iW6CicUd5Nk05BGbHdFFXaFxMctBlMab3UA6geVupTfIRXitfBy+loK2VKNbfManP9Llk0JWTDJeHFFWmEJiNZvHlYCnUJZ0pkJCaIRO6uDQCVfEM2oQLpdKoivXg3fMS/nNeKcqQeiPEGG043vjsf6+ime6VH9nQfNJJQQU8oGy3EB9sFx7o93KuNd7rdUMzlTypSYMVsymEpY11a9ib4drLB4m5C5cHcMPBXtZgcZFThzGie0DTkkSYDelBIdhRLDvJzQNooQ6tocU3jEr5feZ9qGm/bwZT53AHVt4kR/sjvHmrw83H/+8fffH7c+fb35/f/Pbx9tf3mjcEy4WNP+O8wuNZDjoOdD6t5brNOq0XBJorjI6Uyl4MevRspyO1jHMoEipuNyleMArtZ17Hdp+dKeww1tXZberRutMsOUuT4FnO3cqu3ytKd3jrdXTMzbOJIgJrWZzdY4s9BYhzYfN4asPFtW8en3pR4dHG2bzou3Ffc9O1VeE+dub9j6DlxUTkCpsWenVpc+U/3v+X+p5h1oCCJLQggAH4LjYJSnBkRenOHFt3wrCILPtFF2/MNzSrsbzO0FDL4prNnjGiXbzzO27z4pnvvz69svbD39/+qSoZo0ZyXaJzFneX7m6EorAWaK4nDYrpFEYL3hVdArcc+VrTtwon+OtneGhjqcSGVWjndNlJ0mv70jq3Auesvy3j//BR/5qc33zvtLGWjLRVa0L2t1g7d7Sz0a8UtsebMt21+YwymISBp6FCQ1D7CaQ4Ch2CHYC2/KSMCCQ+fUcNtBtlOee6+zhvYlKVDf/xd60ihcgZpDuHYgmg46PLMkcElkxDizIsBuQFNM4cXCU0pCCDX7shOj6H6/50glRDgAA",
+            },
+            AmountRequired = 3,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+                ["Submerged Drone"] = new List<uint>()
+                {
+                    45939,
+                },
+            },
+        },
         [544] = new FishingTools()
         {
             FishingPreset = new List<string>()
@@ -938,7 +1421,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS3PiOBD+K5TO1pYf8vNGmEw2VSSTCqTmkJqDbDWgjbGILLOTTfHfp+RHsMHAkmWr9rA30+r+9HXrU6t5R8NCiRHNVT6azVH0jq4zGqcwTFMUKVmAgfTimGewXWTN0i1DkR2EBnqQXEiu3lBkGeg2v/6ZpAUDtjVr/02FdSdEstBg5Yetv0ocLzDQzWq6kJAvRMpQZJlmB/k4dIkR+p0I8ySZ0aJYNgyIZZITFJookaaQqFag1XazT28rJOM0PVBSy/a8cIeJ12XSJTqMxRpQNKNp3uzwleeL6zfIWxzdHUjX7UB6zfnQF5gs+ExdUV6mqA15Y5gomrzkKHLrinvBPm4bNaxRH6jikCXQ4uPtxnndYttNqOR/wYiqSjVPOXzL0rfvXC1uGWSKJzTVXk0BW+vDRPE1TFK6ahb79OsFe0zsnWN3aibTBU05fcm/0rWQmkzH0JTGMbr2R0jEGiSKLF3wAxRIZ8PmLK74/IYuy6INs3kKMm820RpjKHJ8k+yx70AFm42Brn8qSesLrk9xKiZ/0tVtpgquuMhuKM+ag8GWgcaFhDvIczoHFCFkoPuSBLoXGSCjQnhbAYp0YXrwxkKfxyfxHiTk0M8QYXRgvdqxXN/ymawgUZKmo0JKyNSFstxBvViuvWz3Mu7dvfSqBDJRYqXvPs/mEwWrsiFvudciGsrLUG7DlRyeMv5agMZFluuavhkyDJQwTDw/wIHlxNiyqGsHVhyaAGhjoDHP1beZ3iNH0XMlT53AR6PwvcA+zHEk8qWIKVeDK5qmGvBeyCVNfxfiRUM0fec70PK3tuegPm5h2TObW1kv6tSa+1mbqvyJ5et+1mBOlBRZ69E8HW46rfAxzCFjVL5dgFcJ/JTDF1HU/o1jZTmRfgfN9nSSVdw2xTueaa8pX1at7LeqRdad+RFee5m1sf5Ovj3BTzlMJV91s6osZ2Xlu7YuUhX5j/PqoJ2fWR2ub+twpkCOaDFfqDFf6ifXqhZ2r3E5iBWyetP1R+vBKZ+8BWT3QlWv3sfbeOTpc3w33J94jgwvesxqOm5zwR7hteAS2ERRVejBQM9xB27diVt07mXpOPbq/Jigz9Jp26tXe8dFdqZ2/iWRfPbM2109DNw4AQfbls8wIS7DMfN97Ppm7PhmkNiJgzY/mrZez/rPH4aqsz+/o26LJ05wuMVfccHEsvsSWcfqsjMXvqPKYbgURdZxQxFxw93xyemOxYHeqZAzmtSTZO/ITtzQPTFEuhsD/Wf++2xHgk8PAjpYW0a6qmVB26NBPRDoz8q8deuTbUtiZuIQhzKGLUpjTGaJiykzCXY8kgSm5dpAQrQx9iUUHk7gUeSwBp4Orvgfori4kvoFcb6w/ldSdkklMZI4zAkZpk4SYkK9EFPbBJwkZgBObM2I6ZfNqsKtKT6Hnou//BiMqZzD4K5QNFODUZEqvqYK2EBP4HwJWd6dd53AM2cktLA5Cz1MYkZwEDgMMwLWzKYBjS0bbX4BIHQuinARAAA=",
+                "AH4_H4sIAAAAAAAACrVWS0/jMBD+K8jnRHLej1spj0UqLKKgPSAObjxpLNK42A4Lu+p/XzmJadKWQldwS+bxzTfjmbH/olGt+JhIJcf5HKV/0WlFZiWMyhKlStRgIa2csArWSmpUFxSlbpxY6FowLph6RaljoQt5+pKVNQW6Fmv7VYt1yXlWaLDmw9VfDU4YW+h8eVsIkAUvKUodjAfI+6EbjCQaeOAPyYyLevFOYr6D/Q8YGRBelpApk4nvYKdv5n7MggvKSGkAQscfAPid2RmTxekryF6gYINhEAwYhqbm5BGmBcvVMWENTy2QRjBVJHuUKA26KobxNm4fNelQr4liUGXQ4xNu+oXDirnGVbA/MCaq7QQTddPb3ai313nfFqRk5FGekWcuNMBAYNLxrKH8BjL+DAKlji7SrlYOY33kvYCmfsdsfk4WTaKjal6CkCaIPlyKUi/C/hb7AVS8Wlno9EUJ0g2arvwtn/4my4tK1UwxXp0TVpl62I6FJrWAS5CSzAGlCFnoqiGBrngFyGoRXpeAUl2YHXgTLtV/410LkLCbIbLRO/o2YqNf85kuIVOClONaCKjUF2W5gfplue5ku5XxzuiNVdsgU8WXel5ZNZ8qWDaLcc29a6KR+BrKfbiGw13FnmrQuMihjhtjP7czbzaz/XyW2InvZTaJCc5CH+OIYLSy0IRJ9TPXMSRK79v21Am8DXcUxns4jrlccFUcXddLouGuuFiQ8gfnjxrAbIpfQJr/dvi0VoLSGZgx7ERtmr4T6VVjnKdK8Gp+iDv2eu4TmENFiXjVCJ3h2xLISSnBOgz4TsIJrzt7Y9hKTJ4DNzfU2bQG61zeNfkM3x3OdxJuBVsOWbWS3ayiwNXZtCbv8RoYHc6sc9dDMcoViDGp54WasIW+jZxWsTktzbujFu11pz96e33H8vaiINm+DfdcvfrNYNaW6dMbeKqZADpVRNX6RtSPks3m/VyPHtqKA8Pv7aK+1fd3xje1wEV35ttvtP1n3luNQY4joD62KdDE9sNwZscRzWzPhyCCbDbDToRWD2Y3dg/X+zdBux71f7uMu1V4n0TYPnk4Gj3VRLHs6IxzKlWd53K4mT1CvcgLYjvycWT7eQj2jGBiJ15CqZOT3PUoWv0DUL9M3KILAAA=",
             },
             AmountRequired = 5,
             UniqueFish = false,
@@ -1066,7 +1549,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACrVWS0/jMBD+K8jnRHLej1spj0UqLKKgPSAObjxpLNK42A4Lu+p/XzmJadKWQldwS+bxzTfjmbH/olGt+JhIJcf5HKV/0WlFZiWMyhKlStRgIa2csArWSmpUFxSlbpxY6FowLph6RaljoQt5+pKVNQW6Fmv7VYt1yXlWaLDmw9VfDU4YW+h8eVsIkAUvKUodjAfI+6EbjCQaeOAPyYyLevFOYr6D/Q8YGRBelpApk4nvYKdv5n7MggvKSGkAQscfAPid2RmTxekryF6gYINhEAwYhqbm5BGmBcvVMWENTy2QRjBVJHuUKA26KobxNm4fNelQr4liUGXQ4xNu+oXDirnGVbA/MCaq7QQTddPb3ai313nfFqRk5FGekWcuNMBAYNLxrKH8BjL+DAKlji7SrlYOY33kvYCmfsdsfk4WTaKjal6CkCaIPlyKUi/C/hb7AVS8Wlno9EUJ0g2arvwtn/4my4tK1UwxXp0TVpl62I6FJrWAS5CSzAGlCFnoqiGBrngFyGoRXpeAUl2YHXgTLtV/410LkLCbIbLRO/o2YqNf85kuIVOClONaCKjUF2W5gfplue5ku5XxzuiNVdsgU8WXel5ZNZ8qWDaLcc29a6KR+BrKfbiGw13FnmrQuMihjhtjP7czbzaz/XyW2InvZTaJCc5CH+OIYLSy0IRJ9TPXMSRK79v21Am8DXcUxns4jrlccFUcXddLouGuuFiQ8gfnjxrAbIpfQJr/dvi0VoLSGZgx7ERtmr4T6VVjnKdK8Gp+iDv2eu4TmENFiXjVCJ3h2xLISSnBOgz4TsIJrzt7Y9hKTJ4DNzfU2bQG61zeNfkM3x3OdxJuBVsOWbWS3ayiwNXZtCbv8RoYHc6sc9dDMcoViDGp54WasIW+jZxWsTktzbujFu11pz96e33H8vaiINm+DfdcvfrNYNaW6dMbeKqZADpVRNX6RtSPks3m/VyPHtqKA8Pv7aK+1fd3xje1wEV35ttvtP1n3luNQY4joD62KdDE9sNwZscRzWzPhyCCbDbDToRWD2Y3dg/X+zdBux71f7uMu1V4n0TYPnk4Gj3VRLHs6IxzKlWd53K4mT1CvcgLYjvycWT7eQj2jGBiJ15CqZOT3PUoWv0DUL9M3KILAAA=",
+                "AH4_H4sIAAAAAAAACu1XS3PiOBD+K5TO1pYf8vNGmEw2VSSTCqTmkJqDbDWgjbGILLOTTfHfp+RHsMHAkmWr9rA30+r+9HXrU6t5R8NCiRHNVT6azVH0jq4zGqcwTFMUKVmAgfTimGewXWTN0i1DkR2EBnqQXEiu3lBkGeg2v/6ZpAUDtjVr/02FdSdEstBg5Yetv0ocLzDQzWq6kJAvRMpQZJlmB/k4dIkR+p0I8ySZ0aJYNgyIZZITFJookaaQqFag1XazT28rJOM0PVBSy/a8cIeJ12XSJTqMxRpQNKNp3uzwleeL6zfIWxzdHUjX7UB6zfnQF5gs+ExdUV6mqA15Y5gomrzkKHLrinvBPm4bNaxRH6jikCXQ4uPtxnndYttNqOR/wYiqSjVPOXzL0rfvXC1uGWSKJzTVXk0BW+vDRPE1TFK6ahb79OsFe0zsnWN3aibTBU05fcm/0rWQmkzH0JTGMbr2R0jEGiSKLF3wAxRIZ8PmLK74/IYuy6INs3kKMm820RpjKHJ8k+yx70AFm42Brn8qSesLrk9xKiZ/0tVtpgquuMhuKM+ag8GWgcaFhDvIczoHFCFkoPuSBLoXGSCjQnhbAYp0YXrwxkKfxyfxHiTk0M8QYXRgvdqxXN/ymawgUZKmo0JKyNSFstxBvViuvWz3Mu7dvfSqBDJRYqXvPs/mEwWrsiFvudciGsrLUG7DlRyeMv5agMZFluuavhkyDJQwTDw/wIHlxNiyqGsHVhyaAGhjoDHP1beZ3iNH0XMlT53AR6PwvcA+zHEk8qWIKVeDK5qmGvBeyCVNfxfiRUM0fec70PK3tuegPm5h2TObW1kv6tSa+1mbqvyJ5et+1mBOlBRZ69E8HW46rfAxzCFjVL5dgFcJ/JTDF1HU/o1jZTmRfgfN9nSSVdw2xTueaa8pX1at7LeqRdad+RFee5m1sf5Ovj3BTzlMJV91s6osZ2Xlu7YuUhX5j/PqoJ2fWR2ub+twpkCOaDFfqDFf6ifXqhZ2r3E5iBWyetP1R+vBKZ+8BWT3QlWv3sfbeOTpc3w33J94jgwvesxqOm5zwR7hteAS2ERRVejBQM9xB27diVt07mXpOPbq/Jigz9Jp26tXe8dFdqZ2/iWRfPbM2109DNw4AQfbls8wIS7DMfN97Ppm7PhmkNiJgzY/mrZez/rPH4aqsz+/o26LJ05wuMVfccHEsvsSWcfqsjMXvqPKYbgURdZxQxFxw93xyemOxYHeqZAzmtSTZO/ITtzQPTFEuhsD/Wf++2xHgk8PAjpYW0a6qmVB26NBPRDoz8q8deuTbUtiZuIQhzKGLUpjTGaJiykzCXY8kgSm5dpAQrQx9iUUHk7gUeSwBp4Orvgfori4kvoFcb6w/ldSdkklMZI4zAkZpk4SYkK9EFPbBJwkZgBObM2I6ZfNqsKtKT6Hnou//BiMqZzD4K5QNFODUZEqvqYK2EBP4HwJWd6dd53AM2cktLA5Cz1MYkZwEDgMMwLWzKYBjS0bbX4BIHQuinARAAA=",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -1305,11 +1788,12 @@ public static partial class GatheringUtil
             },
         },
         // Export for Mission [982] -  Saltpeter Shore Sunken Resources
+        // 整包資料夾（AHFOLDER_）：2 個 preset 的狀態機，進入點是第 1 筆。來源＝上游 Fishing_Phaenna.cs 原樣。
         [982] = new FishingTools()
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS2/jNhD+KwZPLSACelDPm+PNpgGcbBBlsYegB1oaWYRl0UtS200D//eCetiSLdubIIei6E0mZz5+M/w4M35F00rxGZVKzrIlil7RdUkXBUyLAkVKVGAgvTlnJew3027rNkWRHYQGehCMC6ZeUGQZ6FZe/0yKKoV0v6zttw3WHedJrsHqD1t/1TheYKCbzVMuQOa8SFFkmeYA+Tx0jRH6Aw/zIplZXq07BsQyyQUKnRcvCkjUiYwQy7T6XvZlFlykjBYn8Czb8wY5Jq3bZybz6xeQvQDcgwBcdxCA190BXUGcs0xdUVaHoRdktxArmqwkitw2q15wjNtHDVvUB6oYlAn0+HiHft4woXbnKtjfMKOqUcZXCV/K4uUbU/ltCqViCS20VZeV3v40UewHxAXddJtjGvWCIyb2wdU6LZOnnBaMruRn+oMLTWaw0KXGMYbrj5DwHyBQZOmEn6BABgd2d3HFljd0XSdtWi4LELI7xDbQMAVnQnR8kxyFODgv2G4NdP1TCTp46TsUffNPPP6Lbm5LVTHFeHlDWdldJrYMNK8E3IGUdAkoQshA9zVxdM9LQC3CywZQpJM5gjfn+g7fifcgQMI4Q4TRif3mxHp/zyfeQKIELWaVEFCqD4ryAPXDYh1lexTx6Om11aM2mvGqVCAaD23f3XojuVjxja4mrFzGCjZ1Gd9H1spyKj4moD5czfBryb5XoHFRktLUz2wXBy44mPh2hhcudXDiOb5pOkniWT7aGmjOpPqS6TMkip5f69N0ALvS43vhGY6fqhKyJt7JVKhc8KISoIHvuVjT4g/OVxqqq2jfgNa/9boEtXs5GS3k7j22m/3stktNHojl60rZYcZK8LL3EC+7m07PfQ5LKFMqXj6AVw38iVeL4lKkA0fbC3d++2jqypxD2VTmXfEaPbqP8CsBjTg/CbY5ot0a+K7t7Ez2DM8YjZEY2umnMs0UiBmtlrmas7XuoFazcfiG6tmpEk2L1h+9/tHl6Z6rE6kaLfNueDyknBkw9GTUFcNO1Y/wvWIC0lhRVek+r0evE1K/IN23KvSy4s5J603a+U+I5L133iupBLLUJYGJvcBPMcnMBaY2DTGEmeVZXhpatoW2f3Y1tR3Pn3cLTVl9fkXD+urqceZUfX0QTK6pYsnkjgvKDhqCdS5DBwPfK2oMpmvdwfZmY3O3Gx5OQM5w/A30wZXIaNJOjG0wbuhemA7drYH+NX9c9p353f1YO+uVei6oE9rv0ChCVxM8iWmxAQViEudcwCSuyhWUk0eQvBIJyMlvOom/owat8d/jjSm9p8oMPDdwXBObabLAJCQmDjzbx07guIFDSOCYIdoax6qzT0d6w4s0K+gKJjEtU93fP1x279bZuF7/l91eOrLLzcPblVhn+V06DCCxKc1c7JOUYLLwbRx6HmDTyXzXSiCjVlBXxwa3De5XON3pQX1wlk984rmegwO6CDEJLQcvHMvCtkMzxw+ykIQUbf8BHyZpJZMRAAA=",
+                "AHFOLDER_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -1431,7 +1915,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XyXLbOBD9FRXOZIYbuN0UxfG4SnZcljw5uOYAgk0JZZJQANBjxaV/nwIXi9Qap1yZHMYnGeh+eHh6jW69oHGl+IRIJSfZAsUv6KIkSQ7jPEexEhUYSG9OWQnbzbTbukpR7ISRgW4F44KpNYptA13Ji2eaVymk22Udv2mwrjmnSw1Wf3D0pxrHDw10uZovBcglz1MU25Y1QD4NXWNEwSDDOktmsqyKjoFnW94ZCl0Wz3Ogqpdo98Oc88dykTKSH5HUdnx/IKrXpn1mcnmxBtk7GO8wxnjA2O9EJ48wW7JMfSSs5q0XZLcwU4Q+ShTjVkY/3Mfto0Yt6i1RDEoKPT7+bp4/VNDpUgX7DhOiGit0p+5mOzv6u232fElyRh7lZ/LEhQYYLHTXcY3h+h1Q/gQCxbYW6ZCX/VBboHdgp99HtrgkRX3RcbnIQcjuEP1lpyh2A8vbYz+ACjcbA108K0HaStPKz/nsH7K6KlXFFOPlJWFlp4dpG2haCbgGKckCUIyQgW5qEuiGl4CMBmG9AhRrYQ7gTblUP413K0DCYYZoPDJHo0mVK/ZEFKSj2QooK6AczSrxBOuR84eDjiA0nJDZnVfv6nwlSD6phIBSvZMOO6jvpsZBtvWNTkT17t1YaKb4Slc0KxczBav67dxyb202Fu9DuQ9Xc7gv2bcKNC5ygsjyXADTCqLI9BI7MkNMwQwxOJmT4cwNQrQx0JRJ9SXTZ0gUPzQG1hd4Lf/Aj9zjHO8gHU24LHhBFguupIa84aIg+Z+cP2qQ7j35CqT+X69LUK+VmpFcQle57aa+XFfD7VKjgGcH+p3qMGdK8LLX4Q6kfynz9dcllDdcjaliTzDLj2Jbbg97CgsoUyLW70C6Br6X8IlXbXwX2Kyc0WaA5vhagSZve/9rVuqoOSv0Wxh9iAZ//laHMyL00X9EgQPJc8FWe1dqAwLsuK8hW/Yngg6R2IljBfBKXZNn3QQ+WAbSRTjOFIgJqRZLNWWF7o92s7FbnfUoVImmAesPvU5zoJ24AY52JwrdeY4OB3qM6Z7Jribu4FvFBKQzRVSle7Sek35NobwV9X3q5yj80Le2rb++Q6gH6+RUQbzJ1f+lfd9k1nsJk0oqXjTO6b8kv8DHvfZig5X6YWSZQeQmpmdn2AyzxDUjSijGNk2SLEObv7v+0v4+eHhdaFrMwwsa9hrsnOg1nzgvIB39xddkAWLQGe1TQl6lUCpGSa4l0mc1AeOCV+UgDMUe1m/lQBR3OHyH+qRKZIS2ldBSxxE+M+fijYF+m99J25nkpycRnaxXJlrGWsH+bPLD86QObhJbIOeI9bfmo7adEp8QM/Ss1PTCgJoJJWBG2AkDJwq9xCVoY+yb68QVZ4qI0USQROnB77fx1oHK/d9q9p7V9PC7Z6Rjb+jWSJBEWRpkjolDapleSEIzotQxie162MsSGnhR/Yo1uC3FM74ezuEEY+zjNDRdmlmmh7PITDIXm65P3cyynYgmGG3+BQH9j32zEQAA",
+                "AH6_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",
             },
             AmountRequired = 2,
             UniqueFish = false,
@@ -1684,7 +2168,7 @@ public static partial class GatheringUtil
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS2/bOBD+Kwavay30oJ431+tmAzhpEKXoAkEPlDiyidCiQ1Jps4H/+4J62JIf8cLIoYfeZHL4fd8MhzPjNzSptJgSpdW0WKDkDc1KknGYcI4SLSsYI7M5ZyXsNmm3dU1R4kbxGN1JJiTTryhxxuhazX7mvKJAd8vGftNg3QiRLw1Y/eGarxoniMboav2wlKCWglOUOLY9QH4fusaIw8EJ+6yY6bJadQqwY+MzErpTgnPIde+g0zdzz9MKSRnhJ0LquEEwCCpuj31majl7BdUj9vcU+/5AcdAFnTxBumSF/kRYrdssqG4h1SR/Uijx2zAG0SFuHzVuUe+IZlDm0NMT7J8LhhF0u6OS/QtToptU+KrgS8lfvzG9nOSavUDKyboLybGkC6IDJnfvrryW6WFJOCNP6jN5EdKQDRY6173xcP0ecvECEiWOCegJCXhA2MX6E1tckVUdlEm54CBVR2ISg6LEC218oH4AFW02YzT7qSUZvMqtAHNpDyL9QdbXpa6YZqK8Iqzs7sFyxmheSbgBpcgCUILQGN3WmtCtKAG1CK9rQImJ0xG8uVD6Yrw7CQqOK0QWOrHfMNb7Oz3pGnItCZ9WUkKpP8jLPdQP8/Wo2gOPj7LXVvfGaCqqUoNsThj77tabbEq1WJtCwMpFqmFdl9ydZ23GTeTHONSHqxV+LdlzBQYXeTgKIMau5cQ4sjDNPSvKgtyK3YDYHlAbvAJtxmjOlP5SGA6Fkse3ms04sK0aYRBHpzVeCU5HqSaSVkobvFshV4T/LcSTQehq0Dcg9W+zrkBvH0xBuNoWkXazH9R2qXEfO6GpbR1mqqUoF5eiPrAVyL2He8PK7RZKHPynfaDA9noK5rCAkhL5uisC532oEf4SVcb3o9JYuEG8NThw8dBkoOGI1YNk61NMoe96W5NTXAOjd9haO/MAJoUGOSXVYqnnbGVamtNs7L+MenqpZNMzzUev4B+p6l7ox4dDwDv93EweXQHrUvIenismgaaa6Mq0VTPanMjT/5d353PjdwpclAKX3nmvDPpBETkZjqw4Cx0LBzSzssglVhTlEEaxjb2Aos33rg624+/jdqEphY9vaK8mhu/U7ZSUdMGJUqOUE7UEOSjiznsRuqZQapYTbsJi6BqDycp0nb4ZSrAf748p3nC8jAxTJQuStxPb0XkW+7F/ZljzN2P0y/wx2HXTi3uoOWxW6l7eZOYPsm46q+pi02+0KEGmKdDR7J8/RtZoxmEFpSbcAvVcwSglXK9BgxylSyFhZEYItoJSjR5N4L+jPkGP9Mhz6KUu9uwC24Vt5STAFo4cx4og8KwsinFGCzvIw7xO3Qa3dfhCnTeElUZnj59GeRZiQq2I2o6FXTe3stihVgwEbC/0cRFmaPMf7Vq59aQOAAA=",
+                "AH4_H4sIAL1sDWsC/+1XS2/jNhD+K4autQo9qFduXtebBnCyQeTFFgj2QEmURUQWvSSVrjfIf+9QL0vyqzBy6KE3eTj85pvhvPymzUrJ5lhIMU/X2s2btihwlJNZnms3kpdkqqnDJS3I/jBpj+7gy/KDqfbIKeNU7rQbE6Ri8TPOy4Qke7HSf6+x7hmLMwVWfVjqq8Jx/al2u11lnIiM5SAxDWOAfB66wgi8wQ3jIpl5Vm5aBsg00AUK7S2W5ySWvYtmX826bJbxhOL8REhNy3UHQUXNtc9UZIsdET3Dzoix4wwYu23Q8QsJM5rKT5hWvJVAtIJQ4vgFUJ1p+xSHuH3UoEF9xJKSIiY9Pu74njuMoNVe5fQXmWNZp8JXQb4U+e4bldkslvSVhDnetiE5lnTAcGzJGr2V3VhaZTin+EV8xq+MK2MDQeu6PR3Kn0jMXgnomyqgJyiggcE21p/o+hZvqqDMinVOuGiNWPVV2zPQAfsBlP8OWIufkuNBVXYE1KOtWPg33t4VsqSSsuIW06J9Bx3ScVlyck+EwGtgomlT7aHipD0wKOUGYbcFiYrTEbwlE/JqvEfwixxnqOnaifPaYnW+5xNuodA4zucl56SQH+TlCPXDfD3K9sDjo9YrrSelNGdlIQmvbyj99tXrbAol26pGQIt1KMm2arl7z5qMm/GPcagPVzH8WtAfJVG4mo18lwTI0s0A+TpKYlv3IzfWA8vFhk0Sg9ipBnhLKuSXVNmAEnh+q6wpB7qu4bmBf5rjLdTHBCqIJyXECfAeGN/g/E/GXhRC24O+EVz9VnKg3xVMinPRNZHmsB/URlS7j0xP9bYWM5ScFetrUVd0Q/iocO9p0R3By6HfjQMGht1jsCRrUiSY7/ZN4LIPFcIfrATlUVRqDcsNOoUDFw9VBhyOaK043Z6y5DmW3amcsjVQOmOt0VMFMEuhQua4XGewm2zUSDPrg3FlVNsLZFY1M9VHr+Ef6eq25wSHS8CZea42j7aBtSn5RH6UlJMETMlSjVW12pzI03+Xd5dz4/8UuCoFrn3zXht03NQ3I+iAQeSZOnKTSI98C+u+HxPPDwxku4n2/r3tg836+9wJ6lYIfXHUE70zfTvERbLOsRATWJREBr2k38TNcxG6S2Dk0BimD66HXq0w26ip01cDEk4wXlPs4XrpK0slT3HcbGxH91nAcS4saw4A/Wf+GOyn6dUzVF1WkmqW15kJknqyim589CdtM1/3ar2rR5K6l4DINlJkpIYeYxfpyDdN3SeuDVkYoChJDTf24ioBa9yGthpByWTx128TfbLIyQayAuc6EYA6CXEutwSSZxJmjMNvWFhAvRCT53tYab4P94DEjyMP4UT3EwMKwLJiPQrMRA8IJgYUF0q9SHv/B9KKi1VqDgAA",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -1724,15 +2208,12 @@ public static partial class GatheringUtil
             },
         },
         // Export for Mission [999] - EX: Rare Aquatic Resources
+        // 整包資料夾（AHFOLDER_）：原本 5 筆 AH4_ 的漁師之識換階指向不存在的名稱（缺 [999-x] 前綴），換成上游 Fishing_Phaenna.cs 原樣。
         [999] = new FishingTools()
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACt1XyW7jOBD9FYNnKaN9uzmeJBPASQdWGj1A0BhQUskmQpMOSaWTDvzvA2qxJW+ZDnJojE9yserV41ORVXpD40rxCZZKTso5St7QBcMZhTGlKFGiAgPpxSlhsF0suqXrAiVOFBvoThAuiHpFiW2ga3nxktOqgGJr1v7rBuuG83yhweoHRz/VOEFkoKvV/UKAXHBaoMS2rAHyaegaIw4HEda7ZCaLatkx8GzLe4dCF8UphVz1Au2+m/N+Wi4KgukRSW0nCAaiem3YJZGLi1eQvcT+DmPfHzAOOtHxI6QLUqpzTGre2iA7Q6pw/ihR4rcyBtE+bh81blHvsCLAcujxCXbjgqGCThcqyE+YYNWUQpd1N9rZ0d9to+8XmBL8KC/xMxcaYGDotuMaQ/sMcv4MAiW2FulQLQeRLoFewk6/czK/wst6o2M2pyBkl0S/7AIlbmh5e+wHUNF6baCLFyXw4KRtCOgXcc/TH3h1zVRFFOHsChPWyWPaBppWAm5ASjwHlCBkoNuaE7rlDFCL8LoClGidDuBNuVQfxrsTIOEwQ3Tx98gczbCA0fipworkoxlIXokc5Mj/w0cG0lENwg6bZvMHwRuHk+BuDb7darqCXAlMJ5UQwNQnCbiD+mkyHmSLTHTSq1VFe82004RXTIFoIrR/p2lTqKniK31vEDZPFazqG3q7s7aYx+JzNtSHqxl+ZeSpAo2LQivzMhcXZh7mrumBV5qx5XimZfteEQZR6Wc2WhtoSqT6UuocEiUPb3U2vYHNJRMGsXecY6qAUixGKaZLzkYzDhr0loslpn9x/qhhunvrG+D6v7ZLUJsDWWIqobsh2sW+sq2p0cCzQ30fdpipEpzNP4J6Q5i23pNlc0edWXuZLLeXaQpzYAUWr5+QzD3z4v4vMtANful7RGe+1f+Fh8n9yauM7grbeDhBvHHYU2nf5dD2+l73gqyOZQp9x924HMs1cDqRrfMjS+CVusEvh9XQB21cKhATXM0XakqWutPazcLuCayHqko0rVw/9HrWF0Zfvy2A3XI1zhV5husCmCK5nheal3egdbmhH+9PLycGET0ydRdtdy5m8FQRAUWqsKr0PKBnst/zsPzng/FLCP/f6v2l6vwqYVJJxZdNITTl0fsaOFK4n1SWvZ6RO9iPs6gwsZ+VpudGuZllODDLEhdlEQcxRAFaf++aRvtp8bAxNH3j4Q0NG4gfhscbyGVFqZlR/oONzqsso8OOZ7+nZb2wbcxbMdozrAXUTJrY8VI7bRFqfn68O0m6w6k+0iQqUeIcUqorut2YH/vvDND+2kC/zQfYdgz58PChg7Wl1doejiMoQZhx9s9DHMem/X10apK0d8bULeL+CbEcb1CmnpU5mRVgE3zHMr0sKs3MCwLTdmIAy7LKMIrrMm2g2w3VrPzTrJrhuX8iIAtLBzIzxrFrerljmVHug4mdzA2j0MnDyEfrfwFg+oC21w8AAA==",
-                "AH4_H4sIAAAAAAAACtVX227jOAz9lUDP9qwv8vUtk+10C6SdIm4xCxSDhWLTiVBFSiW5M50i/76QL42dpEm36MNsnhyKPCSPSZF+RuNKiwlRWk3KBUqf0RkncwZjxlCqZQUWModTymF7WHRHFwVKvTix0LWkQlL9hFLXQhfq7GfOqgKKrdjobxqsSyHypQGrHzzzVOOEsYXO1zdLCWopWIFS13EGyMeha4wkGlg4J4OZLKtVFwF2HXwihM5KMAa57hm6fTXvtFshC0rYK5S6XhgOSMWt2ReqlmdPoHqOg52Ig2AQcdiRTu4hW9JSfya0jtsIVCfINMnvFUqDlsYw3sftoyYt6jXRFHgOvXjCXbtwyKDXmUr6CyZEN6XQed219nb491vrmyVhlNyrL+RRSAMwEHTp+NZQPoNcPIJEqWtIOlTLYWxKoOew4+8zXZyTVZ3omC8YSNU5MS+7QKkfOXgv+gFUvNlY6OynlqTtNMP8jch+kPUF1xXVVPBzQnnHh+1aaFpJuASlyAJQipCFruog0JXggKwG4WkNKDXEHMCbCqXfjXctQcHhCNHZ3yN7NCMSRuOHimiaj2agRCVzUKPgjwC9Yt3Eg+zOV32arSHXkrBJJSVw/UEc7KB+GBMHo60zOqLVy3tmlCai4hpkY2H0uypsiivTYm16nfJFpmFd36rbzNoCHMuPSagPV0d4y+lDBQYXlW6ZJ1Ewt4t57Nk4wsRO4qKwA1KWc1yUhQNztLHQlCr9tTQ+FErvmtI2CbxcDFGY4NdjzDQwRuQoI2wl+GgmwIBeCbki7C8h7g1Md9d8A1L/N3IF+qWLS8IUdF3dHvaZbUUNB9iNzB3WYWZaCr54D+ol5UZ6Q1fmXvGcT4HT+4V7bh2/53YKC+AFkU8fkE8NfKvgT1G1+p1iIzlB2wDNCw05jd2QmjrPnYtzhwL3E076P99CXzl7+rYEPs41fYSMvZJE3+1bqDlgfCPpei/XViEKPP9FZe+NH1I6FMRQzzTquNQgJ6RaLPWUrsx0dZuD3Q6uF6lKNuPbPPTmVEfRldANSxcFcE1zsyM0VB0YV34UJPsby5Hlw6xJ3VXc9dUMHioqocg00ZXZAcwe9ns225t76T8hHOyPU43w5qL931TnrYJJpbRYNYXQv0GOFe4HlWVv5hQEB6U/d23XIYWNC8+3ExwVdukSSOLYiUg8R5vv3dBpPyfuXgTN3Ll7RsMBFEThkQG0JIxxoUfZEhgbjEv3GJEvXWooMr4ahfHKzPe+GkpxkOzuh/5wV4+Np0qWJG/vyDb0IAlOrMXBxkK/zWfVdlF593pijI2kXpOaiv1B1s3SorpSu+7tMChFhAv+z12SJHbwfXR6Pd0Ctk68V9piW5h+4pOicLEdExzZ2PdCO8ZhbDu5S0JSBn6Uh3VhNrhtgnVI+HhIuA6p5yov/SAnJdhO4pY2LhPXnnvg2qGDHRfChMQhRpt/AUdNNWe9DwAA",
-                "AH4_H4sIAAAAAAAACs1X227jNhD9FYPP0laiqOub182mAZw0iLJogWBRUNLIJiKLDklt4gb+94K62JItx9s0aOsnecg5c+Z4RjN+RdNK8RmVSs7yBYpe0UVJkwKmRYEiJSowkD6csxL2h1l3dJWhCAehgW4F44KpDYpsA13Ji5e0qDLI9mZ9f9tgXXOeLjVY/YD1U43jBQa6XN8vBcglLzIU2ZY1QH4busYI/YGHdZbMbFmtOgbEtsgZCp0XLwpIVc/R7l/D58NykTFanJDUxp43EJW0bl+YXF5sQPYCuweMXXfA2OtEp48QL1muPlNW89YG2RliRdNHiSK3ldELjnH7qGGLeksVgzKFHh/v0M8bKog7V8H+hBlVTSl0UQ+98YH+Tut9v6QFo4/yC/3OhQYYGLp0HGNov4OUfweBIluLNFbLXqBLoBew0+8zW1zSVZ3otFwUIGQXRP/YGYoc3yJH7AdQwXZroIsXJWjbaVr5ex4/0/VVqSqmGC8vKSs7PUzbQPNKwDVISReAIoQMdFOTQDe8BGQ0CJs1oEgLM4I351K9G+9WgIRxhshEJ86biPX5nk+8hlQJWswqIaBUH5TlAeqH5TrK9ijj0ej1raZAYsXXul9ZuYgVrOs34557W0RT8TGU+3A1h68le6pA46KMAgnCxDM9m1CTWBibgY8TEycUey4Edp5ZaGugOZPq11zHkCh6aMpTJ7Brbt8LyWmOsYKioGIS02LFy8kdBw16w8WKFr9w/qhhuvfFb0Dr79ouQe06MaeFhK4z20OdXtejranRgNi+fg91mLESvOxNsBPu92wF4qD1r+nL7ghFtv/Jtfof/yiw5fQCz2EBZUbF5gMyqoF/5lVSnNNo4Ii9cOe31+FkuqzspYvxJ+tQAuxr28kQP5LxiPO9YOujvNoLvoud3ZVhCicujZE4uMdWwCt1TV/Gf1TdodNcgZjRarFUc7bSo9FuDg5bt96CKtHMXv3QGzIjk8Tx3fB4mXhjL9AbTPcO7drlDp4qJiCLFVWVHs96Rfp3eugj6ni0Qf55J5wr+R8u2f+yNv9W7X2VMKuk4qumEJry6C3nJ8ryvXXYmx2enSQpDRLTshPXJEkAZphkYGI/z70AuxhyirbfuuHRrvYPO0MzPx5e0XCQuP5bg+SRrdesXDzTzWDm2W/JdpVBqVhKCy2IDtRcmK54VQ6uoYi44eGi5gyX5kBHqkROU4gLXaGjWzpxQ/fMuupuDfS/+buzXz7evXJoZ22ZaVWbcn2m62YRkZ02t729BEWIlrz84yEMQ5N8m1z8PjEnd1TAZPpUUcXSyR1IXokU5IT85KI+YC/IWE/si9TGLiEEPDPL9IJDaWiGBHumHYY08Yjl0dSpi7TBbROsKTlvU3JqSr1QBLtgO+CbIRDfJEEYmIFrBWaQuDlNLS+wvQBt/wJZbl89VQ8AAA==",
-                "AH4_H4sIAAAAAAAACt1XW2/rNgz+K4Ge7S2WbfnylpP1dAXSrqg7bEBxMDA2kwh1rFSSz2lX5L8P8iW1Hfeytg/D3hyK/PiRIkXmkcxKLeagtJqv1iR+JCcFLHOc5TmJtSzRIuZwwQt8Oszao7OMxDSMLHIpuZBcP5DYsciZOrlP8zLD7Els9Pc11rkQ6caAVR/UfFU4LLTI6e56I1FtRJ6R2JlOe8gvQ1cYUdCzmL5KZr4pty0Dz5l6r1BorUSeY6o7hk5Xjb7uVsiMQ/5MSh3KWC+pXmP2lavNyQOqjmN/wNj3e4xZm3S4xWTDV/oL8Iq3EahWkGhIbxWJ/SaNLDzG7aJGDeolaI5Fih0+bGjH+hmkrankf+McdF0KrdehNR3k322srzeQc7hVX+G7kAagJ2jDca2+/ApT8R0liR2TpLFaZqEpgY7DNn9f+PoUtlWgs2Kdo1StE3PZGYndYOodse9Bhfu9RU7utYSm00zmr0XyA3ZnhS655qI4BV60+bAdiyxKieeoFKyRxIRY5KIiQS5EgcSqER52SGKTmBG8hVD63XiXEhWOMyQ2eea89lidP/FJdphqCfm8lBIL/UlRDlA/LdZRtkcRj3qvtOoCSbTYmX7lxTrRuKtexifuTRHN5OdQ7sJVHH4v+F2JBpek1HdDdFPb8ymzPRalNiyzwA7DIFqyzPOXNCN7iyy40r+tjA9F4pu6PE0Ah+YOWOQ9zzHRmOcgJwnkW1FMrgQa0Asht5D/KsStgWnfiz8Qqt91C5pThdrE0TajEV3zLcpBk57z4nBkXoefphY5h/uuLDSyBrJOlucE5sFqnSdaiqJqwEbr4GMFuULro6yiY1IOGyE1dTukFrjGIgP58F5eQ+BfRLnMD4l+BrFnSFl0sOvn6A03QUduIjgKuuviLRGPGF9LvjuKq1EIfOoeVI6ueUxpjERfz7TxbKVRzqFcb/SCb838dOqDYX9Xq1Ip6wFtPjqTaGTcuIEfDefsizuLWXPah7btqSu8K7nELNGgSzPDzR41bLQPVtQn9s+bGuDjlf5aSb+5JP8XtdcWm/cvi60zRZYsTCH1fNulfmR7NPBtyDzXXlFvFaSMrhzqkP23dow0S/7NQVBPkptH0h8pfuA/P1JOc1BqMhcS8t70c17KzVmGheYp5CYhxlGtMNuKsuipkdjzo+HK5vbX59B4KuUKUkxyU4YN7+O+HW6q/t4i/5l/Ok97x7u3DWNsJHOTxroIf8Cu3kFU256XnZWExAQKUfx1E0WR7X6bnPw5sSdXIHEyuytB83RyhUqUMkU1cX/2SRew42Sk0jtViRkL0nAZ2l4YurbHwtQGGqJNnaU7XU5DOg2wqsoatwmwokRfpkQrSh1XkQ8rDJhvpyyjtud5zA59oDYLM5dOIVxmAGT/D47Bq/xQDwAA",
-                "AH4_H4sIAAAAAAAACs1X227jNhD9FYPPUivqRklvXjebBnDSIMpiCwSLgpJGNhFZdEhqN9nA/15QF1uSlUuTFO2bTM6cOXM0oxk/onml+IJKJRf5CkWP6KSkSQHzokCREhUYSF8uWQmHy6y7OstQZAehgS4F44KpBxRhA53Jk/u0qDLIDsfaftdgnXOerjVY/WDrpxrHDwx0ur1eC5BrXmQowpY1QH4eusYIycDDepHMYl1tOgYuttwXKHRevCggVT1H3DezXw7LRcZo8YSk2Pb9gahu6/aZyfXJA8heYG/E2PMGjP1OdHoL8Zrl6hNlNW99ILuDWNH0VqLIa2X0g2PcPmrYol5SxaBMocfHH/v5QwXtzlWwn7CgqimFLurY2x7p77Te12taMHorP9PvXGiAwUGXjmMMz68g5d9BoAhrkaZq2Q90CfQCdvp9YqtTuqkTnZerAoTsguiXnaHIIZZ7xH4AFex2Bjq5V4K2naaVv+bxD7o9K1XFFOPlKWVlp4eJDbSsBJyDlHQFKELIQBc1CXTBS0BGg/CwBRRpYSbwllyqN+NdCpAwzRCZ6In7JmJ9f+ATbyFVghaLSggo1QdlOUL9sFwn2R5lPBm9tmoKJFZ8q/uVlatYwbb+Mh64t0U0Fx9DuQ9Xc/hSsrsKNC5Kk5wEmNgmkCQ33cQiJvVsbCau71k0B58ARjsDLZlUf+Q6hkTRTVOeOoF9cxM/dJ/mGCsoCipmMS02vJxdcdCgF1xsaPE757capvtefAVa/25aUN9KUDqPrhn10TXbgBg16Tkr91coCn6xDHRO73tH2NdnLWKjlYuJ/l51sWMleFn3X2u1D5HTQoLxXlLhK0lZTo/UElZQZlQ8vJXXGPg3XiXFXucnEAeOth/u/YYavZyzbR8nbZOjpPshXpPxhPO1YNujvFoD4tnO3uToNU8ZTZEY2bEN8Eqd0/vuNeq+nucKxIJWq7Vaso0eqLi5GDd8vTtVopnY+qE3mibmj0O8cDx4n11i9N7TfXm7JruCu4oJyGJFVaWHul6sxp33zhr7wI56VUu8v/ZfKvJXF+l/WY3/qPa+SFhUUvFNUwhNefRW+n+3LHsDyCFZAoHvmFYCoekS4plhCI5peTi3iJU5QWCj3bduArX/D272B80QunlEw2nkEefpafR1zRTMYkVFUgmpBsMTP6fkWQalYikttEY6WGMw3/CqHJihyPXC8cbnDLfvQEeqRE5TiAtdtJPrvnus7njv9XYG+t/8bzpsMW/eXbSzPlloVZsK/kG3zUYjO20uewsOihAtefnXTRiGpv1tdvLnzJxdUQGz+V1FFUtnVyB5JVKQM/tXD/UBe0Gm2uRQqK4FlDhWZtpgp6aburmZeEDMzEpTTHCCSeDUhdrgtgnWlPDzlHBNqRfK93Iv8ezM9K2Ami4NAzMheWg6xM0dij3qeSHa/Q0NZWdrng8AAA==",
+                "AHFOLDER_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",
             },
             AmountRequired = 5,
             UniqueFish = true,
@@ -1770,12 +2251,13 @@ public static partial class GatheringUtil
             },
         },
         // Export for Mission [1000] - EX: Elemental-esque River Specimens
+        // 整包資料夾（AHFOLDER_）：原本 2 筆 AH4_ 的名稱自帶 anon_，匯入後變成 anon_anon_ 而互相找不到、卡在第一階；換成上游 Fishing_Phaenna.cs 的版本。
+        // 換階目標名稱必須逐字等於資料夾內的 preset 名（含「EX: 」）；上游第 1 段指向第 2、3 段時漏了「EX: 」，此處已補。
         [1000] = new FishingTools()
         {
             FishingPreset = new List<string>()
             {
-                "AH4_H4sIAAAAAAAACu1XS2/jOAz+K4XO9sLv2L6l2bYTIH2gzmAOxWAh23QiRJZSSe5ji/z3gfxI7DRJd4oCu4e9GST18SNFUvQbGleKT7BUclIsUPyGLhhOKYwpRbESFRhIK2eEwU6Zd6ppjmInjAx0JwgXRL2i2DbQVF68ZLTKId+Jtf2mwbrmPFtqsPrD0V81ThAa6Go9XwqQS05zFNuWNUA+DV1jRKPBCetDMpNlVXYMPNvyPqDQneKUQqZ6B+2+mfOxWy5ygumRlNpOEAyS6rXHLolcXryC7Dn29xj7/oBx0CUdryBZkkKdY1Lz1gLZCRKFs5VEsd+mMQjf4/ZRoxb1DisCLDtWGp5tBfswwTChTockyN8wwaqpjI7E/mln7zrc9vR8iSnBK3mJn7jQAANBF51rDOX3kPEnECi2dc4OlXYQ6oroOezSeU4WV7is4x6zBQUhOyf67nMUuyPLe8d+ABVuNga6eFECDxpvS0Dfy5wnz3g9ZaoiinB2hQnr0mPaBppVAq5BSrwAFCNkoJuaE7rhDFCL8LoGFOs8HcCbcak+jXcnQMJhhshER/SNx1q/45OsIVMC00klBDD1RVHuoX5ZrAfZvov4oPfaqqmXRPG17mbCFomCdT03d9zbmhqLr6Hch3vP9JmUKSbqklAqT+jvKyZvqw7hOyOPFWhmyIfCGvkQmHnqRqYX2IWZukVq+s4oC/Og8N00RBsDzYhUt4VmKVH88Fbz1SnYDrNREDnHozynFZwlCou8kkrj3XBRYvqN85VG6EbRD8CrXTdprQSl4+j6SovmpASx12/XhG1VutP/sAx0jV96MsfSshayybRnO6NQZ7v1nijB2eIr/Ief8j+DBbAci9cPKfQgLF0vf/IqpdvsDSycINoa7AI8ajLgcMBqLsj6mKeR77hbk2O+BkYnvHV2pAReqWv8gmLH1inUzTcuFIgJrhZLNSOlfhPtRrHflfX6U4nm0dUfveekmfR+9H5tOLEB6F2lm4dd9d7DY0UE5InCqtIPsV6Gfquke/c5in6/IvfL4f+COl5Q/3r5dCN5wium+ucMdMvo63cJP5bAbni9YI+fMKH63rrL6o1uKw9dKwsiE3I/Mz1wLDO0LWzaTg5BgS0bRy7a/Oxmd7u5P2wFzfh+eEN7c9yOTszxKk0pYYuzabkGmSkuBm+XfSrB0xyYIhmmOqvaX2MwLnUi+mYo9vxof/9yh6uxnptJJQqcQUJ1Lbf0/cj/YO30Nwb6z/zFJGssoKjoN8zyjoXePv1DPAaV0ybMNerrm+ZzPllCttreYO+HxhqsVp9eSvTh88590zLPeN1sG7Krz/7ygWKEGWd/PdiWZZn2z7MLCiUwhakJ8rGCs3vyBOJMb1ukBCZRH7Hn5UBj9trAC6PC9T3bLFJcmF6YhSYeZYXpOsUoLPwwTAOo26DBbSPsEXP+CbGewyyyIEiLzMxssE0PR7mJwyI1vcAbZZZj+U6Ro80v8Ihm45wPAAA=",
-                "AH4_H4sIAAAAAAAACu1XS2/jOAz+K4XO9sLv2L6l2bYToI9Bk8EcisFCtuhEiCKlktzHFvnvC9lRYqdJOjtbYPewN4OkPn6kSIp+Q8NaixFWWo2qGcrf0AXHBYMhYyjXsgYHGeU15bBTEqsaE5QHaeagr5IKSfUryn0HjdXFS8lqAmQnNvbrFutGiHJuwJqPwHw1OEnqoKvVdC5BzQUjKPc9r4d8GrrByAa9E96HZEbzemkZRL4XfUDBnhKMQak7B/2uWfCxWyEJxexISv0gSXpJjTbHLqmaX7yC6jiO9xjHcY9xYpOOFzCZ00qfY9rwNgJlBRONy4VCebxJY5K+x+2iZhvUr1hT4OWx0oh8L9mHSfoJDSySpH/CCOu2MiyJ/dPB3nWEm9PTOWYUL9QlfhLSAPQENrrQ6cvvoRRPIFHum5wdKu0kNRXRcWjTeU5nV3jZxD3kMwZSWSfm7gnKw4EXvWPfg0rXawddvGiJe423JWDuZSomz3g15rqmmgp+hSm36XF9B13XEm5AKTwDlCPkoNuGE7oVHNAG4XUFKDd5OoB3LZT+ZbyvEhQcZohcdETfemz0Oz6TFZRaYjaqpQSuPynKPdRPi/Ug23cRH/TeWLX1MtFiZbqZ8tlEw6qZmzvum5oays+h3IV7z/SZLgtM9SVlTJ3Q39dc3dUW4RunjzUYZijOskEEBbgxZIkbZVnlpkHkuQVOSJREXkS8GK0ddE2VvqsMS4Xyh7eGr0nBdpgNkiw4HuU5q+FsorEktdIG71bIJWZfhFgYBDuKvgNe7LrJaBVoE4ftKyOa0iXIvX67oXyrQrk/+M1z0A1+6cgC38g2kG2mI39gZqF1PtFS8NlnuE8OuPcOuPfCjvtrmAEnWL5+yGAf4XdRF2ybu55FkGRbg118R016HA5YTSVdHfM0iINwa3LMV8/ohDdrR5cgan2DX+wFmtYbVhrkCNezub6mS/Mi+q1ivyeb5aeW7ZNrPjqPSTvn4+z90nDi/Tebip2Gtnbv4bGmEshEY12bZ9isQn+roP9hQf5fUD9fUP96+diBPBI1191zDrrj7PWbgu9z4LeiWa+HT5gyc2/2sjqDmxS4wFkSul5FMjdKA3CzQZi4CYmyMoGqCnGK1j/s5N7s7Q9bQTu8H97Q3hT3sxNTvC4KRvnsbLxcgSq1kL2Xyz+V4DEBrmmJmcmq8dcaDJcmETuzQ4tonO0vY2F/T06N41pWuIQJM6W9iSbO4g920HjtoP/ML81khSVUNfuCObEszCoaH+LRK6RN/kKnuc0xmYrRHMrF9kI7fzdeb8/65Q3FHD637tsOesardvVQ9va6mwjKEeaC//Hge57nBj/OLhgsgWvMXFCPNZzd0yeQZ2b1okvgCnURO14O9GmnKxKIo7hKY7coSOVGYVW5RQqRW2RBUGVJSaIwa7qixd1E2CHm/wyxjsMSE+KVELseeKUbDYrKTWPwXOIHSRhUnlGj9V9zYsptqQ8AAA==",
+                "AHFOLDER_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",
             },
             AmountRequired = 0,
             UniqueFish = false,
@@ -1802,6 +2284,49 @@ public static partial class GatheringUtil
             {
             },
         },
+        // Export for Mission [1003] - EX+: Fusingway Flow Distribution Survey（【高難+】調查熔火湧流的分布）
+        // 整包資料夾（AHFOLDER_），同 494：3 個 preset 的狀態機，進入點是第 1 筆。來源＝上游 Fishing_Phaenna.cs 原樣。
+        [1003] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AHFOLDER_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"
+            },
+            //    任務要「任意水產品」×N：N 由補值函式從資料表 Unknown17 填，不手寫。
+            //    魚種＝本任務釣場（FishingSpot 10149）的全部 6 種；只計 preset 的目標魚會少算、拖到逾時。
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
+                ["火口偽魚"] = new List<uint>()
+                {
+                    47655,
+                },
+                ["石榴玻璃海馬"] = new List<uint>()
+                {
+                    47654,
+                },
+                ["玻璃熔爐的剪鉗"] = new List<uint>()
+                {
+                    47650,
+                },
+                ["玻璃熔爐的風箱"] = new List<uint>()
+                {
+                    47651,
+                },
+                ["玻璃熔爐的齒梳"] = new List<uint>()
+                {
+                    47652,
+                },
+                ["玻璃熔爐的勺子"] = new List<uint>()
+                {
+                    47653,
+                },
+            },
+        },
         // Export for Mission [1005] - EX+: Elemental-esque Chasm Specimens
         [1005] = new FishingTools()
         {
@@ -1820,6 +2345,24 @@ public static partial class GatheringUtil
                 {
                     47661,
                 },
+            },
+        },
+        // Export for Mission [1006] - EX+: Elemental-esque Vent Specimens（【高難+】調查火山口地帶的熔融玻璃類精靈）
+        // 整包資料夾（AHFOLDER_），同 494：2 個 preset 的狀態機，進入點是第 1 筆。來源＝上游 Fishing_Phaenna.cs 原樣。
+        // 評價型（大尺寸），交件看銅牌分數，所以 RequiredFish 刻意留空（同 482／492）。
+        [1006] = new FishingTools()
+        {
+            FishingPreset = new List<string>()
+            {
+                "AHFOLDER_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"
+            },
+            AmountRequired = 0,
+            UniqueFish = false,
+            Baits = new Dictionary<string, List<uint>>()
+            {
+            },
+            RequiredFish = new Dictionary<string, List<uint>>()
+            {
             },
         },
 

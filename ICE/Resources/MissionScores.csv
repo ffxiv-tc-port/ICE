@@ -201,6 +201,7 @@ MissionID,Class,MissionName,Score
 200,LTW,Test Material Gloves,17
 201,LTW,High-grade Rest Lounges,17
 202,LTW,High-durability Leather String,54
+203,LTW,Premium-grade Paper,51
 204,LTW,Research Plant Rug,52
 205,LTW,Thermal Leather,41
 206,LTW,Lunar Flora Test Processing,84
@@ -327,6 +328,7 @@ MissionID,Class,MissionName,Score
 327,CUL,Emergency Foodstuff Development,8
 328,CUL,Essential Whole Meals,6
 329,CUL,Experimental Foodstuffs,16
+330,CUL,Water-resistant Lubricant,13
 331,CUL,Experimental Potables,9
 332,CUL,Launch Party Foodstuffs,16
 333,CUL,Home-cooked Seafood Meal,18
@@ -376,6 +378,7 @@ MissionID,Class,MissionName,Score
 377,MIN,Lunar Yellow Copper Ore,11
 378,MIN,Technique Appraisal,11
 379,MIN,Energization Materials,11
+380,MIN,Fine-grade Processing Materials,14
 381,MIN,Stellar Repair Materials,27
 382,MIN,Alloy Processing Materials,27
 383,MIN,Crater Extraction,20
@@ -420,6 +423,7 @@ MissionID,Class,MissionName,Score
 422,BTN,Blue Fiber Collection Appraisal,11
 423,BTN,Technique Appraisal,11
 424,BTN,Energization Materials,11
+425,BTN,Fine-grade Processing Materials,14
 426,BTN,Stellar Repair Materials,27
 427,BTN,Tanning Agents,27
 428,BTN,Experimental Cultivars,20
@@ -427,8 +431,10 @@ MissionID,Class,MissionName,Score
 430,BTN,Fungi Collection,27
 431,BTN,Fiber Collection Appraisal,27
 432,BTN,EX: Precise Survey,54
+433,BTN,EX: Alchemical Refinement Materials,79
 434,BTN,EX: Southwestern Survey,86
 435,BTN,EX: Precise Lunar Nadir Survey,113
+436,BTN,EX+: Rare Material Extraction,101
 437,BTN,EX+: Supplemental Processing Materials,164
 438,BTN,Hub Vicinity Gathering I,27
 439,BTN,EX: Hub Vicinity Gathering II,93
@@ -436,13 +442,17 @@ MissionID,Class,MissionName,Score
 441,BTN,EX: High-grade Energization Materials II,93
 442,BTN,EX+: High-grade Energization Materials III,189
 443,BTN,EX: Fine-grade Water Filter Materials I,54
+444,BTN,EX+: Fine-grade Water Filter Materials II,167
 445,BTN,Fine-grade Air Filter Materials I,100
+446,BTN,EX+: Fine-grade Air Filter Materials III,193
+447,BTN,EX: Fine-grade Air Filter Materials II,154
 448,BTN,EX+: Folkloric Materials I,119
 449,BTN,EX+: Folkloric Materials II,237
 450,BTN,EX+: Folkloric Materials III,270
 451,FSH,Lunch Emergency,2
 452,FSH,Large Aquatic Specimens,2
 453,FSH,Western Water Inspection,6
+454,FSH,Aquatic Foodstuffs,4
 455,FSH,Weeping Pool Ecological Survey,4
 456,FSH,Assorted Alchemical Materials,4
 457,FSH,Big Fish,5
@@ -558,7 +568,7 @@ MissionID,Class,MissionName,Score
 567,CRP,Advanced Resource Experimentation II,41
 568,CRP,Improved Tent Components,35
 569,CRP,Efficient Recycled Resource Utilization II,35
-570,CRP,Phaenna Resource Utilization Research,78
+570,CRP,Phaenna Resource Utilization Research,50
 571,CRP,EX: Outdoor Work Equipment,78
 572,CRP,EX: Premium Tools,110
 573,CRP,EX: Versatile Packaging Materials,93
@@ -600,7 +610,7 @@ MissionID,Class,MissionName,Score
 609,BSM,Planetary Ore Refinement,41
 610,BSM,Precision Component Processing,35
 611,BSM,Crafter's Tools,35
-612,BSM,Experimental Alloy Samples,78
+612,BSM,Experimental Alloy Samples,50
 613,BSM,EX: Artisanal Craftwork,78
 614,BSM,EX: Cosmoliner Parts,110
 615,BSM,EX: Glass Furnace Assembly II,93
@@ -642,7 +652,7 @@ MissionID,Class,MissionName,Score
 651,ARM,Planetary Ore Refinement,41
 652,ARM,Precision Component Processing,35
 653,ARM,Crafter's Tools,35
-654,ARM,Experimental Alloy Samples,78
+654,ARM,Experimental Alloy Samples,50
 655,ARM,EX: Artisanal Craftwork,78
 656,ARM,EX: Cosmoliner Parts,110
 657,ARM,EX: Emergency Stove Assembly,93
@@ -684,7 +694,7 @@ MissionID,Class,MissionName,Score
 693,GSM,Planetary Ore Refinement,41
 694,GSM,Precision Component Processing,35
 695,GSM,Crafter's Tools,35
-696,GSM,Experimental Alloy Samples,78
+696,GSM,Experimental Alloy Samples,50
 697,GSM,EX: Artisanal Craftwork,78
 698,GSM,EX: Cosmoliner Parts,110
 699,GSM,EX: Emergency Oven Assembly,93
@@ -726,7 +736,7 @@ MissionID,Class,MissionName,Score
 735,LTW,Advanced Resource Experimentation II,41
 736,LTW,Improved Tent Components,35
 737,LTW,Efficient Recycled Resource Utilization II,35
-738,LTW,Phaenna Resource Utilization Research,78
+738,LTW,Phaenna Resource Utilization Research,50
 739,LTW,EX: Outdoor Work Equipment,78
 740,LTW,EX: Reinforced Survey Equipment,110
 741,LTW,EX: Versatile Packaging Materials,93
@@ -768,7 +778,7 @@ MissionID,Class,MissionName,Score
 777,WVR,Advanced Resource Experimentation II,41
 778,WVR,Improved Tent Components,35
 779,WVR,Efficient Recycled Resource Utilization II,35
-780,WVR,Phaenna Resource Utilization Research,78
+780,WVR,Phaenna Resource Utilization Research,50
 781,WVR,EX: Outdoor Work Equipment,78
 782,WVR,EX: Heat-resistant Survey Equipment,110
 783,WVR,EX: Versatile Packaging Materials,93
@@ -810,7 +820,7 @@ MissionID,Class,MissionName,Score
 819,ALC,Heat-resistant Materials Resupply,41
 820,ALC,Functional Rations,35
 821,ALC,Refined Yeast II,35
-822,ALC,Endangered Aquaculture II,78
+822,ALC,Endangered Aquaculture II,50
 823,ALC,EX: Automated Fermentation,78
 824,ALC,EX: Phaenna Confectionery,110
 825,ALC,EX: Inorganic Extract Research III,93
@@ -852,7 +862,7 @@ MissionID,Class,MissionName,Score
 861,CUL,Precision Instrument Lubricant,41
 862,CUL,Weatherproof Stable Rations,35
 863,CUL,Refined Yeast II,35
-864,CUL,Endangered Aquaculture II,78
+864,CUL,Endangered Aquaculture II,50
 865,CUL,EX: Automated Fermentation,78
 866,CUL,EX: Launch Party Sweets,110
 867,CUL,EX: Coffee Break Support,93
@@ -890,7 +900,7 @@ MissionID,Class,MissionName,Score
 899,MIN,Copper Vitrilith Selection,15
 900,MIN,Alloy Procurement,18
 901,MIN,EX: Transmitter Materials,40
-902,MIN,Soda-lime Float Survey,6
+902,MIN,Soda-lime Float Survey,5
 903,MIN,Rare Minerals,6
 904,MIN,Pegmatite Ore Collection,4
 905,MIN,Lens Development Materials,4
@@ -948,6 +958,7 @@ MissionID,Class,MissionName,Score
 957,BTN,EX: Phaenna Glass,51
 958,BTN,EX: Mutated Fungi Survey,58
 959,BTN,EX: Capsule Chasm Survey,183
+960,BTN,EX: Hyper-aetheroconductivity Research,126
 961,BTN,EX+: Geothermal Survey,229
 962,BTN,EX+: Fine-grade Heat-resistant Materials,168
 963,BTN,EX+: Optical Noise Reduction Research,167
@@ -980,6 +991,7 @@ MissionID,Class,MissionName,Score
 990,FSH,Aquatic Glass Resource Distribution Survey,23
 991,FSH,EX: Red Cosmomaggot Field Test,57
 992,FSH,EX: Large River Resources,40
+993,FSH,EX: Capsule Pools Distribution Survey,91
 994,FSH,EX+: Large Saltpeter Shore Resources,168
 995,FSH,EX+: Stardust Bait Test,236
 996,FSH,Precision Lens Development Support,22
@@ -988,6 +1000,7 @@ MissionID,Class,MissionName,Score
 999,FSH,EX: Rare Aquatic Resources,105
 1000,FSH,EX: Elemental-esque River Specimens,67
 1001,FSH,Lower Soda-lime Float Distribution Survey,159
+1002,FSH,EX: Bubble Bursters Distribution Survey,106
 1003,FSH,EX+: Fusingway Flow Distribution Survey,380
 1004,FSH,EX+: Elemental-esque Saltpeter Shore Specimens,358
 1005,FSH,EX+: Elemental-esque Chasm Specimens,364
@@ -995,28 +1008,35 @@ MissionID,Class,MissionName,Score
 1007,CRP,Wiring Repair Tools,215
 1008,CRP,Mutated Flora Samples,215
 1009,CRP,Glass Dust Cleaning Tools,215
+1010,BSM,Experimental Lightning Rod Materials,215
 1011,BSM,Vitreobotany Tools,215
 1012,BSM,Nozzle Parts,215
 1013,ARM,Upgrade Parts,215
 1014,ARM,Dust Tanks,215
 1015,ARM,Rover Plating,215
 1016,GSM,Precision Components,215
+1017,GSM,Electroconductive Wire,0
 1018,GSM,Spare Transport Parts,215
 1019,LTW,Wiring Repair Gloves,215
 1020,LTW,Reinforced Lumbering Boots,215
 1021,LTW,Dust-filtering Masks,215
 1022,WVR,Repair Cloth,215
+1023,WVR,Hanging Tool Pouches,215
 1024,WVR,Dust Filters,215
 1025,ALC,Wiring Repair Rubber,215
+1026,ALC,Experimental Storage Batteries,215
 1027,ALC,Surface Protectant,215
 1028,CUL,Hot Soup,215
+1029,CUL,Reconfiguration Lubricant,215
 1030,CUL,Water Quality Inspection Samples,215
+1031,MIN,Lightning Rod Materials,139
 1032,MIN,Rare Glass Resources,139
 1033,MIN,Metallic Materials,139
 1034,BTN,Supply Route Clearing,139
 1035,BTN,Glass Flora Samples,139
 1036,BTN,Mutated Flora,139
 1037,FSH,Soup Broth Ingredients,158
+1038,FSH,Oil-extractable Aquatic Life,212
 1039,FSH,Elemental-esque Specimen Acquisition,150
 ,CRP,Premium High-grade Paper,51
 ,LTW,Premium High-grade Paper,51

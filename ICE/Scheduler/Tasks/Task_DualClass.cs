@@ -36,9 +36,28 @@ namespace ICE.Scheduler.Tasks
                 return false;
             }
 
+            const string handle = "[Task_DualClass | Check Materials]";
+
+            // 🔴 底下有兩條破壞性出口（「沒箱子了 → AbandonMission + Tasks.Clear()」、
+            //    「材料不夠 → Tasks.Clear() + 切去採集」），兩條都只看 GetItemCount 的結果。
+            //    傳送／換區途中那個 API 一律回 0，於是「身上有材料」跟「現在讀不到」
+            //    會得到一模一樣的結論。
+            if (!PlayerHelper.InventoryReadable())
+            {
+                if (EzThrottler.Throttle("ICE: dualclass inventory unreadable log", 5000))
+                    IceLogging.Info("玩家目前處於傳送／讀取中，暫停雙職業材料檢查" +
+                                    "（此時道具數量讀出來會全是 0，會被誤判成沒材料）。", handle);
+                return false;
+            }
+
+            // SheetMissionDict 沒有 key 0，而遊戲端取消任務時 CurrentLunarMission 就是 0。
+            if (SchedulerMain.CurrentMissionUnavailable(handle, out var mission))
+                return true;
+
             var id = CosmicHelper.CurrentLunarMission;
-            var mission = CosmicHelper.SheetMissionDict[id];
+
             var missionConfig = C.MissionConfig[id];
+
             var crafterJobId = mission.Jobs.Where(x => CosmicHelper.CrafterJobList.Contains(x)).FirstOrDefault();
             var gatheringJobId = mission.Jobs.Where(x => CosmicHelper.GatheringJobList.Contains(x)).FirstOrDefault();
 
@@ -47,24 +66,8 @@ namespace ICE.Scheduler.Tasks
             var recipeId = mission.Crafts_Main.Keys.FirstOrDefault();
             var itemId = mainCraft.ItemId;
 
-            var gatherProfileId = C.MissionConfig[id].GProfileId;
-            var dualCraftAmount = 3;
-
-            if (missionConfig.TurninGold || missionConfig.AutoTurnin)
-            {
-                // Currently, gold needs x3 of the items
-                dualCraftAmount = 3;
-            }
-            else if (missionConfig.TurninSilver)
-            {
-                // Currently, silver needs x2 of the items
-                dualCraftAmount = 2;
-            }
-            if (PlayerHelper.GetItemCount(mainCraft.ItemId, out var craftAmount) && craftAmount >= dualCraftAmount)
-            {
-                // Anything extra after we initial crafts, really just want to only craft x1
-                dualCraftAmount = 1;
-            }
+            var gatherProfileId = missionConfig.GProfileId;
+            var dualCraftAmount = DualCraftAmount(mainCraft, missionConfig);
 
             foreach (var requiredItem in mainCraft.RequiredItems)
             {
@@ -83,10 +86,7 @@ namespace ICE.Scheduler.Tasks
                 }
                 else
                 {
-                    if (PlayerHelper.GetItemCount(itemId, out var mainItemCount) && mainItemCount < dualCraftAmount)
-                    {
-                        amountNeeded = amountNeeded * dualCraftAmount;
-                    }
+                    amountNeeded = MaterialNeeded(mainCraft, amountNeeded, dualCraftAmount);
 
                     if (PlayerHelper.GetItemCount(materialItemId, out var gatherAmount) && gatherAmount < amountNeeded)
                     {
@@ -110,7 +110,9 @@ namespace ICE.Scheduler.Tasks
             {
                 if (GenericHelpers.TryGetAddonByName("Gathering", out AtkUnitBase* gather) && GenericHelpers.IsAddonReady(gather))
                 {
-                    if (EzThrottler.Throttle("Closing Gathering Window"))
+                    // -1 是關窗：關閉中的那幾幀 IsAddonReady 仍過、本步每幀重跑，500ms 節流不是防護。擋下＝這一幀不送。
+                    if (EzThrottler.Throttle("Closing Gathering Window")
+                        && AddonPressGuard.TryBeginPress("雙職業：關閉採集視窗", "Gathering", gather, AddonPressGuard.BuildPressKey(true, -1)))
                         ECommons.Automation.Callback.Fire(gather, true, -1);
                 }
                 else if (Player.JobId == 18)
@@ -127,10 +129,27 @@ namespace ICE.Scheduler.Tasks
                 return false;
             }
 
+            // 前一次要求製作完全沒有進展時的退避期（同 Task_Craft.CheckMaterials）。
+            if (!CraftProgressGuard.MayAttemptNow(out var waitSeconds))
+            {
+                if (EzThrottler.Throttle("ICE: dualclass craft backoff log", 5000))
+                    IceLogging.Info(
+                        $"上一次要求 Artisan 製作沒有任何進展（連續第 {CraftProgressGuard.ConsecutiveFailures} 次），"
+                        + $"退避中，還要等 {waitSeconds:0.0} 秒。", "[Task_DualClass: Check Craft State]");
+                return false;
+            }
+
+            // 坐騎上開工遊戲會拒絕；等滿上限仍下不來就不送，Arm 過的這一輪照「沒有進展」走斷路器。
+            var dismounted = Utils.DismountBeforeCraft("[Task_DualClass: Dismount]");
+            if (dismounted == false)
+                return false;
+
             if (PlayerHelper.GetItemCount(itemId, out var count) && count < dualCraftAmount)
             {
                 // We have enough to craft. Telling it to craft the item... x amount of times
-                P.Artisan.CraftItem(recipeId, dualCraftAmount);
+                CraftProgressGuard.Arm(recipeId, itemId, mainCraft.RequiredItems);
+                if (dismounted == true)
+                    CosmicCraftHandback.SendCraft(recipeId, dualCraftAmount);
                 P.TaskManager.Tasks.Clear();
                 InsertArtisanWait();
                 IceLogging.Info($"Told artisan to craft {dualCraftAmount} of the following recipe: {recipeId}");
@@ -139,12 +158,71 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // We have enough for atleast 1 more craft, telling artisan to craft. Uno mas.
-                P.Artisan.CraftItem(recipeId, 1);
+                CraftProgressGuard.Arm(recipeId, itemId, mainCraft.RequiredItems);
+                if (dismounted == true)
+                    CosmicCraftHandback.SendCraft(recipeId, 1);
                 P.TaskManager.Tasks.Clear();
                 InsertArtisanWait();
                 IceLogging.Info($"Told Artisan to craft 1 item of the following recipe: {recipeId}");
                 return true;
             }
+        }
+
+        private const uint CrateItemId = 48233;
+
+        /// <summary>這一輪要做幾個成品：金／自動交件 3、銀 2；手上已經有那麼多就只再做 1。</summary>
+        private static int DualCraftAmount(CosmicHelper.CraftingInfo mainCraft, MissionSettings missionConfig)
+        {
+            var amount = 3;
+            if (missionConfig.TurninGold || missionConfig.AutoTurnin)
+                amount = 3;
+            else if (missionConfig.TurninSilver)
+                amount = 2;
+            if (PlayerHelper.GetItemCount(mainCraft.ItemId, out var craftAmount) && craftAmount >= amount)
+                amount = 1;
+            return amount;
+        }
+
+        private static int MaterialNeeded(CosmicHelper.CraftingInfo mainCraft, int perCraft, int dualCraftAmount)
+            => PlayerHelper.GetItemCount(mainCraft.ItemId, out var mainItemCount) && mainItemCount < dualCraftAmount
+                ? perCraft * dualCraftAmount
+                : perCraft;
+
+        /// <summary>
+        /// 採集點上「還缺、而且這個點採得到」的第一項素材所在的格，<paramref name="remaining"/>＝還缺幾個（份數規則同 <see cref="CheckMaterials"/>）。
+        /// 找不到時退回第一格、<paramref name="remaining"/> 為 null，原因寫進 <paramref name="source"/>。
+        /// </summary>
+        private static Gathering.GatheredItem? PickDualTargetSlot(Gathering.GatheredItem[] slots, CosmicHelper.CosmicInfo mission,
+                                                                  out int? remaining, out string source)
+        {
+            remaining = null;
+            var first = slots.FirstOrDefault(x => x.ItemID != 0);
+            var mainCraft = mission.Crafts_Main.Values.FirstOrDefault();
+            if (mainCraft == null)
+            {
+                source = $"找不到配方，退回第一格 {first?.ItemID ?? 0}";
+                return first;
+            }
+
+            var amount = DualCraftAmount(mainCraft, C.MissionConfig[CosmicHelper.CurrentLunarMission]);
+            bool anyShort = false;
+            foreach (var (materialId, perCraft) in mainCraft.RequiredItems)
+            {
+                if (materialId == CrateItemId || !PlayerHelper.GetItemCount(materialId, out var have))
+                    continue;
+                var need = MaterialNeeded(mainCraft, perCraft, amount);
+                if (have >= need)
+                    continue;
+                anyShort = true;
+                var slot = slots.FirstOrDefault(x => x.ItemID == materialId);
+                if (slot == null)
+                    continue;
+                remaining = need - have;
+                source = $"素材 {materialId}";
+                return slot;
+            }
+            source = (anyShort ? "缺的素材不在這個點" : "素材已足夠") + $"，退回第一格 {first?.ItemID ?? 0}";
+            return first;
         }
 
         private static unsafe bool? CheckGatheringState()
@@ -153,8 +231,9 @@ namespace ICE.Scheduler.Tasks
 
             IceLogging.Debug("Starting 'Check Gather State'");
 
-            var id = CosmicHelper.CurrentLunarMission;
-            var mission = CosmicHelper.SheetMissionDict[id];
+            if (SchedulerMain.CurrentMissionUnavailable(handle, out var mission))
+                return true;
+
             var crafterJobId = mission.Jobs.Where(x => CosmicHelper.CrafterJobList.Contains(x)).FirstOrDefault();
             var gatheringJobId = mission.Jobs.Where(x => CosmicHelper.GatheringJobList.Contains(x)).FirstOrDefault();
 
@@ -162,7 +241,9 @@ namespace ICE.Scheduler.Tasks
             {
                 if (GenericHelpers.TryGetAddonByName("WKSRecipeNotebook", out AtkUnitBase* moonCraft) && GenericHelpers.IsAddonReady(moonCraft))
                 {
-                    if (EzThrottler.Throttle("Exiting out of the gathering state"))
+                    // -1 是關窗：關閉中的那幾幀仍會進來。擋下＝這一幀不送，照舊 return false。
+                    if (EzThrottler.Throttle("Exiting out of the gathering state")
+                        && AddonPressGuard.TryBeginPress("雙職業：關閉宇宙製作筆記", "WKSRecipeNotebook", moonCraft, AddonPressGuard.BuildPressKey(true, -1)))
                         ECommons.Automation.Callback.Fire(moonCraft, true, -1);
                 }
                 return false;
@@ -170,7 +251,9 @@ namespace ICE.Scheduler.Tasks
             else if (GenericHelpers.TryGetAddonMaster<Gathering>("Gathering", out var gatheringAddon))
             {
                 IceLogging.Info($"We're currently in the middle of gathering, so going to just swap over to interacting with the gathering node", handle);
-                P.TaskManager.Enqueue(() => GatheringInteraction(), "Interacting with the gathering node");
+                // 要帶 Utils.TaskConfig（與 Task_Gather.Enqueue() 一致）：
+                // 採一個點（含技能、暈眩、GP 等待）超過 30 秒很常見。
+                P.TaskManager.Enqueue(() => GatheringInteraction(), "Interacting with the gathering node", Utils.TaskConfig);
                 return true;
             }
             else if (Player.JobId != gatheringJobId)
@@ -181,42 +264,46 @@ namespace ICE.Scheduler.Tasks
             }
             else if (Player.JobId == 16 || Player.JobId == 17)
             {
-                bool selfRepairGather = C.SelfRepairGather && PlayerHelper.NeedsRepair(C.RepairPercent);
+                bool selfRepairGather = C.SelfRepairGather && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent);
 
                 if (selfRepairGather)
                 {
                     IceLogging.Info("You have enabled self repair, and you are need in repair. throwing in task to repair self", handle);
                     P.TaskManager.EnqueueMulti
                     (
-                        new(Task_Repair.OpenSelfRepair, "Opening the self repair window"),
-                        new(Task_Repair.SelfRepair, "Executing the self repair"),
-                        new(Task_Repair.CloseRepair, "Closing Self Repair")
+                        new(Task_Repair.OpenSelfRepair, "Opening the self repair window", Utils.TaskConfig),
+                        new(Task_Repair.SelfRepair, "Executing the self repair", Utils.TaskConfig),
+                        new(Task_Repair.CloseRepair, "Closing Self Repair", Utils.TaskConfig)
                     );
                 }
 
                 // Us getting here means that we're fresh into the node gathering. So just going to queue up the rest of the gathering process.
                 IceLogging.Info("You've gotten to this point so. Queueing up checking the gathering location, pathing to node, and navmesh movement", handle);
-                P.TaskManager.Enqueue(() => Task_Gather.CheckCurrentLocation(), "Checking Gathering Location Info");
-                P.TaskManager.Enqueue(() => Task_Gather.PathandCheckNode(), "Pathing to the gathering node");
+                // PathandCheckNode 是 vnav 走去採集點，分鐘級。預設 30 秒 + AbortOnTimeout
+                // 會在半路把整個佇列清掉（含後面的採集步驟），而且不留任何訊息。
+                P.TaskManager.Enqueue(() => Task_Gather.CheckCurrentLocation(), "Checking Gathering Location Info", Utils.TaskConfig);
+                P.TaskManager.Enqueue(() => Task_Gather.PathandCheckNode(), "Pathing to the gathering node", Utils.TaskConfig);
                 return true;
             }
             else if (Player.JobId == 18)
             {
                 IceLogging.Info("We're on a fishing job, so going fishing.", handle);
-                bool selfRepairGather = C.SelfRepairGather && PlayerHelper.NeedsRepair(C.RepairPercent);
+                bool selfRepairGather = C.SelfRepairGather && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent);
 
                 if (selfRepairGather)
                 {
                     IceLogging.Info("You have enabled self repair, and you are need in repair. throwing in task to repair self", "[Task_DualClass | Check Gather State]");
                     P.TaskManager.EnqueueMulti
                     (
-                        new(Task_Repair.OpenSelfRepair, "Opening the self repair window"),
-                        new(Task_Repair.SelfRepair, "Executing the self repair"),
-                        new(Task_Repair.CloseRepair, "Closing Self Repair")
+                        new(Task_Repair.OpenSelfRepair, "Opening the self repair window", Utils.TaskConfig),
+                        new(Task_Repair.SelfRepair, "Executing the self repair", Utils.TaskConfig),
+                        new(Task_Repair.CloseRepair, "Closing Self Repair", Utils.TaskConfig)
                     );
                 }
 
-                P.TaskManager.Enqueue(() => FishingCheck(), "Checking to see what to fish for");
+                // 要帶 Utils.TaskConfig（與 Task_Fishing.Enqueue() 的 FishingCheck 一致）：
+                // 等咬鉤本來就會連續回 false 好幾分鐘。
+                P.TaskManager.Enqueue(() => FishingCheck(), "Checking to see what to fish for", Utils.TaskConfig);
                 return true;
             }
 
@@ -228,8 +315,8 @@ namespace ICE.Scheduler.Tasks
             if (!P.Artisan.IsBusy())
             {
                 IceLogging.Info("Artisan is no longer running, continuing the process");
-                P.TaskManager.Tasks.Clear();
-                return true;
+
+                return CraftProgressGuard.FinishArtisanWait("[Task_DualClass: Waiting For Artisan]", clearQueue: true);
             }
             else
             {
@@ -239,16 +326,7 @@ namespace ICE.Scheduler.Tasks
                     // If the timer exceeds 10 seconds, then that means we're stuck in an animation lock
                     // then need to cancel them all and just force abandon lock failsafe
                 }
-                if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var moonHud))
-                {
-                    if (!AddonHelper.IsAddonActive("WKSMissionInfomation"))
-                    {
-                        if (EzThrottler.Throttle("Opening mission scoring info"))
-                        {
-                            moonHud.Mission();
-                        }
-                    }
-                }
+                CosmicHelper.OpenMissionInfoWhileCrafting();
             }
             return false;
         }
@@ -261,18 +339,15 @@ namespace ICE.Scheduler.Tasks
 
         public static unsafe bool? GatheringInteraction()
         {
-            var missionInfo = CosmicHelper.CurrentMissionInfo;
+            if (SchedulerMain.CurrentMissionUnavailable("[Task_DualClass | Gathering Interaction]", out var missionInfo))
+                return true;
+
             bool collectableItem = missionInfo.Attributes.HasFlag(MissionAttributes.Collectables);
             bool reduceItems = missionInfo.Attributes.HasFlag(MissionAttributes.ReducedItems);
-            var configId = C.MissionConfig[CosmicHelper.CurrentLunarMission].GProfileId;
-            if (C.GatherProfiles.TryGetValue(configId, out var gatherConfig))
-            {
+            var profileId = C.MissionConfig[CosmicHelper.CurrentLunarMission].GProfileId;
+            var gatherConfig = C.GatherProfiles[profileId];
+            Mission_Settings.SyncSkillUseMission(CosmicHelper.CurrentLunarMission);
 
-            }
-            else
-            {
-                gatherConfig = C.GatherProfiles[0];
-            }
             var gathActions = GatheringUtil.GathActionDict;
 
             var collectorBuffs = GatheringUtil.GathCollectableBuffs;
@@ -302,14 +377,18 @@ namespace ICE.Scheduler.Tasks
                         // this is the first window that you see. 
                         if (gather.CurrentIntegrity != 0)
                         {
+                            var slots = gather.GatheredItems;
+                            var targetSlot = PickDualTargetSlot(slots, missionInfo, out var remainingNeeded, out var slotSource);
+                            int boonChance = targetSlot?.BoonChance ?? 0;
+                            GatherSkillDiag.Begin("雙職業", CosmicHelper.CurrentLunarMission, missionInfo.Attributes, profileId, gatherConfig, PlayerHelper.GetGp(),
+                                                  targetSlot?.GatherChance ?? 0, boonChance, gather.CurrentIntegrity != gather.TotalIntegrity, slotSource, remainingNeeded, slots);
                             foreach (var action in Mission_Settings.SkillUseAmount)
                             {
                                 var key = action.Key;
                                 var amount = action.Value;
                                 bool missingDur = gather.CurrentIntegrity != gather.TotalIntegrity;
-                                int boonChance = gather.GatheredItems.FirstOrDefault().BoonChance;
 
-                                bool useBuff = Task_Gather.CanUseGatheringAction(key, configId, missingDur, boonChance);
+                                bool useBuff = Task_Gather.CanUseGatheringAction(key, profileId, missingDur, boonChance, remainingNeeded);
                                 if (EzThrottler.Throttle($"Checking buff: {key}"))
                                 {
                                     IceLogging.Debug($"Action name: {key} | Using? {useBuff}");
@@ -320,7 +399,8 @@ namespace ICE.Scheduler.Tasks
                                     {
                                         IceLogging.Debug($"Using the following action: {key} in full durability section", debugOnly: true);
                                         var actionId = gathActions[key].ClassAction[jobId].ActionId;
-                                        ActionManager.Instance()->UseAction(ActionType.Action, actionId);
+                                        var gpBefore = PlayerHelper.GetGp();
+                                        GatherSkillDiag.Record(key, gpBefore, ActionManager.Instance()->UseAction(ActionType.Action, actionId));
                                         Mission_Settings.SkillUseAmount[key] += 1;
                                     }
                                     return false;
@@ -330,7 +410,10 @@ namespace ICE.Scheduler.Tasks
                             if (EzThrottler.Throttle("Gathering item for score"))
                             {
                                 // if we're here, then we just need to gather for score. So... gathering for score lol
-                                gather.GatheredItems.Where(x => x.ItemID != 0).FirstOrDefault().Gather();
+                                // 採集窗按後不關（直到耐久歸 0），屬多次互動窗：逃生口 15 幀，key 帶道具 ID。
+                                var scoreItem = gather.GatheredItems.Where(x => x.ItemID != 0).FirstOrDefault();
+                                if (AddonPressGuard.TryBeginPress("雙職業：為分數採集", "Gathering", gather, $"Gather|{scoreItem.ItemID}", AddonPressGuard.RoutineRePressEscapeFrames))
+                                    scoreItem.Gather();
                             }
                         }
                         else
@@ -348,6 +431,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // No longer gathering an item. Time to check current state
+                GatherSkillDiag.Flush();
                 return true;
             }
 
@@ -377,18 +461,35 @@ namespace ICE.Scheduler.Tasks
                 _fishingDebug = new FishingDebug();
             }
 
+            // 跟 Task_Fishing.FishingCheck() 同形狀：底下會直接解參考任務資料，
+            // 而遊戲端隨時可能把任務取消掉（CurrentLunarMission 變 0）。
+            if (SchedulerMain.CurrentMissionUnavailable(handle, out var currentMission))
+                return true;
+
             if (CosmicHelper.CurrentBait == 0)
             {
                 if (EzThrottler.Throttle("Equipping bait"))
                 {
+                    var presetBait = PresetBaitPlans.PreferredInitialBait(CosmicHelper.CurrentLunarMission, handle);
+                    if (presetBait != 0)
+                    {
+                        P.AutoHook.TrySwapBait(presetBait);
+                        if (EzThrottler.Throttle("ICE: dualclass bait equip log", 5000))
+                            IceLogging.Info($"目前沒有掛餌，要求裝上 preset 指定的起始餌 {presetBait}。", handle);
+                        return false;
+                    }
+
                     foreach (var bait in GatheringUtil.MoonBaits)
                     {
                         foreach (var baitId in bait.Value)
                         {
                             if (PlayerHelper.GetItemCount(baitId, out var count) && count > 0)
                             {
-                                P.AutoHook.SwapBaitById(baitId);
-                                IceLogging.Debug($"Telling it to equip bait ID: {baitId}", handle);
+                                // 見 AutoHookIPC.TrySwapBait 的註解：不要直接叫 SwapBaitById，
+                                // 使用者的 AutoHook 可能還沒更新到有那支端點的版本。
+                                P.AutoHook.TrySwapBait(baitId);
+                                if (EzThrottler.Throttle("ICE: dualclass bait equip log", 5000))
+                                    IceLogging.Info($"目前沒有掛餌，要求裝上餌 ID {baitId}（{bait.Key}）。", handle);
                                 return false;
                             }
                         }
@@ -410,16 +511,16 @@ namespace ICE.Scheduler.Tasks
                     else
                     {
                         IceLogging.Debug("Our current fishing position isn't viable. So going to move to the next fishing spot");
-                        var mission = CosmicHelper.CurrentMissionInfo;
-                        var flag = mission.MapPosition;
-                        var territoryId = mission.TerritoryId;
+                        var flag = currentMission.MapPosition;
+                        var territoryId = currentMission.TerritoryId;
 
                         var nextFishingSpot = Task_Fishing.GetNextFishingSpot(territoryId, flag, Player.Position);
                         if (nextFishingSpot != null)
                         {
                             IceLogging.Info($"We found another fishing spot to move to! {nextFishingSpot.FishingSpot} | moving to it");
                             P.TaskManager.Tasks.Clear();
-                            P.TaskManager.Enqueue(() => Task_Fishing.InitiateMoving(nextFishingSpot.FishingSpot), "Vnav moving to fishing");
+                            // 同 Task_Fishing：vnav 移動是分鐘級，不能吃 30 秒的預設逾時。
+                            P.TaskManager.Enqueue(() => Task_Fishing.InitiateMoving(nextFishingSpot.FishingSpot), "Vnav moving to fishing", Utils.TaskConfig);
                             return true;
                         }
                     }
@@ -434,7 +535,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Means we are fishing, all we need to do is enable autohook then wait for us to get the amount of fish we need
-                P.AutoHook.SetPluginState(true);
+                P.AutoHook.BorrowEnabled(handle);
                 IceLogging.Info("We're starting to fish. So kicking it over to checking the fish items", handle);
                 P.TaskManager.Insert(() => CheckItems(), "Checking for items to meet the quantity set", Utils.TaskConfig);
                 return true;
@@ -454,11 +555,14 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Currently in the middle of gathering here. Going to check for just general item progress.
-                var mission = CosmicHelper.CurrentMissionInfo;
+                if (SchedulerMain.CurrentMissionUnavailable(handle, out var mission))
+                    return true;
+
+                var missionConfig = C.MissionConfig[CosmicHelper.CurrentLunarMission];
+
                 if (EzThrottler.Throttle("Checking for current item count"))
                 {
                     var mainCraft = mission.Crafts_Main.Values.FirstOrDefault();
-                    var missionConfig = C.MissionConfig[CosmicHelper.CurrentLunarMission];
 
                     // Need to really figure out what all we need... 
                     // If going for gold, should really only need x3 of the item

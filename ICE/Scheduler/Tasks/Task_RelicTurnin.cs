@@ -13,67 +13,30 @@ namespace ICE.Scheduler.Tasks
     {
         public static void Enqueue()
         {
+            // 四個都要帶 Utils.TaskConfig。NeoTaskManager 預設是 TimeLimitMS = 30000 且
+            // AbortOnTimeout = true —— 用預設值這條流程每 30 秒逾時一次、
+            // 整個佇列被中止後又從頭開始，永遠回報不了（狀態一直停在 HubReturn）。
             P.TaskManager.EnqueueMulti
             (
-                new(PathToRelicNPC, "Heading to the relic NPC for turnin"),
-                new(TalkToResearchWay, "Talk to researchway"),
-                new(SelectReport, "Selecting Report"),
+                new(PathToRelicNPC, "Heading to the relic NPC for turnin", Utils.NavWaitTaskConfig),
+                new(TalkToResearchWay, "Talk to researchway", Utils.TaskConfig),
+                new(SelectReport, "Selecting Report", Utils.TaskConfig),
                 new(SelectRelicClass, "Selecting the class to turnin on", Utils.TaskConfig)
             );
         }
 
         public static bool? PathToRelicNPC()
         {
-            var zoneId = Player.Territory;
-            var npcEntry = NpcData.MoonNpcs[zoneId].Where(x => x.type == NpcData.NpcType.Relic).FirstOrDefault();
-
-            if (Player.DistanceTo(npcEntry.NpcLocation) <= 6.75f)
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Relic, out var npcEntry))
             {
-                if (!P.Navmesh.IsReady())
-                {
-                    Utils.VnavBuildInfo();
-                }
-                else if (P.Navmesh.IsRunning())
-                {
-                    if (Player.DistanceTo(npcEntry.NpcLocation) > C.MountRadius)
-                    {
-
-                    }
-
-                    if (Player.DistanceTo(npcEntry.NpcLocation) < 5)
-                    {
-                        IceLogging.Debug("Pathing to NPC has reached the distance thresh, stopping");
-                        P.Navmesh.Stop();
-                        return true;
-                    }
-                }
-                else
-                {
-                    IceLogging.Debug($"Distance to the npc is correct, commending repair");
-                    return true;
-                }
-            }
-            else
-            {
-                if (!P.Navmesh.IsReady())
-                {
-                    Utils.VnavBuildInfo();
-                }
-                else if (!P.Navmesh.IsRunning())
-                {
-                    if (EzThrottler.Throttle("Pathing to repair NPC"))
-                    {
-                        IceLogging.Debug($"Pathing to: {npcEntry.Name}");
-
-                        Vector3 randomPoint = RandomUtil.GetRandomPointInBounds(npcEntry.Corner1, npcEntry.Corner2, npcEntry.Corner3, npcEntry.Corner4, npcEntry.NpcLocation.Y);
-                        IceLogging.DestinationLogs.Log(randomPoint);
-                        P.Navmesh.PathfindAndMoveTo(randomPoint, false);
-                    }
-                }
+                SchedulerMain.AbortToStateCheck();
+                return true;
             }
 
-            return false;
+            return NpcApproach.Step(npcEntry, stall: RelicStall);
         }
+
+        private static readonly NavStallGuard RelicStall = new("前往靈器 NPC 的移動");
 
         public static bool? TalkToResearchWay()
         {
@@ -84,17 +47,39 @@ namespace ICE.Scheduler.Tasks
             }
             else if (GenericHelpers.TryGetAddonMaster<Talk>("Talk", out var talk) && talk.IsAddonReady)
             {
-                if (EzThrottler.Throttle("Clicking the talk dialog", 100))
+                // Talk 類：守衛逃生口 15 幀，走到是常態、寫 Debug。
+                if (EzThrottler.Throttle("Clicking the talk dialog", 100)
+                    && AddonPressGuard.TryBeginPress("研究材料繳交：NPC 對話翻頁", "Talk", talk, "Click", AddonPressGuard.RoutineRePressEscapeFrames))
                 {
                     talk.Click();
                 }
             }
 
-            var researchId = NpcData.MoonNpcs[Player.Territory].Where(x => x.type == NpcData.NpcType.Relic).FirstOrDefault().NpcId;
+            // 台服的研究員 NPC DataId 與國際服不同，純靠 TryGetObjectByDataId 永遠找不到
+            // （實機徵狀：人就站在 NPC 旁邊，狀態卻一直卡在 HubReturn）。
+            // TryGetNpcObject 在 DataId 查不到時會退回「靠近設定座標」的判定。
+            if (!NpcData.TryGetHereOrLog(NpcData.NpcType.Relic, out var npcEntry))
+            {
+                SchedulerMain.AbortToStateCheck();
+                return true;
+            }
+            if (!Utils.TryGetNpcObject(npcEntry, out var researchNpc))
+            {
+                if (EzThrottler.Throttle("Researchingway object not found", 5000))
+                {
+                    IceLogging.Warning(
+                        $"Unable to find the relic NPC near {npcEntry.NpcLocation}; " +
+                        $"configured NPC IDs: {string.Join(", ", npcEntry.AlternateNpcIds.Prepend(npcEntry.NpcId))}.",
+                        "[Relic Turnin]");
+                }
 
-            Utils.TryGetObjectByDataId(researchId, out var researchNpc);
+                return false;
+            }
+
             if (EzThrottler.Throttle("Interacting with researchingway"))
             {
+                if (EzThrottler.Throttle("RelicTurnin: interact log", 5000))
+                    IceLogging.Info($"對研究員 NPC 送出互動，距離 {Player.DistanceTo(researchNpc.Position):F1}；等待 Talk/SelectString 開啟", "[Task Relic Turnin]");
                 Utils.TargetgameObject(researchNpc);
                 Utils.InteractWithObject(researchNpc);
             }
@@ -111,7 +96,9 @@ namespace ICE.Scheduler.Tasks
             }
             else if (GenericHelpers.TryGetAddonMaster<SelectString>("SelectString", out var selectString) && selectString.IsAddonReady)
             {
-                if (EzThrottler.Throttle("Selecting the research one"))
+                // 選單一選即關：守衛擋下時這一幀不選，下一輪節流再來。
+                if (EzThrottler.Throttle("Selecting the research one")
+                    && AddonPressGuard.TryBeginPress("研究材料繳交：選擇研究項目", "SelectString", selectString, AddonPressGuard.BuildPressKey(true, 0)))
                     selectString.Entries[0].Select();
             }
 
@@ -157,7 +144,9 @@ namespace ICE.Scheduler.Tasks
 
             if (GenericHelpers.TryGetAddonMaster<SelectIconString>("SelectIconString", out var selectIconString) && selectIconString.IsAddonReady)
             {
-                if (EzThrottler.Throttle($"Selecting jobId: {Player.JobId}"))
+                // 選單一選即關：守衛擋下時這一幀不選，下一輪節流再來。
+                if (EzThrottler.Throttle($"Selecting jobId: {Player.JobId}")
+                    && AddonPressGuard.TryBeginPress("研究材料繳交：選擇職業", "SelectIconString", selectIconString, AddonPressGuard.BuildPressKey(true, (int)selectedEntry)))
                 {
                     IceLogging.Debug($"Selecting Entry: {selectedEntry} for job: {Player.JobId} to turnin relic");
                     selectIconString.Entries[selectedEntry].Select();
@@ -165,7 +154,13 @@ namespace ICE.Scheduler.Tasks
             }
             else if (GenericHelpers.TryGetAddonMaster<SelectYesno>("SelectYesno", out var selectYesno) && selectYesno.IsAddonReady)
             {
-                if (EzThrottler.Throttle("Selecting yes for turnin"))
+                // ⚠️ 這個情境沒有登記比對基準（台服 Addon 表裡找不到對得上的列），
+                //    所以閘門在任何檔位都只會記錄、不會擋 —— 行為在三個檔位下都不變。
+                // 🔴 YesnoPressGuard 放在最後（它有副作用）：節流記的是 key 上次放行的時刻，
+                //    不是「這扇窗已經按過」，擋不住同一扇窗在關閉中被重按（＝原生 AVE）。
+                if (EzThrottler.Throttle("Selecting yes for turnin")
+                    && YesnoGuard.ShouldConfirm(YesnoSituation.RelicTurnin)
+                    && YesnoPressGuard.MayPress("研究材料繳交：繳交確認", selectYesno))
                 {
                     IceLogging.Verbose("Selecting yes for the turnin");
                     selectYesno.Yes();
@@ -173,7 +168,9 @@ namespace ICE.Scheduler.Tasks
             }
             else if (GenericHelpers.TryGetAddonMaster<Talk>("Talk", out var talk) && talk.IsAddonReady)
             {
-                if (EzThrottler.Throttle("Clicking the talk dialog", 50))
+                // Talk 類：守衛逃生口 15 幀，走到是常態、寫 Debug。
+                if (EzThrottler.Throttle("Clicking the talk dialog", 50)
+                    && AddonPressGuard.TryBeginPress("研究材料繳交：繳交後對話翻頁", "Talk", talk, "Click", AddonPressGuard.RoutineRePressEscapeFrames))
                 {
                     IceLogging.Verbose("Clicking the talk dialog");
                     talk.Click();

@@ -8,7 +8,7 @@ namespace ICE.Ui.DebugWindowTabs
         {
             if (ImGui.Button($"Auto Gamba"))
             {
-                Task_Gamba.Enqueue();
+                ManualRun.Start("偵錯視窗：Auto Gamba", Task_Gamba.Enqueue);
             }
 
             if (GenericHelpers.TryGetAddonMaster<WKSLottery>("WKSLottery", out var lotto) && lotto.IsAddonReady)
@@ -34,7 +34,7 @@ namespace ICE.Ui.DebugWindowTabs
 
                 if (ImGui.Button($"Auto Gamba"))
                 {
-                    Task_Gamba.Enqueue();
+                    ManualRun.Start("偵錯視窗：Auto Gamba", Task_Gamba.Enqueue);
                 }
 
                 ImGui.Text($"Items in left wheel");
@@ -51,7 +51,7 @@ namespace ICE.Ui.DebugWindowTabs
             }
             else
             {
-                ImGui.Text("Waiting for \"WKSLottery\" to be visible");
+                ImGui.Text("Waiting for \"WKSLottery\" to be visible".Loc());
             }
         }
     }

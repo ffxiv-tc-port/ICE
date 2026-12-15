@@ -17,8 +17,6 @@ public sealed partial class ICE
 {
     public static unsafe void DictionaryCreation()
     {
-        var wk = WKSManager.Instance();
-
         foreach (var entry in MoonMissionSheet)
         {
             Dictionary<ushort, CosmicHelper.CraftingInfo> crafts_Main = new();
@@ -51,6 +49,7 @@ public sealed partial class ICE
             uint startTime = 0;
             uint endTime = 0;
             CosmicWeather weather = CosmicWeather.FairSkies;
+            uint requiredWeatherId = 0;
             if (!CosmicHelper.WeatherSelection.Contains(timeAndWeather))
             {
                 var timeSheet = Svc.Data.GetExcelSheet<WKSMissionLotterySpecialCond>().GetRow(timeAndWeather);
@@ -60,6 +59,7 @@ public sealed partial class ICE
             else
             {
                 weather = (CosmicWeather)(timeAndWeather - 12);
+                requiredWeatherId = Svc.Data.GetExcelSheet<WKSMissionLotterySpecialCond>().GetRowOrDefault(timeAndWeather)?.Unknown0 ?? 0;
                 // TODO: Go back and assign enums based on the value instead... or just directly give it a flag. Unsure. Feels dirty
             }
 
@@ -73,14 +73,16 @@ public sealed partial class ICE
             var wksToDo = ToDoSheet.GetRow(toDoValue);
             uint missionText = wksToDo.WKSMissionText.Value.RowId;
             var marker = MarkerSheet.GetRow(wksToDo.Unknown13);
-            uint territoryId = 1237; 
+            // ⚠️ 寫死的星球分界：keyId < 545＝渴望灣、545 起＝法恩娜；結果是排程器（傳送、導航、釣點/採集點查表）
+            //    真的會用的值，下一顆星開放時要跟著改，分配結果見 ReportMissionTerritorySplit()。
+            uint territoryId = CosmicZones.SinusArdorum;
             if (keyId < 545)
             {
-                territoryId = 1237;
+                territoryId = CosmicZones.SinusArdorum;
             }
             else
             {
-                territoryId = 1291;
+                territoryId = CosmicZones.Phaenna;
             }
             // TODO: Make this set the correct territoryId once new planets are added and we figure out where it is.
 
@@ -151,11 +153,9 @@ public sealed partial class ICE
 
                 if (isCritical) // Criticals are sus
                 {
-                    var itemAmount = 3; // It's a pass/fail progress, you need to go till you are full on score
-                    if (keyId < 535)
-                        itemAmount = 3;
-                    else if (keyId < 1039)
-                        itemAmount = 2;
+                    // It's a pass/fail progress, you need to go till you are full on score
+                    // 渴望灣的緊急製作（512～535）每個都給 15 個宇宙貨箱、銅星 900；法恩娜（1007～1030）給 10 個、600。
+                    var itemAmount = territoryId == CosmicZones.SinusArdorum ? 3 : 2;
 
                     var missionRecipeRow = RecipeSheet?.Where(e => e.RowId == wksRecipeRow.Recipe[0].RowId).FirstOrDefault();
                     var itemId = missionRecipeRow.Value.ItemResult. RowId;
@@ -414,9 +414,11 @@ public sealed partial class ICE
                     Name = missionName,
                     Jobs = jobs,
                     ToDoId = toDoValue,
+                    ToDoTextId = missionText,
                     Rank = rank,
                     Attributes = attributes,
                     Weather = weather,
+                    RequiredWeatherId = requiredWeatherId,
                     StartTime = startTime,
                     EndTime = endTime,
                     CosmoCredit = Cosmo,
@@ -426,6 +428,10 @@ public sealed partial class ICE
                     BronzeScore = bronze,
                     SilverScore = silver,
                     GoldScore = gold,
+
+                    // 疊加層在任務面板沒開著的時候，要靠這個才畫得出「總時限」那一半
+                    // （面板開著時一律以面板文字為準）。
+                    TimeLimitSeconds = timeLimit,
 
                     RewardItem = rewardItemId,
                     RewardItemAmount = rewardItemAmount,
@@ -545,7 +551,7 @@ public sealed partial class ICE
             var itemId = supply.Item.RowId;
             var kind = supply.WKSItemSubCategory.RowId;
             var name = Svc.Data.GetExcelSheet<Item>().GetRow(itemId).Name.ToString();
-            IceLogging.Info($"Name: {name} | ItemID: {itemId} | kind: {kind}");
+            IceLogging.Verbose($"Name: {name} | ItemID: {itemId} | kind: {kind}");
 
             // Seafood/fish
             if (kind == 2)
@@ -615,6 +621,7 @@ public sealed partial class ICE
             }
         }
 
+        // 到這裡為止每個任務的 GProfileId 都指向存在的配置（上面改正過；刪除配置時也會改回 0），0 號一定存在且不能刪。
         // quick check on gathering profiles. We should always have a "default" profile set
         // and for specifically first time creation, if the default profile is the only existing, then we should go ahead and import -> set all the profiles
         if (!C.GatherProfiles.TryGetValue(0, out var profileDefault))
@@ -626,6 +633,8 @@ public sealed partial class ICE
                 Name = "Default"
             });
         }
+        // 首次安裝時 MissionConfig 還是空的，SetupAllProfiles 迭代它等於一筆都不套用，所以先補齊任務設定。
+        ConfigMigrator.UpdateConfigMissionList();
         if (C.GatherProfiles.Count == 1)
         {
             // This is a first time setup more than likely (nobody at this point has just the "default" profile for things, that's insanity)
@@ -637,6 +646,130 @@ public sealed partial class ICE
 
         C.SaveDebounced();
     }
+
+    /// <summary>
+    /// 盤點「原始碼裡寫死的 ID 表」有多少筆在**這個客戶端**查不到對應資料，並記一次 Information。
+    /// </summary>
+    /// <remarks>
+    /// ICE 分岔自上游的國際服版本，裡面有好幾張表是把國際服的任務 ID 直接寫死在原始碼裡。
+    /// 🔑 <b>不刪掉上游資料</b>：台服開放下一顆星時，同一批 row 會原地變成有效，
+    /// 那些寫死的時段表／緊急任務座標／釣魚預設會直接派上用場。
+    /// </remarks>
+    internal static void ReportHardcodedTableCoverage()
+    {
+        // 這些是「鍵是任務 ID、而且內容是上游照國際服寫死」的表。
+        // ⚠️ 不含 UnsupportedMissions（那是釣魚任務黑名單，本來就允許指向不存在的任務）。
+        (string Name, IEnumerable<uint> Ids)[] tables =
+        [
+            ("時段任務表 SinusMapV2", PlayerHandlers.SinusMapV2.SelectMany(x => x.Value).Select(x => x.MissionId)),
+            ("時段任務表 PhaennaMapV2", PlayerHandlers.PhaennaMapV2.SelectMany(x => x.Value).Select(x => x.MissionId)),
+            ("任務解鎖表 MissionUnlock", MissionUnlock.Keys.Concat(MissionUnlock.Values.SelectMany(x => x))),
+            ("任務註記 CustomMissionNotes", CustomMissionNotes.Keys),
+            ("緊急任務座標 CriticalLocations", GatheringUtil.CriticalLocations.Keys),
+            ("釣魚預設 FishingPreset", GatheringUtil.FishingPreset.Keys),
+            ("內建分數表 MissionScores.csv", MissionScoreDict.Keys),
+        ];
+
+        var lines = new List<string>();
+        foreach (var (name, ids) in tables)
+        {
+            var distinct = ids.Distinct().ToList();
+            var unknown = distinct.Count(id => !SheetMissionDict.ContainsKey(id));
+            if (unknown > 0)
+                lines.Add($"{name} {unknown}/{distinct.Count}");
+        }
+
+        if (lines.Count > 0)
+        {
+            IceLogging.Info(
+                "以下寫死的任務表有部分 ID 在目前的客戶端查不到任務資料（通常是尚未開放的星球，屬預期行為）："
+                + string.Join("、", lines)
+                + "。相關功能會自動略過那些任務，不會中止流程。",
+                "[資料盤點]");
+        }
+
+        ReportMissionTerritorySplit();
+        ReportRouteCoverage();
+    }
+
+    /// <summary>
+    /// 把 <see cref="DictionaryCreation"/> 裡那個寫死的 <c>keyId &lt; 545</c> 分界
+    /// 在實機 log 上變成看得見的數字：任務各被分到哪個 territory、各幾筆。
+    /// </summary>
+    /// <remarks>⚠️ 那個 545 分界產出的 <c>TerritoryId</c> 會原封不動存進
+    /// <c>SheetMissionDict</c>，是排程器真的會用的值（傳送、導航、釣點與採集點查表都吃它）——
+    /// 所以它比那些只影響顯示的寫死表嚴重得多。
+    /// 🔑 <b>下一顆星開放時看這一行</b>：分界只分兩區，新星球的任務會被算進 1291，筆數暴增＝分界要更新。</remarks>
+    private static void ReportMissionTerritorySplit()
+    {
+        var byTerritory = new Dictionary<uint, int>();
+        foreach (var info in SheetMissionDict.Values)
+            byTerritory[info.TerritoryId] = byTerritory.GetValueOrDefault(info.TerritoryId) + 1;
+
+        // ⚠️ 這兩個一定要列出來，即使是 0。理由見上面的 remarks。
+        uint[] known = [CosmicZones.SinusArdorum, CosmicZones.Phaenna];
+        var parts = known.Select(id => $"{id} {byTerritory.GetValueOrDefault(id)} 筆").ToList();
+        parts.AddRange(byTerritory.Where(x => !known.Contains(x.Key))
+                                  .OrderBy(x => x.Key)
+                                  .Select(x => $"{x.Key} {x.Value} 筆（預期外）"));
+
+        IceLogging.Info(
+            $"任務表建立完成，共 {SheetMissionDict.Count} 筆；依區域分配："
+            + string.Join("、", parts)
+            + "。分界是原始碼寫死的 keyId>=545（1237 渴望灣、1291 法恩娜）；"
+            + "之後開放新星球時，新任務也會被算進 1291，屆時這個分界需要更新。",
+            "[資料盤點]");
+    }
+
+    /// <summary>
+    /// 反向盤點：<b>這個客戶端真的有的任務</b>，有多少找不到對應的採集路線／釣點座標。
+    /// </summary>
+    /// <remarks>
+    /// 全部找得到時也印一行總數（「沒缺」與「沒跑到」要分得開）；離線版 <c>~/.claude/tools/exd/ice_wks_route_coverage.py</c> 照抄這裡的判定，改判定要一起改。
+    /// </remarks>
+    private static void ReportRouteCoverage()
+    {
+        var missingGather = new Dictionary<uint, int>();
+        var missingFish = new Dictionary<uint, int>();
+        int gatherTotal = 0, fishTotal = 0;
+
+        foreach (var info in SheetMissionDict.Values)
+        {
+            var territory = info.TerritoryId;
+
+            // ⚠️ 分支順序刻意跟消費端 Task_FindMission.Navmesh_MoveToMission 一致
+            //    （那邊也是先判 Gather 再 else if Fish）。順序寫反的話，
+            //    兩邊對「同一個任務算採集還是釣魚」的認定就會分岔，盤點結果會誤導人。
+            if (info.Attributes.HasFlag(Gather))
+            {
+                gatherTotal++;
+                var route = GatheringRouteLoader.GetRoute(territory, info.MapPosition);
+                if (route == null || route.Count == 0)
+                    missingGather[territory] = missingGather.GetValueOrDefault(territory) + 1;
+            }
+            else if (info.Attributes.HasFlag(Fish))
+            {
+                fishTotal++;
+                var hasSpot = GatheringUtil.MoonFishingLocations.TryGetValue(territory, out var spots)
+                              && spots.TryGetValue(info.MapPosition, out var list)
+                              && list.Count > 0;
+                if (!hasSpot)
+                    missingFish[territory] = missingFish.GetValueOrDefault(territory) + 1;
+            }
+        }
+
+        foreach (var (territory, count) in missingGather)
+            IceLogging.Info($"區域 {territory} 有 {count} 個採集任務找不到對應的採集路線資料，" +
+                            "這些任務只能手動處理。", "[資料盤點]");
+
+        foreach (var (territory, count) in missingFish)
+            IceLogging.Info($"區域 {territory} 有 {count} 個釣魚任務找不到對應的釣點座標，" +
+                            "這些任務只能手動處理。", "[資料盤點]");
+
+        if (missingGather.Count == 0 && missingFish.Count == 0)
+            IceLogging.Info($"採集任務 {gatherTotal} 個、釣魚任務 {fishTotal} 個都找得到對應的採集路線／釣點座標。", "[資料盤點]");
+    }
+
     private static string GetClassAcronym(uint jobId)
     {
         // Map your job IDs to the acronyms used in the CSV

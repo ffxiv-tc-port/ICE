@@ -8,15 +8,18 @@ using System.Reflection;
 using YamlDotNet.Core.Tokens;
 using static Dalamud.Interface.Utility.Raii.ImRaii;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
+using ICE.IPC;
 
 namespace ICE.Scheduler.Tasks
 {
-    internal static class Task_CheckScore
+    internal static partial class Task_CheckScore
     {
         public static void Enqueue()
         {
-            var Id = CosmicHelper.CurrentLunarMission;
-            var mission = CosmicHelper.SheetMissionDict[Id];
+            // 這裡是 Enqueue，跑在 SchedulerMain.Tick 上（也被 Task_Craft／Task_DualClass／Task_Gather 的 Enqueue 轉呼叫），
+            // 例外會冒到 Framework.Update 而且每個 tick 重來一次，所以先過 CurrentMissionUnavailable。
+            if (SchedulerMain.CurrentMissionUnavailable("[Task: Score Check]", out var mission))
+                return;
 
             var jobs = mission.Jobs;
 
@@ -58,10 +61,21 @@ namespace ICE.Scheduler.Tasks
                 string tag = "[Fishing Score | Minimum Fish Caught]";
                 if (GatheringUtil.FishingPreset.TryGetValue(id, out var fishingInfo) && CosmicHelper.SheetMissionDict.TryGetValue(id, out var missionEntry))
                 {
+                    // 🔴 時間型任務**不能**走下面那條「分數保底」—— 那條保底在這一型上是**恆真**的：
+                    //    時間型任務的 BronzeScore 全都是 0，面板的目前評價（AtkValues[2]）對這一型是 Undefined ⇒ CurrentScore `?? 0`，
+                    //    於是 `0 >= 0` 永遠成立 ⇒ **任務面板一開就判「已達標」直接交件，身上一條魚都沒有。**
+                    //    改走數量語意，見 TimeGradedFishRequirementsMet。
+                    if (fishingInfo.AmountRequired == 0
+                        && !missionEntry.Attributes.HasFlag(MissionAttributes.Critical)
+                        && missionEntry.IsTimeGraded)
+                    {
+                        return TimeGradedFishRequirementsMet(id, fishingInfo, missionEntry, tag);
+                    }
+
                     if (fishingInfo.AmountRequired == 0 && !missionEntry.Attributes.HasFlag(MissionAttributes.Critical))
                     {
                         IceLogging.Debug("We're in a mission where score is the only importants. Checking to see if we meet the minimum score thresh", tag);
-                        var currentScore = missionInfo.CurrentScore;
+                        var currentScore = (missionInfo.CurrentScore ?? 0);
                         if (currentScore >= missionEntry.BronzeScore)
                         {
                             IceLogging.Info($"We've met the bronze scoring threshold. Current Score: {currentScore} | Bronze Score Requirement: {missionEntry.BronzeScore}", tag);
@@ -106,19 +120,17 @@ namespace ICE.Scheduler.Tasks
                     {
                         IceLogging.Debug("We're in a mission where we need a certain amount of fish... so we're going to be checking that");
                         var requiredAmount = fishingInfo.AmountRequired;
-                        var currentAmount = 0;
-                        IceLogging.Debug($"Require'd amount of fish: {requiredAmount}");
-                        foreach (var fishEntry in fishingInfo.RequiredFish)
+                        IceLogging.Debug($"Require'd amount of fish: {requiredAmount}{(fishingInfo.AnyFishItems != null ? "（任意類：同地名釣場的魚都算）" : "")}");
+                        // 「New Current Amount … Added via」的格式有離線工具在解析（逐竿重建），不要改字。
+                        var runningAmount = 0;
+                        var currentAmount = MissionEndRules.CountFish(fishingInfo.CountedFishItems, fishId =>
                         {
-                            foreach (var fishId in fishEntry.Value)
-                            {
-                                if (PlayerHelper.GetItemCount(fishId, out var fishAmount) && fishAmount > 0)
-                                {
-                                    currentAmount += fishAmount;
-                                    IceLogging.Debug($"New Current Amount: {currentAmount} | Added via {fishId}");
-                                }
-                            }
-                        }
+                            if (!PlayerHelper.GetItemCount(fishId, out var fishAmount) || fishAmount <= 0)
+                                return 0;
+                            runningAmount += fishAmount;
+                            IceLogging.Debug($"New Current Amount: {runningAmount} | Added via {fishId}");
+                            return fishAmount;
+                        });
 
                         if (currentAmount >= requiredAmount)
                         {
@@ -140,7 +152,13 @@ namespace ICE.Scheduler.Tasks
             }
             static void CheckMedalStatus(uint id, WKSMissionInfomation missionInfo)
             {
-                CosmicHelper.SheetMissionDict.TryGetValue(id, out var mission);
+                // CosmicInfo 是 class，查不到時 mission 是 null —— TryGetValue 的回傳值一定要看。
+                if (!CosmicHelper.SheetMissionDict.TryGetValue(id, out var mission))
+                {
+                    IceLogging.Info($"任務 {id} 不在任務表裡，無法判斷獎章狀態。", "[Score Check: Fish]");
+                    return;
+                }
+
                 if (mission.Attributes.HasFlag(MissionAttributes.Critical))
                 {
                     IceLogging.Debug("WE'RE IN A CRITICAL MISSION");
@@ -150,19 +168,21 @@ namespace ICE.Scheduler.Tasks
                 {
                     IceLogging.Debug("WE'RE NOT IN A CRITICAL MISSION");
 
-                    var currentScore = missionInfo.CurrentScore;
-                    var silverScore = mission.SilverScore;
-                    var goldScore = mission.GoldScore;
+                    var currentScore = (missionInfo.CurrentScore ?? 0);
 
-                    MedalChecker(currentScore, silverScore, goldScore);
+                    MedalChecker(mission, currentScore);
                 }
-            } 
+            }
 
             if (GenericHelpers.TryGetAddonMaster<WKSMissionInfomation>("WKSMissionInfomation", out var missionInfo) && missionInfo.IsAddonReady)
             {
                 if (missionInfo.Addon->AtkValuesCount > 4) // Really just here to make sure that the addon atkValues are fully loaded...
                 {
                     var id = CosmicHelper.CurrentLunarMission;
+
+                    // 遊戲已宣告評價已定就以遊戲為準，排在逾時判斷前面：同一刻兩個都成立時要交件，不走放棄。
+                    if (TurninOnGameSignal(id, missionInfo, handle))
+                        return true;
 
                     if (CosmicHandler.IsMissionTimedOut())
                     {
@@ -184,6 +204,10 @@ namespace ICE.Scheduler.Tasks
 
                     if (CosmicHelper.SheetMissionDict.TryGetValue(id, out var missionEntry))
                     {
+                        // 查分在每次釣魚狀態結束、下一次 /ahstart 之前，換 preset 不會換在竿子還在水裡的時候。
+                        ScoreStagedPresets.Apply(id, missionInfo.CurrentScore, missionEntry.SilverScore,
+                            static name => P.AutoHook.SetPreset(name), handle);
+
                         if (missionEntry.Attributes.HasFlag(MissionAttributes.ScoreTimeRemaining))
                         {
                             if (MinRequirementsMet(id, missionInfo))
@@ -192,7 +216,7 @@ namespace ICE.Scheduler.Tasks
                                 SchedulerMain.State = IceState.TurninMission;
                                 P.TaskManager.Tasks.Clear();
 
-                                Mission_Settings.TurninState = DetermineTurninState();
+                                Mission_Settings.TurninState = MissionEndRules.Higher(DetermineTurninState(), MissionEndWatcher.Signals.AnnouncedMedal(id));
                                 return true;
                             }
                             else
@@ -219,15 +243,18 @@ namespace ICE.Scheduler.Tasks
                                     else
                                     {
                                         IceLogging.Debug("We've met the minimum bronze threshold, so checking the rest now", handle);
-                                        var currentScore = missionInfo.CurrentScore;
+                                        var currentScore = (missionInfo.CurrentScore ?? 0);
                                         var bronzeScore = mission.BronzeScore;
                                         var silverScore = mission.SilverScore;
                                         var goldScore = mission.GoldScore;
 
                                         var config = C.MissionConfig[id];
+
                                         bool AnyTurnin = config.AutoTurnin;
-                                        bool GoldGoal = goldScore <= currentScore;
-                                        bool SilverGoal = silverScore <= currentScore;
+                                        // 型別分岔統一走 EvaluateMedalGoals：時間型比時間、評價型比分數，
+                                        // 兩種單位不再相遇。這條路今天只走得到評價型（上面 ScoreTimeRemaining
+                                        // 已經把時間型分出去了），但判別留在這裡才不會因為上游分支改動而靜默錯配。
+                                        EvaluateMedalGoals(id, mission, currentScore, handle, out var GoldGoal, out var SilverGoal);
                                         bool TurninBronze = config.TurninBronze;
 
                                         if (config.AutoTurnin)
@@ -291,7 +318,7 @@ namespace ICE.Scheduler.Tasks
                     {
                         IceLogging.Error("We're homehow here, which means you've found a mission that doesn't exist?? Please let me know.\n" +
                                         $"MissionID (allegedly) {id}");
-                        SchedulerMain.State = IceState.Idle;
+                        SchedulerMain.StopWithNotice("遇到任務表裡不存在的任務 ID", StopReasons.Error, needsHelp: true);
                         P.TaskManager.Tasks.Clear();
                         return true;
                     }
@@ -300,14 +327,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Addon wasn't visiable/ready. Opening it up.
-                if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var moonHud))
-                {
-                    if (EzThrottler.Throttle("Opening the moon hud", 1000))
-                    {
-                        moonHud.Mission();
-                        IceLogging.Info("Hud wasn't visible. Opening it", "[Score Check]");
-                    }
-                }
+                CosmicHelper.ReopenMissionHudForScore();
             }
 
             return false;
@@ -323,20 +343,79 @@ namespace ICE.Scheduler.Tasks
                 {
                     if (CosmicHandler.IsMissionTimedOut())
                     {
-                        IceLogging.Debug("Mission is timed out, attempting to abandon", tag);
-                        SchedulerMain.State = IceState.AbandonMission;
-                        P.TaskManager.Tasks.Clear();
+                        // 逾時先驗分再決定交件/放棄，
+                        //    不要無條件放棄把已經做好、分數也夠的成品一起丟掉。
+                        if (SchedulerMain.CurrentMissionUnavailable(tag, out var timeoutMission))
+                            return true;
+
+                        bool canTurnin;
+                        if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
+                        {
+                            // 判空沿用我方 uint? CriticalScore：null＝讀不到，絕不當達標；逾時但讀不到就先不決定，等面板可讀。
+                            var criticalScore = missionInfo.CriticalScore;
+                            if (criticalScore == null)
+                            {
+                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (craft)", 10000))
+                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
+                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                                return false;
+                            }
+                            canTurnin = criticalScore == 1;
+                        }
+                        else if (timeoutMission.BronzeScore == 0)
+                        {
+                            // BronzeScore==0＝沒有分數門檻，改看成品數量是否備齊。
+                            // 🔴 傳送/換區途中 GetItemCount 一律回 0，會把「其實做好了」誤判成「沒做」而放棄。讀不到就先等。
+                            if (!PlayerHelper.InventoryReadable())
+                            {
+                                if (EzThrottler.Throttle("ICE: timeout inventory unreadable (craft)", 5000))
+                                    IceLogging.Info("任務逾時，但玩家處於傳送/讀取中，道具數量讀出來會全是 0，暫緩交件/放棄判定。", tag);
+                                return false;
+                            }
+                            canTurnin = timeoutMission.Crafts_Main.All(item =>
+                                PlayerHelper.GetItemCount(item.Value.ItemId, out var count)
+                                && count >= item.Value.RequiredAmount);
+                        }
+                        else
+                        {
+                            canTurnin = (missionInfo.CurrentScore ?? 0) >= timeoutMission.BronzeScore;
+                        }
+
+                        ApplyTimeoutDecision(canTurnin, timeoutMission, missionInfo.CurrentScore ?? 0, tag);
                         return true;
                     }
 
                     var Id = CosmicHelper.CurrentLunarMission;
-                    // var mission = CosmicHelper.Dict_CosmicMissions[Id];
-                    var mission = CosmicHelper.SheetMissionDict[Id];
+                    // var mission = CosmicHelper.Dict_CosmicMissions[Id];  ← 原本的零守衛索引
+                    if (SchedulerMain.CurrentMissionUnavailable(tag, out var mission))
+                        return true;
+
+                    // 每一件成品實際貢獻了多少評價 —— 這是「還有沒有機會拿到金星」唯一的地面真值，
+                    // 也是使用者事後判斷「剛剛那次收手是不是誤判」的依據。只在數字變動時印一行。
+                    CraftGoldFeasibility.Observe(Id, mission, missionInfo.CurrentScore, tag);
+                    FinalQualityTarget.Update(Id, mission, missionInfo.CurrentScore, tag);
+
+                    // 「剩餘材料已經追不上金星」的處置（預設關閉）。判定不出來時一律當成還有機會，
+                    // 詳見 CraftGoldFeasibility 的說明。
+                    if (CraftGoldFeasibility.HandleUnreachableGold(Id, mission, missionInfo.CurrentScore, tag))
+                        return true;
+
                     bool shouldTurnin = false;
 
                     if (mission.Attributes.HasFlag(MissionAttributes.Critical))
                     {
-                        if (missionInfo.CriticalScore == 1)
+                        // 🔴 CriticalScore 是 uint?：null＝「這格讀不出可信的數字」，不是 0、更不是達標。
+                        //    ECommons 端已把「把面板上所有數字黏成一個假數」的舊解析拿掉，讀不出來就回 null。
+                        //    這裡明確走三態，未知一律走保守路徑（不交件、繼續做），並留下可回報的診斷 ——
+                        //    否則使用者只會看到「ICE 卡著不交件」而完全沒有線索。
+                        var criticalScore = missionInfo.CriticalScore;
+                        if (criticalScore == null)
+                        {
+                            if (EzThrottler.Throttle("ICE: critical score unreadable (craft)", 10000))
+                                IceLogging.Info($"緊急任務進度讀不出來，本輪不交件、繼續製作。" +
+                                                $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                        }
+                        else if (criticalScore == 1)
                         {
                             IceLogging.Verbose("We've completed the critical!", tag);
                             shouldTurnin = true;
@@ -345,6 +424,16 @@ namespace ICE.Scheduler.Tasks
                     else
                     {
                         // First things first, have to check to see if you have enough of the initial crafts/meet the score threshold
+                        // 🔴 傳送／換區途中 GetItemCount 一律回 0，這裡會把「成品其實做好了」誤判成
+                        //    「還沒做」而把狀態切回 Craft，白做一輪。等讀得到再判斷。
+                        if (!PlayerHelper.InventoryReadable())
+                        {
+                            if (EzThrottler.Throttle("ICE: craftscore inventory unreadable log", 5000))
+                                IceLogging.Info("玩家目前處於傳送／讀取中，暫停製作成果檢查" +
+                                                "（此時道具數量讀出來會全是 0）。", tag);
+                            return false;
+                        }
+
                         foreach (var item in mission.Crafts_Main)
                         {
                             var itemId = item.Value.ItemId;
@@ -361,25 +450,26 @@ namespace ICE.Scheduler.Tasks
 
                         // Next, need to check to see if there is a bronze threshold that is required, and make sure we're hitting it (if there is any)
 
-                        if (mission.BronzeScore != 0 && (missionInfo.CurrentScore <= mission.BronzeScore))
+                        if (mission.BronzeScore != 0 && ((missionInfo.CurrentScore ?? 0) <= mission.BronzeScore))
                         {
                             IceLogging.Info("Bronze score is recorded at not 0. Which means that it needs a minimum score. \n" +
-                                            $"Current Score: {missionInfo.CurrentScore}\n" +
+                                            $"Current Score: {(missionInfo.CurrentScore ?? 0)}\n" +
                                             $"Minimum Score: {mission.BronzeScore}\n" +
                                             $"Continuing on with the crafting process");
                             return true;
                         }
                         else
                         {
-                            var currentScore = missionInfo.CurrentScore;
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
                             var bronzeScore = mission.BronzeScore;
                             var silverScore = mission.SilverScore;
                             var goldScore = mission.GoldScore;
 
                             var config = C.MissionConfig[Id];
+
                             bool AnyTurnin = config.AutoTurnin;
-                            bool GoldGoal = goldScore <= currentScore;
-                            bool SilverGoal = silverScore <= currentScore;
+                            // 型別分岔統一走 EvaluateMedalGoals：純製作任務目前全是評價型，但碼上不假設這件事。
+                            EvaluateMedalGoals(Id, mission, currentScore, tag, out var GoldGoal, out var SilverGoal);
                             bool TurninBronze = config.TurninBronze;
 
                             if (config.AutoTurnin)
@@ -429,11 +519,9 @@ namespace ICE.Scheduler.Tasks
                             Mission_Settings.TurninState = TurninState.Critical;
                         else
                         {
-                            var currentScore = missionInfo.CurrentScore;
-                            var silverScore = mission.SilverScore;
-                            var goldScore = mission.GoldScore;
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
 
-                            MedalChecker(currentScore, silverScore, goldScore);
+                            MedalChecker(mission, currentScore);
                         }
 
                         return true;
@@ -445,7 +533,7 @@ namespace ICE.Scheduler.Tasks
                             IceLogging.Debug("Critical score is still 0", tag);
                         else
                         {
-                            var currentScore = missionInfo.CurrentScore;
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
                             var silverScore = mission.SilverScore;
                             var goldScore = mission.GoldScore;
 
@@ -472,14 +560,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Addon wasn't visiable/ready. Opening it up.
-                if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var moonHud))
-                {
-                    if (EzThrottler.Throttle("Opening the moon hud", 1000))
-                    {
-                        moonHud.Mission();
-                        IceLogging.Info("Hud wasn't visible. Opening it", "[Score Check]");
-                    }
-                }
+                CosmicHelper.ReopenMissionHudForScore();
             }
 
             return false;
@@ -493,19 +574,57 @@ namespace ICE.Scheduler.Tasks
                 {
                     if (CosmicHandler.IsMissionTimedOut())
                     {
-                        SchedulerMain.State = IceState.AbandonMission;
-                        P.TaskManager.Tasks.Clear();
+                        // 逾時先驗分再決定交件/放棄。
+                        if (SchedulerMain.CurrentMissionUnavailable("[Check Score: Gather]", out var timeoutMission))
+                            return true;
+
+                        bool canTurnin;
+                        if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
+                        {
+                            var criticalScore = missionInfo.CriticalScore;
+                            if (criticalScore == null)
+                            {
+                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (gather)", 10000))
+                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
+                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", "[Check Score: Gather]");
+                                return false;
+                            }
+                            canTurnin = criticalScore == 1;
+                        }
+                        else if (timeoutMission.Attributes.HasFlag(MissionAttributes.ScoreTimeRemaining) || timeoutMission.BronzeScore == 0)
+                        {
+                            // 時間型或無分數門檻：改看採集道具數量是否備齊。
+                            if (!PlayerHelper.InventoryReadable())
+                            {
+                                if (EzThrottler.Throttle("ICE: timeout inventory unreadable (gather)", 5000))
+                                    IceLogging.Info("任務逾時，但玩家處於傳送/讀取中，道具數量讀出來會全是 0，暫緩交件/放棄判定。", "[Check Score: Gather]");
+                                return false;
+                            }
+                            canTurnin = timeoutMission.Gathering_Min.All(item =>
+                                PlayerHelper.GetItemCount(item.Key, out var count)
+                                && count >= item.Value);
+                        }
+                        else
+                        {
+                            canTurnin = (missionInfo.CurrentScore ?? 0) >= timeoutMission.BronzeScore;
+                        }
+
+                        ApplyTimeoutDecision(canTurnin, timeoutMission, missionInfo.CurrentScore ?? 0, "[Check Score: Gather]");
                         return true;
                     }
 
                     IceLogging.Debug("Checking score for gathering. . .", "[Check Score: Gather]");
                     // Hud info should be available. Now time to check the mission status.
                     var id = CosmicHelper.CurrentLunarMission;
-                    var mission = CosmicHelper.SheetMissionDict[id];
+                    if (SchedulerMain.CurrentMissionUnavailable("[Check Score: Gather]", out var mission))
+                        return true;
 
                     if (mission.Attributes.HasFlag(MissionAttributes.Critical))
                     {
-                        if (missionInfo.CriticalScore == 1)
+                        // 🔴 三態，理由同 Crafts()：null＝未知，絕不能被當成達標。
+                        //    未知與「還沒到 1」走同一條保守路徑（繼續採集），差別只在有沒有留診斷。
+                        var criticalScore = missionInfo.CriticalScore;
+                        if (criticalScore == 1)
                         {
                             SchedulerMain.State = IceState.TurninMission;
                             P.TaskManager.Tasks.Clear();
@@ -516,6 +635,11 @@ namespace ICE.Scheduler.Tasks
                         }
                         else
                         {
+                            if (criticalScore == null && EzThrottler.Throttle("ICE: critical score unreadable (gather)", 10000))
+                                IceLogging.Info($"緊急任務進度讀不出來，本輪不交件、繼續採集。" +
+                                                $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）",
+                                                "[Check Score: Gather]");
+
                             // Still waiting for it to hit 1. So just returning true
                             return true;
                         }
@@ -545,12 +669,29 @@ namespace ICE.Scheduler.Tasks
                     {
                         if (mission.Attributes.HasFlag(MissionAttributes.Limited))
                         {
-                            if (Mission_Settings.nodeTotal >= 7 && !Svc.Condition[ConditionFlag.Gathering])
+                            // 整條路線已採光（GatheringNodesDepleted）就收手：不無條件放棄，
+                            //     走逾時同一套驗分決策（達標交件、否則放棄）。
+                            if (Mission_Settings.GatheringNodesDepleted && !Svc.Condition[ConditionFlag.Gathering])
                             {
-                                // We've hit the node total, and can't gather anymore. Just going to try and turnin/abandon
-                                SchedulerMain.State = IceState.AbandonMission;
-                                Mission_Settings.nodeTotal = 0;
-                                P.TaskManager.Tasks.Clear();
+                                bool depletedCanTurnin;
+                                if (mission.BronzeScore == 0)
+                                {
+                                    // 無分數門檻＝看採集道具數量是否備齊。傳送/換區途中 GetItemCount 全回 0，讀不到就先等。
+                                    if (!PlayerHelper.InventoryReadable())
+                                    {
+                                        if (EzThrottler.Throttle("ICE: depleted inventory unreadable (gather)", 5000))
+                                            IceLogging.Info("限量採集點已採光，但玩家處於傳送/讀取中，道具數量讀出來會全是 0，暫緩交件/放棄判定。", "[Check Score: Gather]");
+                                        return true;
+                                    }
+                                    depletedCanTurnin = mission.Gathering_Min.All(item =>
+                                        PlayerHelper.GetItemCount(item.Key, out var count) && count >= item.Value);
+                                }
+                                else
+                                {
+                                    depletedCanTurnin = (missionInfo.CurrentScore ?? 0) >= mission.BronzeScore;
+                                }
+
+                                ApplyTimeoutDecision(depletedCanTurnin, mission, missionInfo.CurrentScore ?? 0, "[Check Score: Gather]");
                                 return true;
                             }
                         }
@@ -576,7 +717,7 @@ namespace ICE.Scheduler.Tasks
                         else
                         {
                             // a minimum threshold of bronze scoring is required. Time to check that.
-                            var currentScore = missionInfo.CurrentScore;
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
                             if (currentScore >= mission.BronzeScore)
                                 canTurnin = true;
                         }
@@ -584,15 +725,17 @@ namespace ICE.Scheduler.Tasks
                         if (canTurnin)
                         {
                             // Turnin threshold has been met. Time to check to see if we're at the point where we want to turn in minimumly
-                            var currentScore = missionInfo.CurrentScore;
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
                             var bronzeScore = mission.BronzeScore;
                             var silverScore = mission.SilverScore;
                             var goldScore = mission.GoldScore;
 
                             var config = C.MissionConfig[id];
+
                             bool AnyTurnin = config.AutoTurnin;
-                            bool GoldGoal = goldScore <= currentScore;
-                            bool SilverGoal = silverScore <= currentScore;
+                            // 同 Fish()：時間型在上面的 ScoreTimeRemaining 分支就分出去了，
+                            // 這裡實際上只會是評價型；判別留著是為了不讓上游分支的改動靜默錯配。
+                            EvaluateMedalGoals(id, mission, currentScore, "[Check Score: Gather]", out var GoldGoal, out var SilverGoal);
                             bool TurninBronze = config.TurninBronze;
 
                             bool shouldTurnin = false;
@@ -638,7 +781,7 @@ namespace ICE.Scheduler.Tasks
                                 SchedulerMain.State = IceState.TurninMission;
                                 P.TaskManager.Tasks.Clear();
 
-                                MedalChecker(currentScore, silverScore, goldScore);
+                                MedalChecker(mission, currentScore);
 
                                 return true;
                             }
@@ -661,14 +804,7 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Addon wasn't visiable/ready. Opening it up.
-                if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var moonHud))
-                {
-                    if (EzThrottler.Throttle("Opening the moon hud", 1000))
-                    {
-                        moonHud.Mission();
-                        IceLogging.Info("Hud wasn't visible. Opening it", "[Score Check]");
-                    }
-                }
+                CosmicHelper.ReopenMissionHudForScore();
             }
 
             return false;
@@ -676,41 +812,67 @@ namespace ICE.Scheduler.Tasks
 
         public static unsafe bool? DualClass()
         {
+            string tag = "[Check Score: Dual Class]";
             if (GenericHelpers.TryGetAddonMaster<WKSMissionInfomation>("WKSMissionInfomation", out var missionInfo) && missionInfo.IsAddonReady)
             {
                 if (missionInfo.Addon->AtkValuesCount > 4) // Really just here to make sure that the addon atkValues are fully loaded...
                 {
                     if (CosmicHandler.IsMissionTimedOut())
                     {
-                        SchedulerMain.State = IceState.AbandonMission;
-                        P.TaskManager.Tasks.Clear();
+                        // 逾時先驗分再決定交件/放棄。
+                        //    雙職任務只看評價/銅門檻（與其正常計分一致，不另查 Crafts_Main/Gathering_Min）。
+                        if (SchedulerMain.CurrentMissionUnavailable(tag, out var timeoutMission))
+                            return true;
+
+                        bool canTurnin;
+                        if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
+                        {
+                            var criticalScore = missionInfo.CriticalScore;
+                            if (criticalScore == null)
+                            {
+                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (dual)", 10000))
+                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
+                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                                return false;
+                            }
+                            canTurnin = criticalScore == 1;
+                        }
+                        else
+                        {
+                            canTurnin = timeoutMission.BronzeScore == 0 || (missionInfo.CurrentScore ?? 0) >= timeoutMission.BronzeScore;
+                        }
+
+                        ApplyTimeoutDecision(canTurnin, timeoutMission, missionInfo.CurrentScore ?? 0, tag);
                         return true;
                     }
 
                     var Id = CosmicHelper.CurrentLunarMission;
-                    // var mission = CosmicHelper.Dict_CosmicMissions[Id];
-                    var mission = CosmicHelper.SheetMissionDict[Id];
+                    // var mission = CosmicHelper.Dict_CosmicMissions[Id];  ← 原本的零守衛索引
+                    if (SchedulerMain.CurrentMissionUnavailable(tag, out var mission))
+                        return true;
+
                     bool shouldTurnin = false;
 
-                    if (mission.BronzeScore != 0 && (missionInfo.CurrentScore <= mission.BronzeScore))
+                    if (mission.BronzeScore != 0 && ((missionInfo.CurrentScore ?? 0) <= mission.BronzeScore))
                     {
                         IceLogging.Info("Bronze score is recorded at not 0. Which means that it needs a minimum score. \n" +
-                                        $"Current Score: {missionInfo.CurrentScore}\n" +
+                                        $"Current Score: {(missionInfo.CurrentScore ?? 0)}\n" +
                                         $"Minimum Score: {mission.BronzeScore}\n" +
                                         $"Continuing on with the crafting process");
                         return true;
                     }
                     else
                     {
-                        var currentScore = missionInfo.CurrentScore;
+                        var currentScore = (missionInfo.CurrentScore ?? 0);
                         var bronzeScore = mission.BronzeScore;
                         var silverScore = mission.SilverScore;
                         var goldScore = mission.GoldScore;
 
                         var config = C.MissionConfig[Id];
+
                         bool AnyTurnin = config.AutoTurnin;
-                        bool GoldGoal = goldScore <= currentScore;
-                        bool SilverGoal = silverScore <= currentScore;
+                        // 型別分岔統一走 EvaluateMedalGoals（理由同 Crafts()）。
+                        EvaluateMedalGoals(Id, mission, currentScore, tag, out var GoldGoal, out var SilverGoal);
                         bool TurninBronze = config.TurninBronze;
 
                         if (config.AutoTurnin)
@@ -756,10 +918,8 @@ namespace ICE.Scheduler.Tasks
                             Mission_Settings.TurninState = TurninState.Gold;
                         else
                         {
-                            var currentScore = missionInfo.CurrentScore;
-                            var silverScore = mission.SilverScore;
-                            var goldScore = mission.GoldScore;
-                            MedalChecker(currentScore, silverScore, goldScore);
+                            var currentScore = (missionInfo.CurrentScore ?? 0);
+                            MedalChecker(mission, currentScore);
                         }
 
                         SchedulerMain.State = IceState.TurninMission;
@@ -770,7 +930,8 @@ namespace ICE.Scheduler.Tasks
                     else
                     {
                         var config = C.MissionConfig[Id];
-                        var currentScore = missionInfo.CurrentScore;
+
+                        var currentScore = (missionInfo.CurrentScore ?? 0);
                         var bronzeScore = mission.BronzeScore;
                         var silverScore = mission.SilverScore;
                         var goldScore = mission.GoldScore;
@@ -781,7 +942,7 @@ namespace ICE.Scheduler.Tasks
                                         $"Silver Enable: {config.TurninSilver} | Score: {silverScore}" +
                                         $"Gold Enabled: {config.TurninGold} | Score: {goldScore}" +
                                         $"Any Turnin Enabled: {config.AutoTurnin}" +
-                                        $"Current Score: {missionInfo.CurrentScore}");
+                                        $"Current Score: {(missionInfo.CurrentScore ?? 0)}");
 
                         return true;
                     }
@@ -790,121 +951,10 @@ namespace ICE.Scheduler.Tasks
             else
             {
                 // Addon wasn't visiable/ready. Opening it up.
-                if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var moonHud))
-                {
-                    if (EzThrottler.Throttle("Opening the moon hud", 1000))
-                    {
-                        moonHud.Mission();
-                        IceLogging.Info("Hud wasn't visible. Opening it", "[Score Check]");
-                    }
-                }
+                CosmicHelper.ReopenMissionHudForScore();
             }
 
             return false;
-        }
-
-        public static TurninState DetermineTurninState()
-        {
-            string timerString = ActiveTimerAddon();
-            TimeSpan silverRequirement = ParseRequirementTime(SilverTimerAddon());
-            TimeSpan goldRequirement = ParseRequirementTime(GoldTimerAddon());
-
-            // Parse the timer string to get remaining time (left side of /)
-            var remainingTime = ParseCurrentTime(timerString);
-
-            IceLogging.Info($"Timer Info:\n" +
-                $"Current Timer: {remainingTime}\n" +
-                $"Silver Requirement: {silverRequirement}\n" +
-                $"Gold Requirement: {goldRequirement}");
-
-            if (remainingTime >= goldRequirement)
-                return TurninState.Gold;
-            else if (remainingTime >= silverRequirement)
-                return TurninState.Silver;
-            else
-                return TurninState.Bronze;
-        }
-
-        private static TimeSpan ParseCurrentTime(string timerString)
-        {
-            IceLogging.Verbose($"Raw timer string: '{timerString}'");
-
-            // Trim to remove the clock icon and any whitespace
-            var currentTimeStr = timerString.Trim();
-
-            // Remove any non-numeric characters except ':' (like the clock icon)
-            currentTimeStr = new string(currentTimeStr.Where(c => char.IsDigit(c) || c == ':').ToArray());
-
-            IceLogging.Verbose($"Cleaned time string: '{currentTimeStr}'");
-
-            // Parse the time (format: M:SS or MM:SS)
-            var timeParts = currentTimeStr.Split(':');
-            IceLogging.Verbose($"Time parts count: {timeParts.Length}");
-
-            if (timeParts.Length != 2)
-            {
-                IceLogging.Verbose($"Time split failed - got {timeParts.Length} parts");
-                return new TimeSpan(0, 0, 0);
-            }
-
-            if (!int.TryParse(timeParts[0], out var minutes) ||
-                !int.TryParse(timeParts[1], out var seconds))
-            {
-                IceLogging.Verbose($"Failed to parse time values");
-                return new TimeSpan(0, 0, 0);
-            }
-
-            IceLogging.Verbose($"Successfully parsed - Minutes: {minutes}, Seconds: {seconds}");
-            return new TimeSpan(0, minutes, seconds);
-        }
-
-        private static TimeSpan ParseRequirementTime(string requirementString)
-        {
-            if (string.IsNullOrWhiteSpace(requirementString))
-                return TimeSpan.Zero;
-
-            // Split on whitespace and take the first part (the time)
-            var parts = requirementString.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0)
-                return TimeSpan.Zero;
-
-            var timeStr = parts[0];
-
-            // Parse the time (format: M:SS or MM:SS)
-            var timeParts = timeStr.Split(':');
-            if (timeParts.Length != 2)
-                return TimeSpan.Zero;
-
-            if (!int.TryParse(timeParts[0], out var minutes) ||
-                !int.TryParse(timeParts[1], out var seconds))
-                return TimeSpan.Zero;
-
-            return new TimeSpan(0, minutes, seconds);
-        }
-
-        private static unsafe string ActiveTimerAddon()
-        {
-            return AddonHelper.GetNodeText("WKSMissionInfomation", 24);
-        }
-
-        private static string SilverTimerAddon()
-        {
-            return AddonHelper.GetNodeText("WKSMissionInfomation", 15);
-        }
-
-        private static string GoldTimerAddon()
-        {
-            return AddonHelper.GetNodeText("WKSMissionInfomation", 11);
-        }
-
-        private static void MedalChecker(uint current, uint silver, uint gold)
-        {
-            if (current >= gold)
-                Mission_Settings.TurninState = TurninState.Gold;
-            else if (current >= silver)
-                Mission_Settings.TurninState = TurninState.Silver;
-            else
-                Mission_Settings.TurninState = TurninState.Bronze;
         }
     }
 }

@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using YamlDotNet.Core.Tokens;
 using static ECommons.UIHelpers.AddonMasterImplementations.AddonMaster;
 using static ICE.Utilities.CosmicHelper;
+using ICE.IPC;
 
 namespace ICE.Scheduler.Tasks
 {
@@ -37,9 +38,8 @@ namespace ICE.Scheduler.Tasks
 
                 if (C.StopWhenLevel && Player.Level >= C.TargetLevel)
                 {
-                    SchedulerMain.State = IceState.Idle;
-                    IceLogging.ChatInfo("Stop At Player Level is enabled. \n" +
-                                       $"Your current level is: {Player.Level} and Goal: {C.TargetLevel}", "[I.C.E.]");
+                    SchedulerMain.StopWithNotice("等級達到設定的上限", StopReasons.GoalReached);
+                    IceLogging.ChatInfo("Stop At Player Level is enabled. \nYour current level is: ?? and Goal: ??".Loc(Player.Level, C.TargetLevel), "[I.C.E.]");
                     if (C.PlaySoundAlert)
                     {
                         _ = SoundPlayer.PlaySoundAsync();
@@ -53,46 +53,33 @@ namespace ICE.Scheduler.Tasks
 
                     if (scores.classScore >= C.CosmicScoreCap)
                     {
-                        IceLogging.ChatInfo("Stop At Cosmic Score is enabled. \n" +
-                                           $"Your current level is: {scores.classScore} and Goal: {C.CosmicScoreCap}", "[I.C.E.]");
-                        SchedulerMain.State = IceState.Idle;
-                        if (C.PlaySoundAlert)
-                        {
-                            _ = SoundPlayer.PlaySoundAsync();
-                        }
+                        IceLogging.ChatInfo("Stop At Cosmic Score is enabled. \nYour current level is: ?? and Goal: ??".Loc(scores.classScore, C.CosmicScoreCap), "[I.C.E.]");
+                        SchedulerMain.StopWithNotice("宇宙評分達到設定的上限", StopReasons.GoalReached, playSound: true);
                         return true;
                     }
                 }
                 if (C.StopOnceHitLunarCredits)
                 {
-                    uint[] currencies = [45691, 48146, 48147, 48148];
-                    var manager = WKSManager.Instance();
-                    var zoneId = *((byte*)manager + 0x5D);
-                    var itemId = currencies[zoneId];
-
-                    PlayerHelper.GetItemCount(itemId, out var credits);
-                    if (credits >= C.LunarCreditsCap)
+                    // 🔴 一定要走 Task_Gamba.TryGetCosmoCreditItemId：不在已知的宇宙探索區時回 false。
+                    //    讀不到就**跳過這一項檢查繼續往下**（不是 return）——後面還有別的停手條件要判，
+                    //    而「停手門檻讀不到」本身不該觸發停手。
+                    if (Task_Gamba.TryGetCosmoCreditItemId(out var itemId))
                     {
-                        IceLogging.ChatInfo($"You've either hit the Lunar Credit threshold, or gone above it.\n" +
-                                            $"Stopping I.C.E.", "[I.C.E.]");
-                        SchedulerMain.State = IceState.Idle;
-                        if (C.PlaySoundAlert)
+                        PlayerHelper.GetItemCount(itemId, out var credits);
+                        if (credits >= C.LunarCreditsCap)
                         {
-                            _ = SoundPlayer.PlaySoundAsync();
+                            IceLogging.ChatInfo("You've either hit the Lunar Credit threshold, or gone above it.\nStopping I.C.E.".Loc(), "[I.C.E.]");
+                            SchedulerMain.StopWithNotice("月靈點達到設定的上限", StopReasons.GoalReached, playSound: true);
+                            return true;
                         }
-                        return true;
                     }
                 }
                 if (C.StopOnceHitCosmoCredits && !C.BuyItems)
                 {
                     if (GenericHelpers.TryGetAddonMaster<WKSHud>("WKSHud", out var hud) && hud.IsAddonReady && (hud.CosmoCredit >= C.CosmoCreditsCap))
                     {
-                        IceLogging.ChatInfo($"Stopping the plugin as you have {hud.CosmoCredit} Cosmocredits.", "[I.C.E.]");
-                        SchedulerMain.State = IceState.Idle;
-                        if (C.PlaySoundAlert)
-                        {
-                            _ = SoundPlayer.PlaySoundAsync();
-                        }
+                        IceLogging.ChatInfo("Stopping the plugin as you have ?? Cosmocredits.".Loc(hud.CosmoCredit), "[I.C.E.]");
+                        SchedulerMain.StopWithNotice("宇宙點達到設定的上限", StopReasons.GoalReached, playSound: true);
                         return true;
                     }
                 }
@@ -110,12 +97,14 @@ namespace ICE.Scheduler.Tasks
                                         $"Turnin Relic: {C.TurninRelic}\n" +
                                         $"Stop When Relic Finished: {C.StopOnceRelicFinished}");
 
-                        IceLogging.Info("You have met all necessary relic xp, and you have \"Stop on Relic Completion\" enabled, so stopping for now");
-                        SchedulerMain.State = IceState.Idle;
-                        if (C.PlaySoundAlert)
+                        if (ToolXpRelay.TryTakeOver(currentMissionId))
                         {
-                            _ = SoundPlayer.PlaySoundAsync();
+                            return true;
                         }
+
+                        IceLogging.Info("You have met all necessary relic xp, and you have \"Stop on Relic Completion\" enabled, so stopping for now");
+                        ToolXpRelay.ReportTurninReady();
+                        SchedulerMain.StopWithNotice("靈器經驗值已經全滿", StopReasons.ToolXpFull, playSound: true);
                         return true;
                     }
                     else
@@ -135,18 +124,19 @@ namespace ICE.Scheduler.Tasks
                         else if (C.TurninRelic && currentStage == maxStage && C.StopOnceRelicFinished)
                         {
                             IceLogging.Info("You have met all necessary relic xp, and you have \"Stop on Relic Completion\" enabled, so stopping for now");
-                            SchedulerMain.State = IceState.Idle;
-                            if (C.PlaySoundAlert)
-                            {
-                                _ = SoundPlayer.PlaySoundAsync();
-                            }
+                            SchedulerMain.StopWithNotice("靈器已經做到最終階段", StopReasons.ToolXpFull, playSound: true);
                             return true;
                         }
                     }
                 }
+                if (TryStopWhenStandardMissionsGolded())
+                {
+                    return true;
+                }
                 if (currentMissionId != 0)
                 {
                     IceLogging.Debug($"Current mission id is not 0, which means we're in the middle of a mission");
+                    Task_CriticalReturn.NoteActiveMission(currentMissionId);
                     if (GenericHelpers.TryGetAddonMaster<WKSMissionInfomation>("WKSMissionInfomation", out var missionInfo) && missionInfo.IsAddonReady)
                     {
                         IceLogging.Debug($"Mission Infomation was active, checking if a mission is timed out.");
@@ -162,22 +152,46 @@ namespace ICE.Scheduler.Tasks
                         {
                             IceLogging.Debug($"Mission isn't timed out... checking other states");
                             UpdateMissionState(currentMissionId);
-                            C.MissionConfig.TryGetValue(currentMissionId, out var config);
+
+                            // MissionSettings 是 class，查不到時 config 是 null —— TryGetValue 的回傳值一定要看。
+                            if (!C.MissionConfig.TryGetValue(currentMissionId, out var config))
+                            {
+                                IceLogging.ChatError($"任務 {currentMissionId} 在設定檔裡沒有對應的設定，" +
+                                                     "無法判斷要走哪一種流程，回到領任務狀態。", "[ICE]");
+                                SchedulerMain.State = IceState.GrabMission;
+                                P.TaskManager.Tasks.Clear();
+                                return true;
+                            }
 
                             var s = SchedulerMain.MissionState;
                             bool dualMission = (s.HasFlag(MissionAttributes.Craft) && (s.HasFlag(MissionAttributes.Gather) || s.HasFlag(MissionAttributes.Fish)));
                             // In the middle of a dual mission. 
                             // First, checking to see if you're in the middle of a gathering or crafting action
-                            if (C.OnlyGrabMission || config.ManualMode || UnsupportedMissions.Ids.Contains(currentMissionId))
+                            var unsupported = MissionSupport.IsUnsupported(currentMissionId, out var unsupportedReason);
+                            if (C.OnlyGrabMission || config.ManualMode || unsupported)
                             {
                                 // TODO: Remove this once properly coded
-                                if (s.HasFlag(MissionAttributes.Fish))
+                                // 這條分支就是「接了任務之後外掛完全不動」的最常見原因，所以除了 log 也印到聊天視窗。
+                                if (unsupported)
                                 {
-                                    IceLogging.Info("Currently not built in/supported yet. Swapping to manual mode");
+                                    // 「不支援」走統一告知點：文字跟 PlayerHandlers 的接任務偵測完全相同，
+                                    // 靠 ChatInfo 以訊息全文為鍵的節流自動去重，使用者只會看到一次。
+                                    MissionSupport.Notify(currentMissionId, unsupportedReason);
                                 }
                                 else
                                 {
-                                    IceLogging.Info($"You have either manual mode enabled, or you have OnlyGrabMission enabled. Swapping to manual mode state");
+                                    var reason = C.OnlyGrabMission
+                                        ? "你開了「只接任務」(Only Grab Mission)"
+                                        : "這個任務的設定是手動模式 (Manual Mode)";
+
+                                    if (s.HasFlag(MissionAttributes.Fish))
+                                    {
+                                        IceLogging.ChatInfo($"任務 {currentMissionId}：{reason}，所以切到手動模式，釣魚不會自動進行。", "[ICE]");
+                                    }
+                                    else
+                                    {
+                                        IceLogging.ChatInfo($"任務 {currentMissionId}：{reason}，所以切到手動模式。", "[ICE]");
+                                    }
                                 }
                                 SchedulerMain.State = IceState.ManualMode;
                             }
@@ -201,7 +215,7 @@ namespace ICE.Scheduler.Tasks
                             else if (s.HasFlag(MissionAttributes.Fish))
                             {
                                 IceLogging.Debug("We seem to be in the middle of a fishing mission. Going to reset/import all the presets");
-                                Task_ExecuteMission.FishingTask(currentMissionId);
+                                Task_ExecuteMission.ApplyFishingPreset(currentMissionId, config, "[Task: Check State]");
                                 SchedulerMain.State = IceState.ScoreCheck;
                             }
                             else
@@ -230,29 +244,32 @@ namespace ICE.Scheduler.Tasks
                     var currentJob = Player.JobId;
 
                     bool repairVendor = C.RepairAtVendor && PlayerHelper.NeedsRepair(C.RepairPercent);
-                    bool selfRepairCraft = C.SelfRepairCrafter && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.CrafterJobList.Contains(currentJob);
-                    bool selfRepairGather = C.SelfRepairGather && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.GatheringJobList.Contains(currentJob);
+                    bool selfRepairCraft = C.SelfRepairCrafter && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.CrafterJobList.Contains(currentJob);
+                    bool selfRepairGather = C.SelfRepairGather && !Task_Repair.SelfRepairGaveUp && PlayerHelper.NeedsRepair(C.RepairPercent) && CosmicHelper.GatheringJobList.Contains(currentJob);
                     bool extractSpiritbond = C.SelfSpiritbondGather && Task_Spiritbond.IsSpiritbondReadyAny();
-                    PlayerHelper.GetItemCount(45690, out var cosmoCreditAmount);
+                    PlayerHelper.GetItemCount(Shop_Cosmocredits.CosmocreditItemId, out var cosmoCreditAmount);
                     bool canBuyItems = C.BuyItems && Task_BuyCosmoItems.CanPurchaseAnyItem() && cosmoCreditAmount >= C.CosmoBuyAtAmount;
+                    ReportShoppingSkipped(canBuyItems, cosmoCreditAmount);
+                    bool exchangeVouchers = Task_VoucherExchange.ShouldRunAuto();
+                    if (!exchangeVouchers && Task_VoucherExchange.HeldBackByGiveUp() && EzThrottler.Throttle("ICE: voucher exchange held back", 600_000))
+                        IceLogging.Info("票據已到換證書門檻，但這次啟動換證書收手過，不回基地換（重新開始 ICE 後再試）。", "[Task: Check State]");
                     bool canGamba = false;
 
-                    uint[] currencies = [45691, 48146, 48147, 48148];
-                    var manager = WKSManager.Instance();
-                    var zoneId = *((byte*)manager + 0x5D);
-                    var itemId = currencies[zoneId];
-
-                    if (C.GambaBetweenRuns)
+                    // 🔴 同上面 StopOnceHitLunarCredits 那段：走 Task_Gamba 的共用版本，而且只在開了 GambaBetweenRuns 時才查。
+                    //    讀不到就讓 canGamba 維持 false ——「不知道」不該變成「去賭」。
+                    if (C.GambaBetweenRuns && Task_Gamba.TryGetCosmoCreditItemId(out var itemId))
                     {
                         if (PlayerHelper.GetItemCount(itemId, out var lunarCredits))
                         {
                             if (C.GambaAtAmount <= lunarCredits)
                                 canGamba = true;
-                            IceLogging.Debug($"Current Credit Setting: {C.GambaAtAmount} >= {lunarCredits} && AutoGamba: {C.GambaBetweenRuns}");
+                            IceLogging.Debug($"Current Credits: {lunarCredits} >= Credit Setting: {C.GambaAtAmount} ? {canGamba} && AutoGamba: {C.GambaBetweenRuns}");
 
                         }
                     }
 
+                    // 緊急任務結束不在這裡回基地：記成待回基地，下一輪找任務確認這場警報已經接不到才回（Task_FindMission.Alert）。
+                    Task_CriticalReturn.NoteEnded();
                     if (extractSpiritbond && CosmicHelper.GatheringJobList.Contains(currentJob))
                     {
                         IceLogging.Info("Extracting spiritbond is enabled. And you have some to extract. Going to go do so now", "[Task: Check State]");
@@ -263,18 +280,21 @@ namespace ICE.Scheduler.Tasks
                         IceLogging.Info("We need to repair! So going to go repair", "[Task: Check State]");
                         SchedulerMain.State = IceState.Repair;
                     }
-                    else if (repairVendor || canTurnin || canBuyItems || canGamba)
+                    else if (repairVendor || canTurnin || canBuyItems || canGamba || exchangeVouchers)
                     {
                         SchedulerMain.State = IceState.HubReturn;
                         Task_HubActivities.RepairNpc = repairVendor;
                         Task_HubActivities.RelicTurnin = canTurnin;
                         Task_HubActivities.CosmoBuy = canBuyItems;
                         Task_HubActivities.CanGamba = canGamba;
+                        Task_HubActivities.VoucherExchange = exchangeVouchers;
+                        Task_HubActivities.CriticalMissionId = 0;
                         IceLogging.Info("We have some reason to return back to the base so... we're doing so.\n" +
                                         $"Repairing at NPC: {repairVendor}\n" +
                                         $"Relic Turnin: {canTurnin}\n" +
                                         $"Buying Cosmocredit Items: {canBuyItems}\n" +
-                                        $"Can Gamba: {canGamba}");
+                                        $"Can Gamba: {canGamba}\n" +
+                                        $"Voucher exchange: {exchangeVouchers}");
                     }
                     else
                     {
@@ -288,13 +308,101 @@ namespace ICE.Scheduler.Tasks
             }
         }
 
+        private static string? lastShoppingSkipKey;
+
+        /// <summary>點數購物這次不成立的原因（只診斷，不改條件）。</summary>
+        /// <remarks>去重鍵不含目前點數：點數每個任務都在變，含進去就等於每個任務都印。</remarks>
+        private static void ReportShoppingSkipped(bool canBuyItems, int credits)
+        {
+            if (canBuyItems)
+            {
+                lastShoppingSkipKey = null;
+                return;
+            }
+
+            var reasons = new List<string>();
+            if (!C.BuyItems)
+                reasons.Add("點數購物沒有開啟");
+            if (credits < C.CosmoBuyAtAmount)
+                reasons.Add($"宇宙信用點 {credits} ＜ 門檻 {C.CosmoBuyAtAmount}");
+            var detail = C.BuyItems && !Task_BuyCosmoItems.CanPurchaseAnyItem() ? Task_BuyCosmoItems.DescribeNothingToBuy(credits) : null;
+            if (detail != null)
+                reasons.Add($"清單裡沒有還需要買而且買得起的（{detail}）");
+
+            var key = $"{C.BuyItems}|{C.CosmoBuyAtAmount}|{credits < C.CosmoBuyAtAmount}|{detail}";
+            if (key == lastShoppingSkipKey)
+                return;
+            lastShoppingSkipKey = key;
+            IceLogging.Info($"這次不回據點買點數商品：{string.Join("；", reasons)}（持有宇宙信用點 {credits}）", "[Task: Check State]");
+        }
+
+        // 「本區、目前所選職業的普通任務全部金評就停」（只有停手邏輯，不含 Cosmic Agenda）。
+        //   ① 金評旗標走 MissionStatusHelper.GetStatus（CustomCs.cs 的原生 IsMissionGolded）。
+        //   ② 只有在宇宙探索區內才判——區外 WKSManager 為 null，且「本區任務」的概念不成立。
+        //   ③ total == 0 一律不停（資料還沒載入或條件不成立；「不知道」不該觸發停手）。
+        private static unsafe bool TryStopWhenStandardMissionsGolded()
+        {
+            if (!C.StopOnceStandardMissionsGolded || !PlayerHelper.IsInCosmicZone())
+            {
+                return false;
+            }
+
+            int golded = 0;
+            int total = 0;
+
+            foreach (var mission in CosmicHelper.SheetMissionDict)
+            {
+                var info = mission.Value;
+                if (info.TerritoryId != Player.Territory || !info.Jobs.Contains(C.SelectedJob))
+                {
+                    continue;
+                }
+
+                var attributes = info.Attributes;
+                if (attributes.HasFlag(MissionAttributes.Critical)
+                    || attributes.HasFlag(MissionAttributes.ProvisionalTimed)
+                    || attributes.HasFlag(MissionAttributes.ProvisionalWeather)
+                    || attributes.HasFlag(MissionAttributes.ProvisionalSequential))
+                {
+                    continue;
+                }
+
+                total++;
+                if (MissionStatusHelper.GetStatus(mission.Key).Gold)
+                {
+                    golded++;
+                }
+            }
+
+            if (total == 0 || golded != total)
+            {
+                return false;
+            }
+
+            IceLogging.ChatInfo("All standard missions have been graded gold (??/??). Stopping I.C.E.".Loc(golded, total), "[I.C.E.]");
+            SchedulerMain.StopWithNotice("這個職業在這個區域的標準任務全部拿到金評", StopReasons.GoalReached);
+            P.TaskManager.Tasks.Clear();
+            if (C.PlaySoundAlert)
+            {
+                _ = SoundPlayer.PlaySoundAsync();
+            }
+
+            return true;
+        }
+
         private static void UpdateMissionState(uint missionId)
         {
             // Clearing the current mission modifiers.
             SchedulerMain.MissionState = MissionAttributes.None;
 
             // Grabbing the mission info from the dictionary entry
-            var missionDictInfo = CosmicHelper.SheetMissionDict[missionId];
+            // SheetMissionDict 只有「Name 不為空的 row」（沒有 0），一定要 TryGetValue。
+            // 查不到就維持在上面剛清乾淨的 None —— 呼叫端本來就是依 MissionState 分支的。
+            if (!CosmicHelper.SheetMissionDict.TryGetValue(missionId, out var missionDictInfo))
+            {
+                IceLogging.Info($"任務 {missionId} 不在任務表裡，MissionState 維持 None。", "[Task: Check State]");
+                return;
+            }
 
             // Updating the Mission state to be the same as the current mission that's fired.
             SchedulerMain.MissionState = missionDictInfo.Attributes;
@@ -310,7 +418,8 @@ namespace ICE.Scheduler.Tasks
             XPTable = new();
 
             var wksManager = WKSManager.Instance();
-            if (wksManager == null || wksManager->ResearchModule == null || !wksManager->ResearchModule->IsLoaded)
+            if (wksManager == null || wksManager->ResearchModule == null || !wksManager->ResearchModule->IsLoaded
+                || GameFunctionGuard.ResearchAnalysisMissing())
             {
                 return false;
             }
