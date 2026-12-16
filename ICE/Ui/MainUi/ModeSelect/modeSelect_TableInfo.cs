@@ -93,6 +93,17 @@ namespace ICE.Ui.MainUi.ModeSelect
         private static RowOrder _rowOrder;
         private static readonly Comparison<int> CompareSortedRows = CompareRows;
 
+        /// <summary>三個排序緩衝區一起長到至少 <paramref name="n"/> 格（只長不縮）。</summary>
+        private static void EnsureSortBuffers(int n)
+        {
+            if (_order.Length < n)
+            {
+                _numberKeys = new double[n];
+                _textKeys = new string[n];
+                _order = new int[n];
+            }
+        }
+
         public static List<Mission> SortMissionList(List<Mission> missions)
         {
             var sorted = SortedRows.GetValue(missions, static _ => new List<Mission>());
@@ -105,12 +116,7 @@ namespace ICE.Ui.MainUi.ModeSelect
             }
 
             var n = missions.Count;
-            if (_order.Length < n)
-            {
-                _numberKeys = new double[n];
-                _textKeys = new string[n];
-                _order = new int[n];
-            }
+            EnsureSortBuffers(n);
 
             for (var i = 0; i < n; i++)
             {
@@ -221,12 +227,7 @@ namespace ICE.Ui.MainUi.ModeSelect
         internal static void SortByJobPriority(List<Mission> missions)
         {
             var n = missions.Count;
-            if (_order.Length < n)
-            {
-                _numberKeys = new double[n];
-                _textKeys = new string[n];
-                _order = new int[n];
-            }
+            EnsureSortBuffers(n);
 
             for (var i = 0; i < n; i++)
             {
