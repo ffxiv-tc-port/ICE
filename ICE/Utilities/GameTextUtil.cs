@@ -77,6 +77,36 @@ internal static class GameTextUtil
         return sb.ToString();
     }
 
+    /// <summary>去掉所有空白（含全形空白、不斷行空白）；確認框與 Addon 列文字比對前兩邊都先過這支。</summary>
+    internal static string StripWhitespace(string s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return string.Empty;
+
+        var sb = new StringBuilder(s.Length);
+        foreach (var c in s)
+        {
+            // char.IsWhiteSpace 一併涵蓋全形空白（U+3000）與不斷行空白（U+00A0），
+            // ECommons 的 Cleanup() 只處理半形四種。
+            if (char.IsWhiteSpace(c))
+                continue;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary><paramref name="text"/> 去掉空白後是否包含任一筆比對基準（序數比對；基準須已去空白）。</summary>
+    internal static bool MatchesAnyMarker(string text, string[] markers)
+    {
+        var normalized = StripWhitespace(text);
+        foreach (var marker in markers)
+        {
+            if (normalized.Contains(marker, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
     private static bool IsPrivateUse(char c) => c >= PrivateUseFirst && c <= PrivateUseLast;
 
     /// <summary>

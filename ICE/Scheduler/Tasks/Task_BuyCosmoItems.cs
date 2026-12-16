@@ -263,7 +263,7 @@ namespace ICE.Scheduler.Tasks
                     if (!sheet.TryGetRow(rowId, out var row))
                         continue;
 
-                    var text = StripWhitespace(row.Text.GetText());
+                    var text = GameTextUtil.StripWhitespace(row.Text.GetText());
 
                     // 太短的字串拿去做「包含」比對必然誤判（例如整列只剩「確定要購買嗎？」）。
                     // 寧可少一筆基準，也不要多擋掉正常的購買確認。
@@ -288,23 +288,6 @@ namespace ICE.Scheduler.Tasks
         /// <summary>設定畫面用：這台客戶端的遊戲資料到底有沒有可以比對的提示文字。</summary>
         public static bool AlreadyLearnedPromptDetectable => AlreadyLearnedMarkers.Length > 0;
 
-        private static string StripWhitespace(string s)
-        {
-            if (string.IsNullOrEmpty(s))
-                return string.Empty;
-
-            var sb = new StringBuilder(s.Length);
-            foreach (var c in s)
-            {
-                // char.IsWhiteSpace 一併涵蓋全形空白（U+3000）與不斷行空白（U+00A0），
-                // ECommons 的 Cleanup() 只處理半形四種。
-                if (char.IsWhiteSpace(c))
-                    continue;
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
-
         private static bool IsAlreadyLearnedPrompt(SelectYesno master, out string promptText)
         {
             promptText = master.Text;
@@ -313,14 +296,7 @@ namespace ICE.Scheduler.Tasks
             if (markers.Length == 0 || string.IsNullOrWhiteSpace(promptText))
                 return false;
 
-            var normalized = StripWhitespace(promptText);
-            foreach (var marker in markers)
-            {
-                if (normalized.Contains(marker, StringComparison.Ordinal))
-                    return true;
-            }
-
-            return false;
+            return GameTextUtil.MatchesAnyMarker(promptText, markers);
         }
 
         /// <summary>

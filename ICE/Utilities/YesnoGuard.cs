@@ -109,15 +109,8 @@ namespace ICE.Utilities
                 return true;
             }
 
-            if (!string.IsNullOrWhiteSpace(promptText))
-            {
-                var normalized = StripWhitespace(promptText);
-                foreach (var marker in markers)
-                {
-                    if (normalized.Contains(marker, StringComparison.Ordinal))
-                        return true;
-                }
-            }
+            if (!string.IsNullOrWhiteSpace(promptText) && GameTextUtil.MatchesAnyMarker(promptText, markers))
+                return true;
 
             if (mode == UnexpectedYesnoAction.LogOnly)
             {
@@ -180,7 +173,7 @@ namespace ICE.Utilities
                 if (payload.Type != ReadOnlySePayloadType.Text)
                     continue;
 
-                var fragment = StripWhitespace(payload.ToString());
+                var fragment = GameTextUtil.StripWhitespace(payload.ToString());
                 if (fragment.Length >= MinMarkerLength)
                     return fragment;
             }
@@ -229,22 +222,6 @@ namespace ICE.Utilities
                 IceLogging.Info($"{DescribeSituation(situation)}：登記的 Addon 列有對不上的（改版後列號可能位移）：{string.Join("、", drift)}", Handle);
 
             return result;
-        }
-
-        private static string StripWhitespace(string s)
-        {
-            if (string.IsNullOrEmpty(s))
-                return string.Empty;
-
-            var sb = new StringBuilder(s.Length);
-            foreach (var c in s)
-            {
-                // char.IsWhiteSpace 一併涵蓋全形空白（U+3000）與不斷行空白（U+00A0）。
-                if (char.IsWhiteSpace(c))
-                    continue;
-                sb.Append(c);
-            }
-            return sb.ToString();
         }
     }
 }
