@@ -936,84 +936,29 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                     TcUi.Tooltip(MechaAutoCastRow.GameFaceAbout());
 
                 int patrolZones = C.MechaHelperPatrolZones;
-                using (ImRaii.Disabled(!moveOn))
-                {
-                    ImGui.SetNextItemWidth(UiScale.Px(150));
-                    if (ImGui.SliderInt("Patrol Areas (nearest)".Loc() + "###ICEMechaHelperPatrolZones", ref patrolZones,
-                            MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones))
-                    {
-                        C.MechaHelperPatrolZones = Math.Clamp(patrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones);
-                        C.SaveDebounced();
-                    }
-                }
-                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
-                ImGui.SameLine();
-                TcUi.InfoMarker(sameLine: false);
-                if (ImGui.IsItemHovered())
-                    TcUi.Tooltip(("Auto-move only patrols this many spawn areas - the ones nearest to you when you press Start - and only " +
+                MoveSlider("Patrol Areas (nearest)".Loc() + "###ICEMechaHelperPatrolZones", patrolZones, MechaMovePlanner.MinPatrolZones, MechaMovePlanner.MaxPatrolZones,
+                    null, moveOn, static v => C.MechaHelperPatrolZones = v,
+                    static () => ("Auto-move only patrols this many spawn areas - the ones nearest to you when you press Start - and only " +
                                       "goes after targets inside them. If you take over and stop closer to another area, it picks again from there.").Loc());
 
                 int zoneMin = C.MechaHelperZoneMinTargets;
-                using (ImRaii.Disabled(!moveOn))
-                {
-                    ImGui.SetNextItemWidth(UiScale.Px(150));
-                    if (ImGui.SliderInt("Targets Needed to Switch Area".Loc() + "###ICEMechaHelperZoneMin", ref zoneMin,
-                            MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets,
-                            zoneMin <= 0 ? "Same as moving".Loc() : "%d"))
-                    {
-                        C.MechaHelperZoneMinTargets = Math.Clamp(zoneMin, MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets);
-                        C.SaveDebounced();
-                    }
-                }
-                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
-                ImGui.SameLine();
-                TcUi.InfoMarker(sameLine: false);
-                if (ImGui.IsItemHovered())
-                    TcUi.Tooltip(("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
+                MoveSlider("Targets Needed to Switch Area".Loc() + "###ICEMechaHelperZoneMin", zoneMin, MechaMovePlanner.MinZoneTargets, MechaMovePlanner.MaxZoneTargets,
+                    zoneMin <= 0 ? "Same as moving".Loc() : "%d", moveOn, static v => C.MechaHelperZoneMinTargets = v,
+                    static () => ("Auto-move only walks to another patrol area once it can see at least this many of your targets there; " +
                                       "until then it waits in the area it is in. 0 = same as Min Targets While Moving.").Loc());
 
                 int zoneLead = C.MechaHelperZoneLead;
-                using (ImRaii.Disabled(!moveOn))
-                {
-                    ImGui.SetNextItemWidth(UiScale.Px(150));
-                    if (ImGui.SliderInt("Switch Area When Ahead By".Loc() + "###ICEMechaHelperZoneLead", ref zoneLead,
-                            MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead,
-                            zoneLead <= 0 ? "Off".Loc() : "%d"))
-                    {
-                        C.MechaHelperZoneLead = Math.Clamp(zoneLead, MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead);
-                        C.SaveDebounced();
-                    }
-                }
-                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
-                ImGui.SameLine();
-                TcUi.InfoMarker(sameLine: false);
-                if (ImGui.IsItemHovered())
-                    TcUi.Tooltip(("A second way to switch area: auto-move also walks to another patrol area when it can see at least this many more " +
+                MoveSlider("Switch Area When Ahead By".Loc() + "###ICEMechaHelperZoneLead", zoneLead, MechaMovePlanner.MinZoneLead, MechaMovePlanner.MaxZoneLead,
+                    zoneLead <= 0 ? "Off".Loc() : "%d", moveOn, static v => C.MechaHelperZoneLead = v,
+                    static () => ("A second way to switch area: auto-move also walks to another patrol area when it can see at least this many more " +
                                       "of your targets there than in the area you are in - even if there are still targets where you are. " +
                                       "Either this or Targets Needed to Switch Area is enough. Until it has walked into that area it only goes after " +
                                       "targets there, and for 10 seconds after arriving it prefers that area and does not switch again this way. 0 = off.").Loc());
 
                 int detour = C.MechaHelperDetourHandIn;
-                using (ImRaii.Disabled(!moveOn))
-                {
-                    ImGui.SetNextItemWidth(UiScale.Px(150));
-                    if (ImGui.SliderInt("Hand In on the Way (max detour, m)".Loc() + "###ICEMechaHelperDetourHandIn", ref detour,
-                            MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters,
-                            detour <= 0 ? "Off".Loc() : "%d"))
-                    {
-                        C.MechaHelperDetourHandIn = Math.Clamp(detour, MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters);
-                        C.SaveDebounced();
-                    }
-                }
-                if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
-                ImGui.SameLine();
-                TcUi.InfoMarker(sameLine: false);
-                if (ImGui.IsItemHovered())
-                    TcUi.Tooltip(("When auto-move sets off for another patrol area and a field probe is close to the way there, it hands in at that probe " +
+                MoveSlider("Hand In on the Way (max detour, m)".Loc() + "###ICEMechaHelperDetourHandIn", detour, MechaMovePlanner.MinDetourMeters, MechaMovePlanner.MaxDetourMeters,
+                    detour <= 0 ? "Off".Loc() : "%d", moveOn, static v => C.MechaHelperDetourHandIn = v,
+                    static () => ("When auto-move sets off for another patrol area and a field probe is close to the way there, it hands in at that probe " +
                                       "first if going past it adds no more than this many meters to the walk and you carry 5 of 20 or more (scaled to the event's own limit). " +
                                       "If the hand-in does not go through it carries on to that area as planned, says so in chat once, and skips that probe for 60 seconds. " +
                                       "Hand-ins when you are nearly full work as before. 0 = off.").Loc());
@@ -1163,6 +1108,30 @@ namespace ICE.Ui.MainUi.Settings.Settings_Table
                 // 📌 錄製旗標刻意不寫進設定檔（見 Ui_MechaRecorder 的註解），重開遊戲一律回到關閉。
                 Ui_MechaRecorder.Draw();
             }
+        }
+
+        /// <summary>自動移動細項的整數滑桿：自動移動沒開時停用並說明原因；改值夾進範圍後延遲存檔。</summary>
+        /// <remarks><paramref name="format"/> 為 null＝用 ImGui 預設格式；說明只在滑鼠指著時才組字。</remarks>
+        private static void MoveSlider(string label, int value, int min, int max, string? format, bool moveOn,
+                                       Action<int> apply, Func<string> help)
+        {
+            using (ImRaii.Disabled(!moveOn))
+            {
+                ImGui.SetNextItemWidth(UiScale.Px(150));
+                if (format == null
+                        ? ImGui.SliderInt(label, ref value, min, max)
+                        : ImGui.SliderInt(label, ref value, min, max, format))
+                {
+                    apply(Math.Clamp(value, min, max));
+                    C.SaveDebounced();
+                }
+            }
+            if (!moveOn && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui_Tools.TooltipInDisabled("Turn on Auto-Move first.".Loc());
+            ImGui.SameLine();
+            TcUi.InfoMarker(sameLine: false);
+            if (ImGui.IsItemHovered())
+                TcUi.Tooltip(help());
         }
 
         /// <summary>自動參加細項的說明圖示；停用中也看得到。</summary>
