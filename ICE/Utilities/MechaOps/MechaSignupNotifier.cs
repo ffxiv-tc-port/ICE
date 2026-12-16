@@ -1,6 +1,7 @@
 using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using ICE.Utilities.Cosmic_Helper;
 using System.Collections.Generic;
+using static ICE.Utilities.MechaOps.MechaTimeText;
 
 namespace ICE.Utilities.MechaOps;
 
@@ -96,31 +97,5 @@ internal static class MechaSignupNotifier
              + "ICE only tells you; sign up yourself from the game's own mecha ops panel.")
             .Loc(name, FormatClock(e.RegistrationEnd), FormatDuration(e.RegistrationEnd - now)),
             "[ICE]");
-    }
-
-    /// <summary>當地時間 HH:mm。垃圾值一律回「?」，不要猜。</summary>
-    private static string FormatClock(int unixSeconds)
-    {
-        if (unixSeconds <= 0)
-            return "?";
-        try
-        {
-            return DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime.ToString("HH:mm");
-        }
-        catch
-        {
-            return "?";
-        }
-    }
-
-    /// <summary>與 <c>MechaOpsWindow.FormatDuration</c> 同格式，讓兩處的倒數長得一樣。</summary>
-    private static string FormatDuration(long seconds)
-    {
-        if (seconds < 0)
-            seconds = 0;
-        var ts = TimeSpan.FromSeconds(seconds);
-        return ts.TotalHours >= 1d
-            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
-            : $"{ts.Minutes:00}:{ts.Seconds:00}";
     }
 }

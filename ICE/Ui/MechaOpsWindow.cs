@@ -3,6 +3,7 @@ using Dalamud.Interface.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game.WKS;
 using ICE.Utilities.Cosmic_Helper;
 using ICE.Utilities.MechaOps;
+using static ICE.Utilities.MechaOps.MechaTimeText;
 using System.Collections.Generic;
 using TcUiKit;
 
@@ -343,26 +344,6 @@ namespace ICE.Ui
         }
 
         /// <summary>
-        /// unix 秒 → 使用者當地時間的「HH:mm」。
-        /// 🔴 一定要用 <c>LocalDateTime</c>：<c>UtcDateTime</c> 會整整差一個時區，
-        ///    而且畫面上看起來完全正常（台服使用者差 8 小時）。
-        /// </summary>
-        private static string FormatClock(int unixSeconds)
-        {
-            if (unixSeconds <= 0)
-                return "?";
-            try
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(unixSeconds).LocalDateTime.ToString("HH:mm");
-            }
-            catch
-            {
-                // 垃圾值（超出 DateTimeOffset 範圍）：照樣不要猜，直接說不知道。
-                return "?";
-            }
-        }
-
-        /// <summary>
         /// 緊急事件（紅色警報：磁暴／流星雨／孢子霧）那一行。
         /// ⚠️ 整段掛在 <c>C.ShowMechaEmergency</c> 底下，而那是<b>預設關的部署閘門</b>
         /// （理由見 <c>MissionConfigs</c> 的註解與 <c>MechaOpsMonitor.ReadEmergency</c>）。
@@ -685,16 +666,6 @@ namespace ICE.Ui
 
             remaining = delta;
             return true;
-        }
-
-        private static string FormatDuration(long seconds)
-        {
-            if (seconds < 0)
-                seconds = 0;
-            var ts = TimeSpan.FromSeconds(seconds);
-            return ts.TotalHours >= 1d
-                ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
-                : $"{ts.Minutes:00}:{ts.Seconds:00}";
         }
 
         /// <summary>
