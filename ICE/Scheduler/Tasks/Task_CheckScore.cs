@@ -333,6 +333,23 @@ namespace ICE.Scheduler.Tasks
             return false;
         }
 
+        /// <summary>逾時時的緊急任務交件判定：讀到進度就回 true 並給出是否達標；讀不到就節流記一行、回 false（呼叫端本輪先不決定）。</summary>
+        private static bool TryReadTimeoutCritical(WKSMissionInfomation missionInfo, string throttleKey, string tag, out bool canTurnin)
+        {
+            // 判空沿用我方 uint? CriticalScore：null＝讀不到，絕不當達標；逾時但讀不到就先不決定，等面板可讀。
+            var criticalScore = missionInfo.CriticalScore;
+            if (criticalScore == null)
+            {
+                canTurnin = false;
+                if (EzThrottler.Throttle(throttleKey, 10000))
+                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
+                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                return false;
+            }
+            canTurnin = criticalScore == 1;
+            return true;
+        }
+
         public static unsafe bool? Crafts()
         {
             string tag = "Check Score: Crafts";
@@ -351,16 +368,8 @@ namespace ICE.Scheduler.Tasks
                         bool canTurnin;
                         if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
                         {
-                            // 判空沿用我方 uint? CriticalScore：null＝讀不到，絕不當達標；逾時但讀不到就先不決定，等面板可讀。
-                            var criticalScore = missionInfo.CriticalScore;
-                            if (criticalScore == null)
-                            {
-                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (craft)", 10000))
-                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
-                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                            if (!TryReadTimeoutCritical(missionInfo, "ICE: timeout critical unreadable (craft)", tag, out canTurnin))
                                 return false;
-                            }
-                            canTurnin = criticalScore == 1;
                         }
                         else if (timeoutMission.BronzeScore == 0)
                         {
@@ -581,15 +590,8 @@ namespace ICE.Scheduler.Tasks
                         bool canTurnin;
                         if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
                         {
-                            var criticalScore = missionInfo.CriticalScore;
-                            if (criticalScore == null)
-                            {
-                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (gather)", 10000))
-                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
-                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", "[Check Score: Gather]");
+                            if (!TryReadTimeoutCritical(missionInfo, "ICE: timeout critical unreadable (gather)", "[Check Score: Gather]", out canTurnin))
                                 return false;
-                            }
-                            canTurnin = criticalScore == 1;
                         }
                         else if (timeoutMission.Attributes.HasFlag(MissionAttributes.ScoreTimeRemaining) || timeoutMission.BronzeScore == 0)
                         {
@@ -827,15 +829,8 @@ namespace ICE.Scheduler.Tasks
                         bool canTurnin;
                         if (timeoutMission.Attributes.HasFlag(MissionAttributes.Critical))
                         {
-                            var criticalScore = missionInfo.CriticalScore;
-                            if (criticalScore == null)
-                            {
-                                if (EzThrottler.Throttle("ICE: timeout critical unreadable (dual)", 10000))
-                                    IceLogging.Info($"任務逾時但緊急任務進度讀不出來，本輪先不決定交件/放棄，等面板可讀。" +
-                                                    $"（面板原字串：「{missionInfo.CriticalScoreRaw ?? "<面板尚未載入>"}」）", tag);
+                            if (!TryReadTimeoutCritical(missionInfo, "ICE: timeout critical unreadable (dual)", tag, out canTurnin))
                                 return false;
-                            }
-                            canTurnin = criticalScore == 1;
                         }
                         else
                         {
