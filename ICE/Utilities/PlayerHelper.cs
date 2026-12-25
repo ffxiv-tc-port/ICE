@@ -43,14 +43,33 @@ public class PlayerHelper
             return false;
 
         ArgumentNullException.ThrowIfNull(statusIDs);
+        return AnyStatusIn(player, statusIDs);
+    }
 
-        // 照狀態欄順序找第一個在 statusIDs 裡的，回它是不是非 0。
-        // 刻意不用 LINQ：這支每幀都會被呼叫，LINQ 那條鏈每次要配置數百位元組。
-        foreach (var status in player.StatusList)
+    /// <summary>與 params 版同義；單一狀態的呼叫走這個多載，不配參數陣列。</summary>
+    public static bool HasStatusId(uint statusId)
+    {
+        var player = Svc.Objects.LocalPlayer;
+        if (player == null)
+            return false;
+
+        return AnyStatusIn(player, new ReadOnlySpan<uint>(in statusId));
+    }
+
+    // 跳格規則照 Dalamud StatusList 列舉器（位址 0、PlayerState 未載入、StatusId 0 都跳過），
+    // 但直接讀格子、不建列舉器與每格的 Status 包裝：設定開著時這支每幀都跑。
+    private static unsafe bool AnyStatusIn(IPlayerCharacter player, ReadOnlySpan<uint> statusIDs)
+    {
+        var list = player.StatusList;
+        for (var i = 0; i < list.Length; i++)
         {
-            var id = status.StatusId;
-            if (Array.IndexOf(statusIDs, id) >= 0)
-                return id != default;
+            var addr = list.GetStatusAddress(i);
+            if (addr == IntPtr.Zero || !FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState.Instance()->IsLoaded)
+                continue;
+
+            uint id = ((FFXIVClientStructs.FFXIV.Client.Game.Status*)addr)->StatusId;
+            if (id != 0 && statusIDs.IndexOf(id) >= 0)
+                return true;
         }
 
         return false;
